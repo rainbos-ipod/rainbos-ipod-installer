@@ -1,0 +1,7 @@
+# Apple's firmware and device dumps are copyright Apple; never commit them.
+*.bin
+*.ipsw
+*.dmg
+research-dumps/
+.DS_Store
+__pycache__/
