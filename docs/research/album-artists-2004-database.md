@@ -28,9 +28,12 @@ decodes the string through `osos_itunes_import_string()` into Apple's own string
 sort album artist and sort artist. `cfw_album_artist_filter_hook` and a record hook then drive browse and sort.
 Its enum fixes the kinds: `MHOD_SORT_ARTIST = 23`, `MHOD_SORT_ALBUM_ARTIST = 29`, plus plain album artist.
 
-**iPodFirm** (5.5G): eight hooks and 3,688 bytes of code — `b` at `0xd7ea0` to `hook_mhod22` (`mhod_done` at
-`0xd821c`, their coordinates, so `-0x800` for ours), then hooks for track load, index build, filter text,
-activate, reset and clear, plus three rebuilt menus. `ITunesLibrary.swift` writes the DB it tests against with
+**iPodFirm** (5.5G, osos sha256 `784ae3d5…`): eight hooks and 3,688 bytes of code. A `b` at `0xd7ea0` to
+`hook_mhod22` with `mhod_done` at `0xd821c`, then hooks for track load, index build, filter text, activate,
+reset and clear, plus three rebuilt menus. **Those addresses are inside the 5.5G image and mean nothing for the
+4G**, which is a different binary; the `+0x800` rule applies only to `ipod-classic-firmware-research`'s 4G spec.
+What transfers from iPodFirm is the *shape*: which kinds of sites a complete feature needs. Our own 4G sites are
+the offsets given below. `ITunesLibrary.swift` writes the DB it tests against with
 `stringMHOD(22, albumArtist.isEmpty ? artist : albumArtist)`, so a listener on 22 sees a value for every track
 even when the tag is absent.
 
@@ -82,8 +85,9 @@ before `0xb6c14`.
 
 ## Remaining work
 
-1. Locate the 3.1.1 equivalent of iPodFirm's skip-path site (`0xd7ea0` / `mhod_done` in their coordinates) and
-   verify it against the byte-matched stock image.
+1. Find the 4G hook sites independently, using iPodFirm's set of site *kinds* as the checklist. The importer
+   dispatch and its skip path are already located in our coordinates; the load, build, filter, activate, reset
+   and clear equivalents are not.
 2. Side index keyed by record id, sized against
    [the free-space policy](../../issues/0014-free-space-policy-what-a-4g-patch-set-may-claim.md), which has not
    yet decided how much of the ceiling an index may hold.
