@@ -30,6 +30,12 @@ create a hook that extensions can use.
 Apple's firmware for a model, modified in place, retaining Apple's UI and playback. Not a clean-room OS
 and not Rockbox.
 
+## RainbOS
+
+The 4G patch set, and the patched firmware it produces. Named after Apple's original rainbow logo, which is a
+joke, because the first target draws in four shades of grey and has no colour at all. The name covers the 4G
+mono work. It does not name the shell, and it makes no claim about colour models.
+
 ## Shell
 
 The desktop application a person uses: detects the device, selects the bundle, shows the workflow,
