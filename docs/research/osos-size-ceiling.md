@@ -5,28 +5,43 @@ Session 2026-11-27, read-only; device dump vs stock `Firmware-4.3.1.1`/`-4.3.1`;
 
 ## Answer
 
-The ceiling is an **address**, not the gap before `aupd`: **`0x390000`**. osos runs at addresses equal to
-*monolithic-image* offsets (1,973 pc-relative literals hold image-offset addresses, one the `0x1000xxxx`
-alias), so its payload owns RAM `[0x4600, 0x4600+len)` and must stop where Apple's static data area starts:
-`0x390000`.
+The ceiling is an address, not a disk gap. Apple's statically addressed data begins at `0x390000` (RAM
+`0x10390000`), and osos runs at addresses equal to image offsets, so growth stops there. **Budget over a stock
+image: `0x390008 − 0x356F14 = 233,716 bytes, about 228 KiB.** On this device about 180 KiB remains, because the
+loader already spent 49 KiB. What a stock image can actually use is 748 bytes, because `aupd` sits immediately
+after `osos` on disk, so the useful budget only appears once `aupd` is moved.
 
-Stock length `0x356F14` (ends `0x35B514`) → max legal length **`0x38BA00`** → **budget over stock `0x34AEC`
-= 215,788 bytes (210.7 KiB)**; **166,096 bytes** left on this device (`len 0x363130`). Measuring the disk
-chain `osos → aupd → tail` instead gives 208 bytes, which is a different quantity: how much room the loader
-left, not how much the boot code permits.
+There is no boot-code length test. The comparison often described as one is a build-time assertion: both of its
+operands are literals in the image, so it cannot fire at runtime. The limit is the layout, not a check.
 
-## (a) the size test, found
+## (a) the comparison that is not a gate
 
-Reset vector `osos+0x000 → 0x1EC`. At `osos+0x268…0x284`: two literals, each masked by `lsl/lsr #7` (strips a
-25-bit tag), `cmp r0,r1`, `blgt 0x3B604` — no return. Literals `osos+0x2E8/0x2EC` = `0x04356F10`,
-`0x10390004`, i.e. **(len − 4) ≤ 0x390000 + 4**, the first per-build (3.1.0: `0x04355B70`), the second
-identical in both builds, so a layout constant. A second copy (`osos+0x4AC/0x4B0`: `0x10390000`,
-`0x1452F014`) sizes that region at `0x19F014`, asserting (line 231) end ≤ limit. The 4G analogue of the 5.5G
-`0x800004` test — **3.56 MiB, not 8 MiB**, unrelated to the 32 MiB of SDRAM. No code reads the `!ATA` directory
-(no literal near `0x4200…0x4250`).
+Reset vector `osos+0x000 → 0x1EC`. At `osos+0x268…0x284`, decoded from the raw words:
 
-**Zero** address literals sit in `(0x35B514, 0x390000)` (the slack is empty); **1,742** point into
-`[0x390000, 0x52F014)`. Crossing it overwrites live statics: honour `len ≤ 0x38BA00`, not `0x390008`.
+```text
+0x268  e59f0078   ldr  r0, [pc, #0x78]   ; literal at 0x2e8 = 0x04356F10
+0x26c  e59f1078   ldr  r1, [pc, #0x78]   ; literal at 0x2ec = 0x10390004
+0x270  e1b00380   lsl  r0, r0, #7        ; strips a 25-bit tag, keeping low 25 bits
+0x274  e1b003a0   lsr  r0, r0, #7
+0x278  e1b01381   lsl  r1, r1, #7
+0x27c  e1b013a1   lsr  r1, r1, #7
+0x280  e1500001   cmp  r0, r1            ; 0x356F10 vs 0x390004
+0x284  cb041604   blgt 0x1010A09C        ; GT, so never taken
+```
+
+Both operands come from the literal pool. `0x356F10` is stock `length − 4`, and `0x390004` is the statics start
+plus 4, so the assertion reads `(len − 4) ≤ 0x390004` and was true by construction when Apple built it. Nothing
+reads the `!ATA` directory length field and compares it to anything: the device's own copy of this code still
+holds stock's `0x04356F10` while its directory `length` is `0x363130`, and it boots. So a patched length is not
+rejected here, and there is no test to satisfy or fool.
+
+Two consequences. Max legal `length` is `0x390008`, giving 233,716 bytes over stock. An earlier version of this
+document reported 215,788 bytes (`len ≤ 0x38BA00`), which subtracted the `0x4600` image prefix twice: the two
+operands of the `cmp` are in the same units, so no conversion is needed.
+
+The layout limit itself still holds. **Zero** address literals sit in the slack `(0x35B514, 0x390000)`, while
+**1,742** point into `[0x390000, 0x52F014)`. Writing there over live statics. A second assertion at
+`osos+0x4AC/0x4B0` (`0x10390000`, `0x1452F014`) sizes that region at `0x19F014`, which is the statics extent.
 
 ## (b) `load = 0xffffffff`
 
@@ -37,13 +52,22 @@ empty slots hold `0xFFFFFFFF`, which is what the loader left there. The destinat
 
 ## (c) moving aupd
 
-Cheap and proven: the loader moved it `0x35B600 → 0x367800` and the device boots. Only `devOffset` changes;
-the 512-byte pre-payload block and non-byte-sum checksum travel unchanged; that block was never rewritten
-while osos grew 49,692 bytes, so it binds neither length nor content at boot. Space, not permission, blocks
-us: grown osos ends at `0x390000`, leaving 921,160 bytes to the current `aupd` end (`0x470E48`) against
-`aupd`'s 1,087,048 — 165,888 short. Keeping `aupd` therefore caps growth at 208 bytes; the full
-210.7 KiB needs its directory entry dropped, restoring from a stock copy on the FAT volume (cf. the loader's
-`apple_os.ipod`) — a ticket-0016 trade.
+Cheap and proven: the loader moved it `0x35B600 → 0x367800` and the device boots. Only `devOffset` changes; the
+512-byte pre-payload block and non-byte-sum checksum travel unchanged; that block was never rewritten while
+osos grew 49,692 bytes, so it binds neither length nor content at boot.
+
+The disk arithmetic, in partition coordinates. Stock `osos` occupies `0x4400 … 0x35B314` and `aupd` starts at
+`0x35B600`, so a stock image has `0x2EC` = **748 bytes** of slack. On this device `osos` occupies
+`0x4400 … 0x367530` and `aupd` sits at `0x367800`, leaving `0x2D0` = **720 bytes**. Growing `osos` to its
+ceiling puts its end at `0x394408`, and `aupd` is 1,087,048 bytes, so an intact `aupd` would run to `0x49D850`.
+The partition is 41,094,144 bytes, so there is room in principle, but `0x470E48` is where the device-owned tail
+begins, so keeping `aupd` whole while growing to the ceiling means placing part of it in the region the device
+writes while running. The choice is therefore `aupd` intact and inside today's bounds, or maximal `osos` with
+`aupd` moved into or replaced from the tail, or `aupd` dropped and restored from a stock copy on the FAT volume
+as the loader does with `apple_os.ipod`. That is a ticket-0016 decision, not a technical wall.
+
+A lead worth recording: the device-owned tail starts exactly where `aupd` ends. Whether `aupd` or the updater
+owns that region is untested, and it is the cheapest way to explain 34.7 MiB.
 
 ## (d) the tail: not free, not hibernation
 
@@ -56,7 +80,12 @@ device-owned, likely encrypted. Leave it: the ceiling sits 5.2 MiB from image st
 
 ## (e) verdict
 
-**210.7 KiB from stock, 162.2 KiB here**, ample for a patch set — the Rockbox loader alone is 48.5 KiB. More is mechanical: shift ~1,742 literals plus three layout constants and the probe at `osos+0x350`
-— a scriptable relink, affordable in 32 MiB of RAM; worth it only once 210 KiB is spent. In passing: `vers`
-**does** discriminate (`0x500A` = 3.1.0, `0x500B` = 3.1.1); `0x390000` here is not the Classic's `0x39000000`
-GPIO base.
+**228 KiB of address space over stock, 748 bytes of disk slack on a stock image, about 180 KiB here.** Code is
+not scarce: iPodFirm's whole Album Artists feature is 3,688 bytes. Data is scarce, because the image length
+pays for file bytes, so a per-track index must be allocated at runtime through Apple's allocator rather than
+shipped in the image. Going past `0x390000` is mechanical but ugly: shift about 1,742 address literals plus the
+layout constants, a scriptable relink affordable in 32 MiB of RAM, worth attempting only once 228 KiB is spent.
+The cheaper question is whether payload needs to live in the image at all, which is
+[ticket 0022](../../issues/0022-where-a-payload-can-live-the-image-ceiling-versus-a-file-on-the.md).
+In passing: `vers` **does** discriminate (`0x500A` = 3.1.0, `0x500B` = 3.1.1); `0x390000` here is not the
+Classic's `0x39000000` GPIO base.
