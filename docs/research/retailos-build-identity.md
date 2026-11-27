@@ -228,8 +228,12 @@ Fetched from the item's own file listing and checked against the local copies on
 | `Firmware-4.3.1.1` | 3.1.1 | 4,607,488 | yes |
 
 `Firmware-4.3.1` and `Firmware-10.3.1` carry the same md5, and so do `Firmware-4.3.0.2` and
-`Firmware-10.3.0.2`: families 4 and 10 ship identical payloads build for build, which matches the 3.1.1 IPSW
-manifests (`identicalToUpdaterFamily = 4`).
+`Firmware-10.3.0.2`, which matches the 3.1.1 IPSW manifests (`identicalToUpdaterFamily = 4`).
+
+**Updater family is updater plumbing, not hardware.** Within the 4G mono it routed different disk capacities to
+different updater file locations while the firmware stayed identical, which is why the payloads hash the same.
+Stated by the product owner from Apple's updater distribution; the shared md5s above are the local confirmation.
+Nothing in a target profile keys on updater family.
 
 **3.1.1 is the supported build.** It is the newest release in the folder, it is what the attached device runs,
 and Apple's IPSW manifest signs it as `BuildID 51478528` (`0x03118000`), `FamilyID 4`. The earlier builds are
