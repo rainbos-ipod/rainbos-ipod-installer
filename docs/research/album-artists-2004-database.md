@@ -62,8 +62,10 @@ Tolerance for the unknown is real, which is what makes the patch a hook rather t
   although no `Grouping` string exists here.
 - `trk`/`mhit` element 2 is 212 bytes with 748 bytes spare after the fields — room for our own `u32` string-id
   slot if we want one on the record rather than in a side table.
-- Browse sorting reads fixed offsets (`trk+0x18`, `trk+0x24`, `trk+0x30`) plus the string table at
-  `0x80ff8000`, so a compare-filter plus record hook is the right shape.
+- Browse sorting reads fixed record offsets (`trk+0x18`, `trk+0x24`, `trk+0x30`), so a compare-filter plus
+  record hook is the right shape. The `0x80ff8000` string base claimed here in an earlier pass is **not**
+  referenced anywhere in the image: the browse filter is a field-mask descriptor, not a raw string-table walk.
+  See [album-artists-hook-sites.md](album-artists-hook-sites.md).
 
 There is no album-artist string, menu or sort key in the firmware: `AlbumArtist`, `AART`, `MPAA`, `sort`,
 `Grouping`, `Compilation`, `SoundCheck` and `Normalization` are all absent from osos. So a browse entry needs UI
