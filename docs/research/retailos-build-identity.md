@@ -156,8 +156,9 @@ non-zero, so treat the reason it works as unresolved.
    | `ATAWorkLoopIRQTask` | `0x32C134` | `0x32D3E4` | `+0x12B0` |
 
    The drift is **non-uniform** (0 … `+0x12B0`), so no single shift maps one build onto another.
-   Per-build profiles are mandatory; there is no such thing as "PP5020 offsets". The *silicon* family
-   buys you a compiler, nothing else — see `GLOSSARY.md`, "Two-field rule".
+   There is no such thing as "PP5020 offsets". This is survivable only because the installer patches a
+   stock binary it can identify and never patches whatever the player holds, and because exactly one build
+   per model is supported: see [Installer architecture](../architecture-installer.md).
 
 **Cheapest proof, in order.** (1) Read `iPod_Control/Device/SysInfo` off the mounted volume and compare
 `BuildID` to the IPSW manifest's `0x03118000` — one plain file read, and the build is named. (2) If the

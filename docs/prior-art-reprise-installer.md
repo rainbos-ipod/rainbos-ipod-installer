@@ -57,7 +57,9 @@ The one large portable UI chunk is the extension surface (~1,100 lines).
 research notes report **native wInd3x support for nano 3G**, which is the same S5L8702 as the Classic.
 So Reprise's device layer is roughly one firmware profile away from nano 3G, while every PortalPlayer
 model needs a transport nobody has written. Multi-model earns its keep across the DFU family for
-nearly free; it costs a new injector for the disk-mode family. See `GLOSSARY.md`, "Two-field rule".
+nearly free; it costs a new injector for the disk-mode family. That transport split is the only family
+word left in the [glossary](../GLOSSARY.md) after
+[Installer architecture](architecture-installer.md) retired the rest.
 
 ## Reproduce
 

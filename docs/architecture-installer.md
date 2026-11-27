@@ -1,0 +1,134 @@
+# Installer architecture
+
+Decided with the product owner on 2026-11-27 across the grilling of
+[ticket 0012](../issues/0012-target-profile-what-identifies-a-model-and-its-firmware.md) (target profile) and
+[ticket 0016](../issues/0016-backup-refusal-and-restore-promise-for-a-disk-mode-device.md) (backup, refusal and
+restore). This is the shape the injector contract, the shell workflow and the bundle format all have to fit.
+Vocabulary is in [the glossary](../GLOSSARY.md).
+
+## The one decision everything else follows from
+
+The installer never edits what is on the player. It builds a complete patched firmware image on the Mac and
+writes that over the player's firmware area.
+
+That came from the product owner's observation that flashing the whole thing makes the previous contents
+irrelevant. It is what removed three problems at once: no need to verify the layout of whatever the player
+holds, no wrong-build refusal, and no in-place surgery on a 21-year-old device while growing an image and
+repairing its pointers.
+
+Consequences worth stating out loud:
+
+- There is no "wrong build" refusal, and there is no build check on the device. We replace the area, so a
+  player on any earlier build comes out as the supported build with our features on it. Patch addresses belong
+  to the copy we build, never to the player's copy.
+- Installing an update is the same operation as installing for the first time: rebuild from the stock binary,
+  flash. There is no incremental patching and no migration.
+- Anything in that firmware area that is not ours is destroyed, including the Rockbox chain loader found on the
+  development device. That is a consent screen, not a mystery.
+- The player's music is unaffected, because the music lives in other partitions. The 4G mono's firmware area is
+  MBR entry 0, partition-relative offset 0, 80,262 sectors, about 39.2 MiB, and it holds no user content.
+
+## Who knows what
+
+Three parts, and the boundary between them is the decision, not an implementation detail.
+
+**The model entry** ships inside the app on the Mac and holds facts about the player: how to recognise this
+model from the device, where the firmware area sits and how its images are laid out, the growth limit, the
+screen, and a measured memory allowance. It holds no feature addresses. It holds no chip family. It holds no
+assumption about which build the player is running.
+
+**A feature** is written for exactly one model and carries its own addresses and its own code. Album Artists on
+the 4G mono is one feature. If another model gets the same behaviour, that is a second feature with its own
+addresses, which is the product owner's ruling and the reason nothing here is generalised across models. The
+sixteen verified Album Artists sites live with the feature, so a feature we cannot locate is refused on its own
+instead of corrupting a shared file.
+
+**The injector** moves bytes: read, verify, write, reread. It knows neither models nor features.
+
+The raw disk access on macOS goes through `/usr/libexec/authopen`, which is already proven read-only in
+[`tools/probe_firmware_partition.swift`](../tools/probe_firmware_partition.swift) and needs no root and no
+chmod.
+
+## Inputs
+
+The person running the installer supplies the extracted Apple firmware binary for the supported build. The
+installer checks its content hash before doing anything else. Nothing else is accepted: not an IPSW, not an
+updater application, not a binary for another model. Apple firmware is never downloaded by the tool and never
+committed to a repository; Apple stopped serving these images years ago and the only working mirror found is a
+third-party collection, which is not something to build a dependency on. See
+[build identity](research/retailos-build-identity.md).
+
+For the 4G mono the supported build is RetailOS 3.1.1, the last one Apple released, `BuildID 0x03118000`, and
+the 4G mono's own update releases reached capacities through different updater files while shipping identical
+firmware, so there is one build to support and not several.
+
+## Identifying the player
+
+Ask the player. A plain file on its data volume states the family number, model number, board name and build,
+and the firmware area's own directory repeats a version field, `0x500b` on 3.1.1. One ordinary file read plus
+one sector read establishes which model entry applies. No family taxonomy sits in front of it: the 4G mono's
+single build carries drivers for two PortalPlayer chips, so chip family predicts nothing useful, and no
+decision here keys on it.
+
+## The write
+
+1. Read the player's whole firmware area into a file on the Mac. That read is also the backup.
+2. Patch the supplied stock binary into a complete intended image on the Mac, recomputing lengths and byte sums.
+3. Show what changes and get one explicit confirmation.
+4. Write an intent record on the Mac.
+5. Write the differing ranges, with the single directory sector last so the change commits in one step.
+6. Reread and compare. Clear the intent record.
+
+Only the image area is expected to differ, about 4.6 MiB of the 39.2 MiB, so a write moves far less than the
+partition size. The commit-last-directory-sector ordering comes from
+[write and recovery](research/write-and-recovery-path.md), which also records that `aupd` does not have to be
+touched at all.
+
+## What stops a write, with no override
+
+- The attached player does not identify as a model we have an entry for.
+- The supplied binary's hash is not the supported build.
+- The firmware area cannot be read cleanly, or the device cannot be opened for writing.
+- The backup just taken does not read back as written. This one is borrowed from
+  [the shipped 5.5G patcher](prior-art-ipod55firm-backend.md), which treats a backup it cannot trust as worse
+  than no backup, and it is the cheapest guarantee available.
+
+## Consent, not refusal
+
+A Rockbox chain loader in the area we are about to overwrite. We know exactly what is there and what removing
+it costs, so the screen says so and asks, rather than refusing. v1 refuses to write until that consent is
+given, which is the position reached in
+[ticket 0008](../issues/0008-rockbox-coexistence-on-disk-mode-models-what-the-loader-owns-and.md).
+
+## Warnings only
+
+Battery level. A Mac cannot read the level of an iPod sitting in disk mode, so v1 shows a warning in the app
+instead of pretending to check. Disk capacity and drive type are not checked at all; the development device
+runs an iFlash SD adapter in place of its original microdrive and that changes nothing about a firmware write.
+
+## Recovery, and what we do not promise
+
+Backups go to `~/Library/Application Support/` under our installer's name, keyed by a device id we generate on
+first contact rather than by the player's serial number, and they are kept. The intent record makes an
+interrupted write recognisable at the next launch.
+
+Writing our backup back to the player is a later feature and out of the MVP. A player that will not boot is
+restored with iTunes or Finder, which wipes the disk and the music with it, and the confirmation screen says so
+before the first write rather than after the first failure. The product owner's position is that nobody patches
+firmware on this without holding their music somewhere else.
+
+The installer does not track which RainbOS version is installed, on the player or on the Mac, and support for
+people asking for help is not part of this initiative.
+
+## Still open
+
+- Memory allowance and screen geometry: both go in the model entry, and neither is measured yet. The allocator
+  entry points are found in [the hook-site map](research/album-artists-hook-sites.md), including that it
+  returns nothing on failure and panics on one path, but the free heap size is not measured, and the screen
+  numbers should come out of the firmware rather than out of 2004 press releases.
+- The firmware area's position on 4G mono capacities other than the one measured. Development has been on a
+  single player, and family routing to different updater files was a packaging decision, so equal layout is
+  likely and unverified.
+- Whether a firmware partition is ever found somewhere other than MBR entry 0.
+- Everything downstream of this: the injector contract, the shell's screens, the bundle format, and where the
+  free space for features actually comes from.

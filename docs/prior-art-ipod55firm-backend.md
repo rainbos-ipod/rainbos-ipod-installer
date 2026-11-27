@@ -628,8 +628,9 @@ transferable conclusion is narrower and more useful: **the seam belongs at the p
 boundary, not at the operation boundary.** `Operations.swift` — 372 lines, zero address literals — would
 serve a Mini 2G unchanged today, if it were handed a different profile and a different patch set. That
 is direct support for ticket 0013's hypothesis that *injector plumbing is reusable across PortalPlayer
-firmwares*, tested against the two-field rule: same transport family (disk-mode) ⇒ the plumbing
-transfers; different build ⇒ the ~45 constants and the whole offset set do not.
+firmwares*, tested against the transport split in the [glossary](../GLOSSARY.md): same transport
+(disk-mode) means the plumbing transfers, a different build means the ~45 constants and the whole offset set
+do not.
 
 ---
 

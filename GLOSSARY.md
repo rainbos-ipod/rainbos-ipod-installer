@@ -2,23 +2,50 @@
 
 Terms for patched-stock iPod firmware across models. The previous version of this file was discarded
 during charting: "OS family" conflated two different kinds of reuse and "Backend" was defined before
-the seam had a shape.
+the seam had a shape. The 2026-11-27 revision dropped the family vocabulary altogether, because the
+4G mono settled which parts of it predicted anything. See
+[Installer architecture](architecture-installer.md).
 
 ## Bundle
 
-A signed, model-specific payload plus manifest that an installer can verify and act on. Produced by a
-backend, consumed by the shell. Never contains Apple's firmware bytes.
+A signed, model-specific payload plus manifest that the installer can verify and act on. Produced by an
+injector, consumed by the shell. Never contains Apple's firmware bytes.
 
 ## Extension
 
-An installer-managed package that adds novel functionality — a plugin — as distinct from a patch. The
-distinction is borrowed from RepriseOS, not its code.
+An installer-managed package that adds novel functionality, a plugin, as distinct from a patch. The
+distinction is borrowed from RepriseOS, not its code. Whether extensions are worth their cost on a
+model with no spare room is still open in ticket 0011 and ticket 0015.
+
+## Feature
+
+One piece of delivered behaviour, written for exactly one model. Album Artists on the 4G mono is one
+feature; if the mini ever gets the same behaviour it is a second feature that happens to share a name,
+with its own addresses and its own code. Features carry their own addresses and are never shared across
+models, so a model is added by writing new features for it rather than by generalising old ones.
 
 ## Injector
 
-The model-specific component that reads a device's firmware, writes a patched firmware, verifies the
-write, and restores a backup. One injector per transport family. May be shared across models whose
-transport is the same.
+The component that reads a player's firmware, writes firmware, verifies the write and takes the backup.
+It knows how bytes move and nothing about which model it is talking to or what a feature does. The
+mechanism differs between a raw write to a firmware partition and a DFU restore, and that difference is
+an implementation fact about the injector rather than a compatibility axis in a design document.
+
+## Model entry
+
+The facts about one model that ship inside the installer app on the Mac. It carries how to recognise the
+model from the device itself, where the firmware area sits and how it is laid out, how far code may grow
+before it overwrites Apple's own variables, what the screen can draw, and a measured memory allowance. It
+holds no feature addresses, no chip family and no firmware version of the connected player, because the
+installer replaces the whole image rather than editing what is there. See
+[Target profile](#target-profile).
+
+## Model identifier
+
+What the player states about itself, read without any privileged access to the disk: a plain file on the
+data volume carrying the family number, the model number, the board name and the build, alongside the
+version field in the firmware area's own directory. This is how the installer decides which model entry
+applies, and it is a property of the device rather than of the firmware currently installed on it.
 
 ## Patch
 
@@ -27,45 +54,38 @@ create a hook that extensions can use.
 
 ## Patched stock firmware
 
-Apple's firmware for a model, modified in place, retaining Apple's UI and playback. Not a clean-room OS
-and not Rockbox.
+Apple's firmware for a model, modified, retaining Apple's UI and playback. Not a clean-room OS and not
+Rockbox.
 
 ## RainbOS
 
-The 4G patch set, and the patched firmware it produces. Named after Apple's original rainbow logo, which is a
-joke, because the first target draws in four shades of grey and has no colour at all. The name covers the 4G
-mono work. It does not name the shell, and it makes no claim about colour models.
+The 4G mono patch set, and the patched firmware it produces. Named after Apple's original rainbow logo,
+which is a joke, because the first target draws in four shades of grey and has no colour at all. The name
+covers the 4G mono work. It does not name the installer app, and it makes no claim about colour models.
 
 ## Shell
 
-The desktop application a person uses: detects the device, selects the bundle, shows the workflow,
-performs install, update, backup, restore, and extension management. The shell holds no model
-knowledge; it asks an injector.
+The desktop application a person uses: detects the device, selects the feature set, shows the workflow,
+performs install, update and backup. The shell holds no model knowledge; it asks the injector.
 
-## Silicon family
+## Stock binary
 
-A set of models sharing a CPU and instruction set, for example the ARMv4T PortalPlayer parts
-(PP5002, PP5020, PP5021, PP5022). Predicts what a *compiler and code* can target. Does **not** predict
-shared offsets, resource formats, or UI engine.
+The extracted Apple firmware binary for the supported build, which the person running the installer
+supplies from a file they already hold. The installer checks its content hash before doing anything else
+and accepts nothing else, so an IPSW, an updater application or the wrong model is a refusal with an
+explanation. Apple firmware is never downloaded by the tool and never committed to the repository.
 
 ## Target profile
 
-The data that makes a backend specific to one model: the content hash of the supported build, the image
-base, load address, where the code ends, where the free space is, screen, RAM, and the patch sites. One
-profile covers one model, and one model has exactly one supported build: the latest Apple released,
-verified against that model's IPSW manifest where one exists. A device reporting any other build is a
-refusal, not a fallback, because Apple is releasing no more. The unit of reuse is the profile, not the
-model, and never a family.
+The design unit that the [model entry](#model-entry) implements: one model, identified by what the device
+reports about itself, with one supported build of Apple firmware, the latest it ever received, because
+Apple is releasing no more. Per-model identification is why the vocabulary has no silicon family or OS
+family in it. The 4G mono's single firmware build carries drivers for two PortalPlayer chips, so a chip
+family predicts nothing a designer can use beyond the compiler flags in a build note.
 
-## Transport family
+## Transport
 
-A set of models sharing the mechanism by which firmware bytes get in and out. Two matter here:
-**disk-mode** (a raw write to the firmware partition; PortalPlayer-era, 1G to 5.5G, mini, nano 1G) and
-**DFU** (BootROM exploit over USB against an S5L87xx; nano 3G, Classic 6G to 7G). Predicts what an
-*injector* can share. Silly to reuse an injector across transport families.
-
-## Two-field rule
-
-Silicon family and transport family are independent axes. A model pair can share one and not the
-other, and that determines whether reuse is cheap (same transport) or illusory (same CPU, different
-resource formats). Never say "OS family" without saying which axis is meant.
+How firmware bytes get in and out of a player. Two matter here: a raw write to a firmware partition, used
+by the PortalPlayer-era disk-mode models, and a DFU restore, used by the S5L87xx models. The word is kept
+because it tells an engineer which injector code applies. It is not a compatibility taxonomy, and no
+design decision keys on it.
