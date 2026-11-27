@@ -50,9 +50,12 @@ shared offsets, resource formats, or UI engine.
 
 ## Target profile
 
-The per-model, per-firmware-build data that makes a backend specific: image identity and hash, image
-base, load address, where the code ends, where the free space is, screen, RAM, and the patch sites.
-The unit of reuse is the profile, not the model.
+The data that makes a backend specific to one model: the content hash of the supported build, the image
+base, load address, where the code ends, where the free space is, screen, RAM, and the patch sites. One
+profile covers one model, and one model has exactly one supported build: the latest Apple released,
+verified against that model's IPSW manifest where one exists. A device reporting any other build is a
+refusal, not a fallback, because Apple is releasing no more. The unit of reuse is the profile, not the
+model, and never a family.
 
 ## Transport family
 

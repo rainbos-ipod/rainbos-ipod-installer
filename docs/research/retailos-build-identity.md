@@ -137,8 +137,13 @@ non-zero, so treat the reason it works as unresolved.
 2. After that correction the device is byte-identical to stock below `0x35B600`, so **every corrected
    offset under partition `0x35B600` is valid on this device right now**. At or above `0x35B600` the
    space belongs to Rockbox.
-3. Offsets do **not** survive a build change on the same model. Measured between Apple `Firmware-4.3.1`
-   (3.1.0) and `Firmware-4.3.1.1` (3.1.1) on this device's own model:
+3. Offsets do **not** survive a build change on the same model. Measured between `Firmware-4.3.1`
+   (3.1.0) and `Firmware-4.3.1.1` (3.1.1) on this device's own model. The archive names these by updater
+   family then version, so the leading `4` is updater family 4, not a product name, and the `.1` file is the
+   one the IPSW manifest signs (`BuildID 51478528`, `FamilyID 4`). The `4.3.1` file has no manifest of its own
+   locally; it is identified as the same product line by structure, carrying the same `!ATA` image directory
+   with an `aupd` of identical length, and by carrying 88 of 120 sampled 64-byte blocks from the 3.1.1 image
+   verbatim at shifted positions:
 
    | anchor | 3.1.0 | 3.1.1 | drift |
    |---|---|---|---|
