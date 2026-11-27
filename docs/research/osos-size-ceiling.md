@@ -87,5 +87,5 @@ shipped in the image. Going past `0x390000` is mechanical but ugly: shift about 
 layout constants, a scriptable relink affordable in 32 MiB of RAM, worth attempting only once 228 KiB is spent.
 The cheaper question is whether payload needs to live in the image at all, which is
 [ticket 0022](../../issues/0022-where-a-payload-can-live-the-image-ceiling-versus-a-file-on-the.md).
-In passing: `vers` **does** discriminate (`0x500A` = 3.1.0, `0x500B` = 3.1.1); `0x390000` here is not the
+In passing: `vers` **does** discriminate (`0x500A` = 3.1, `0x500B` = 3.1.1); `0x390000` here is not the
 Classic's `0x39000000` GPIO base.

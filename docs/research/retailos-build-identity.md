@@ -138,14 +138,14 @@ non-zero, so treat the reason it works as unresolved.
    offset under partition `0x35B600` is valid on this device right now**. At or above `0x35B600` the
    space belongs to Rockbox.
 3. Offsets do **not** survive a build change on the same model. Measured between `Firmware-4.3.1`
-   (3.1.0) and `Firmware-4.3.1.1` (3.1.1) on this device's own model. The archive names these by updater
+   (3.1) and `Firmware-4.3.1.1` (3.1.1) on this device's own model. The archive names these by updater
    family then version, so the leading `4` is updater family 4, not a product name, and the `.1` file is the
    one the IPSW manifest signs (`BuildID 51478528`, `FamilyID 4`). The `4.3.1` file has no manifest of its own
    locally; it is identified as the same product line by structure, carrying the same `!ATA` image directory
    with an `aupd` of identical length, and by carrying 88 of 120 sampled 64-byte blocks from the 3.1.1 image
    verbatim at shifted positions:
 
-   | anchor | 3.1.0 | 3.1.1 | drift |
+   | anchor | 3.1 | 3.1.1 | drift |
    |---|---|---|---|
    | `*** assertion failed: %s` | `0x17F40` | `0x17F40` | `0x0` |
    | `Small Speakers` | `0x17AA74` | `0x17BB44` | `+0x10D0` |
@@ -206,9 +206,31 @@ the whole investigation: one 4.6 MB download and three Python passes.
 * Target-profile image identity for 4G mono should be recorded as SHA-256
   `5b5ce4e5…378d58` / 4,607,488 bytes / `osos` `0x4600 + 0x356F14` / `aupd` `0x35B800 + 0x109448` /
   BuildID `0x0311_8000`, and **one profile covers FamilyID 4 and 10** — the "may cover both"
-  guess in *Not yet specified* on the map is now confirmed, though other 4G builds (3.1.0 and below,
+  guess in *Not yet specified* on the map is now confirmed, though other 4G builds (3.1 and below,
   present in the archive) are separate profiles.
 * Patch budget must be read as **748 bytes of stock headroom** plus whatever relocating `aupd` buys,
   not 50 KiB of discovered slack. Ticket 0005's premise gets harder, not easier.
 * A target profile needs a cheap identity probe that does not touch the raw disk: `SysInfo` on the
   mounted volume. That is worth carrying into ticket 0012.
+
+### The complete 4G build list, with provenance verified
+
+The archive folder is named `4:10 4g`: updater families 4 and 10 for the iPod 4G. File names are
+`Firmware-<updater family>.<version>`, so the leading number is the updater family and never a product name.
+Fetched from the item's own file listing and checked against the local copies on 2026-11-27 by md5:
+
+| file | version | bytes | md5 verified against local copy |
+|---|---|---|---|
+| `Firmware-4.3.0` | 3.0 | 4,423,680 | not held locally |
+| `Firmware-4.3.0.1` | 3.0.1 | 4,424,704 | not held locally |
+| `Firmware-4.3.0.2` | 3.0.2 | 4,545,536 | not held locally |
+| `Firmware-4.3.1` | 3.1 | 4,602,368 | yes |
+| `Firmware-4.3.1.1` | 3.1.1 | 4,607,488 | yes |
+
+`Firmware-4.3.1` and `Firmware-10.3.1` carry the same md5, and so do `Firmware-4.3.0.2` and
+`Firmware-10.3.0.2`: families 4 and 10 ship identical payloads build for build, which matches the 3.1.1 IPSW
+manifests (`identicalToUpdaterFamily = 4`).
+
+**3.1.1 is the supported build.** It is the newest release in the folder, it is what the attached device runs,
+and Apple's IPSW manifest signs it as `BuildID 51478528` (`0x03118000`), `FamilyID 4`. The earlier builds are
+listed for identification only; nothing in this project targets them, under the one-build-per-model rule.

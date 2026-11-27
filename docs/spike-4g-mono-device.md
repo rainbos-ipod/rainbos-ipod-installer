@@ -48,7 +48,7 @@ boardHwSwInterfaceRev: 0x00050013    HddFirmwareRev: iFlash85    RegionCode: LL(
 ```
 
 The dump is byte-for-byte Apple RetailOS 3.1.1 in the layout the research repo documents; stock `osos` has
-`length = 0x356f14` and `entry = 0`. `vers` does discriminate builds: `0x500A` = 3.1.0, `0x500B` = 3.1.1.
+`length = 0x356f14` and `entry = 0`. `vers` does discriminate builds: `0x500A` = 3.1, `0x500B` = 3.1.1.
 Full derivation: [Which RetailOS build is on this device](../issues/0004-which-retailos-build-is-on-this-device-and-where-is-the-matching.md).
 
 ## Two images, not three
