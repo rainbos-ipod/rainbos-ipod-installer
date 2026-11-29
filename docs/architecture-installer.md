@@ -120,6 +120,25 @@ firmware on this without holding their music somewhere else.
 The installer does not track which RainbOS version is installed, on the player or on the Mac, and support for
 people asking for help is not part of this initiative.
 
+## The injector
+
+Settled with the product owner on 2026-11-27 in
+[ticket 0013](../issues/0013-the-injector-contract-what-a-model-backend-must-implement-and-wh.md). The
+injector is linked into the app, and the app picks which injector to call. It receives a complete intended
+image of the firmware area, built and patched by the installer, diffs it against the read, writes the differing
+ranges, and reads back to confirm. It performs no patching, so the bytes about to land are one artifact the
+layer above can inspect before consent is given.
+
+Everything that does not need a player runs against a plain file holding the firmware area, including write
+planning and rehearsing a whole write against a captured image. Privilege comes from Apple's `authopen` in two
+elevated opens, one for reading at attach and one for writing after consent, each released as soon as its work
+is done.
+
+The injector refuses only its own integrity failures, namely a device it cannot read cleanly, a device it cannot
+open for writing, and a backup that does not read back as written. Decisions about which model this is, and
+whether the supplied binary is the file we support, sit above it, which is what keeps any list of models out of
+the injector.
+
 ## Still open
 
 - Memory allowance and screen geometry: both go in the model entry, and neither is measured yet. The allocator
@@ -130,5 +149,5 @@ people asking for help is not part of this initiative.
   single player, and family routing to different updater files was a packaging decision, so equal layout is
   likely and unverified.
 - Whether a firmware partition is ever found somewhere other than MBR entry 0.
-- Everything downstream of this: the injector contract, the shell's screens, the bundle format, and where the
-  free space for features actually comes from.
+- Everything downstream of this: the shell's screens, the bundle format, and where the free space for
+  features actually comes from.
