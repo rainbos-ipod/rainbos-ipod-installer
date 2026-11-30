@@ -1,5 +1,9 @@
 # Research: Album Artists end to end on a 2004 database
 
+> **Findings only.** Measured read-only, and true whatever the firmware effort turns out to be.
+> The 4G firmware effort has no defined target yet, so nothing in this file is a design decision;
+> see [Direction for the iPod 4G firmware effort](../../issues/0029-direction-for-the-ipod-4g-firmware-effort.md).
+> Installer decisions live in [architecture-installer.md](../architecture-installer.md).
 Ticket: [Album Artists end to end on a 2004 database](../../issues/0007-album-artists-end-to-end-on-a-2004-database.md).
 2026-11-27, read-only. Stock `~/ipod-research/4g-mono/stock/Firmware-4.3.1.1`, byte-identical to the device's
 Apple code; capstone ARMv4; compared against `iPod5.5Firm` and `repriseos`.
@@ -63,7 +67,7 @@ Tolerance for the unknown is real, which is what makes the patch a hook rather t
 - `trk`/`mhit` element 2 is 212 bytes with 748 bytes spare after the fields — room for our own `u32` string-id
   slot if we want one on the record rather than in a side table.
 - Browse sorting reads fixed record offsets (`trk+0x18`, `trk+0x24`, `trk+0x30`), so a compare-filter plus
-  record hook is the right shape. The `0x80ff8000` string base claimed here in an earlier pass is **not**
+  record hook is a plausible shape, not a chosen one. The `0x80ff8000` string base claimed here in an earlier pass is **not**
   referenced anywhere in the image: the browse filter is a field-mask descriptor, not a raw string-table walk.
   See [album-artists-hook-sites.md](album-artists-hook-sites.md).
 
@@ -79,20 +83,23 @@ Play Counts) so reading them is not forbidden, but it means writing ID3v2 **and*
 scratch, plus path translation and a rescan per load, to obtain what the database already holds. Dead end
 relative to reading kind 22.
 
-## Cost
+## Size, for scale
 
-Not an objection. Total budget is 166,096 bytes on this device
-([size ceiling](osos-size-ceiling.md)); iPodFirm's whole feature is 3,688 bytes and the hook is a trampoline
-before `0xb6c14`.
+Prior art gives a rough order of magnitude rather than a budget: one shipped implementation of this feature is
+3,688 bytes of code plus hooks. The address space available over a stock image is 233,716 bytes, about 228 KiB,
+and about 180 KiB on the development device ([size ceiling](osos-size-ceiling.md)). Which portion any one
+feature may take is unruled, and depends on how the image is built and whether payload lives in the image at all.
 
-## Remaining work
+## What is established and what is not
 
-1. Find the 4G hook sites independently, using iPodFirm's set of site *kinds* as the checklist. The importer
-   dispatch and its skip path are already located in our coordinates; the load, build, filter, activate, reset
-   and clear equivalents are not.
-2. Side index keyed by record id, sized against whatever memory allowance the firmware effort sets for it.
-3. A Browse sibling entry plus screen strings, via the UI mechanism ticket.
-4. Decide whether sort album artist (29) drives the index or artist (23) does, as Reprise keeps both columns.
+Established: the importer discards kinds 22 and 29, and the dispatch and skip paths are located in [the hook-site
+map](album-artists-hook-sites.md), which records sixteen verified patch points with instruction-word anchors.
+
+Not established: how this generation builds menus, settings and strings, so the cost of a browse entry is
+unknown; how much memory is free at run time for an index; whether an index should key on sort album artist (29)
+or artist (23), which the two prior implementations answer differently; and whether this feature is what the
+firmware effort should build first, which
+[the firmware story](../../issues/0029-direction-for-the-ipod-4g-firmware-effort.md) has to decide.
 
 **Cheapest possible demo, if one is ever wanted:** the host writes the album-artist string into kind 12 and
 stock firmware lists it under Music > Composers with zero firmware bytes — a relabel only. It is a trick, not a

@@ -1,5 +1,9 @@
 # Research: which RetailOS build is on the attached 4G mono, and where is the stock image
 
+> **Findings only.** Measured read-only, and true whatever the firmware effort turns out to be.
+> The 4G firmware effort has no defined target yet, so nothing in this file is a design decision;
+> see [Direction for the iPod 4G firmware effort](../../issues/0029-direction-for-the-ipod-4g-firmware-effort.md).
+> Installer decisions live in [architecture-installer.md](../architecture-installer.md).
 Ticket: [0004](../../issues/0004-which-retailos-build-is-on-this-device-and-where-is-the-matching.md).
 Evidence session, 2026-11-26. Device dump `~/ipod-research/4g-mono/firmware_partition.bin`
 (41,094,144 bytes). Stock reference `~/ipod-research/4g-mono/stock/Firmware-4.3.1.1` — **outside the

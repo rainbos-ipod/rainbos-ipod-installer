@@ -1,5 +1,9 @@
 # Research: writing a patched osos to a 4G mono, and getting it back
 
+> **Findings only.** Measured read-only, and true whatever the firmware effort turns out to be.
+> The 4G firmware effort has no defined target yet, so nothing in this file is a design decision;
+> see [Direction for the iPod 4G firmware effort](../../issues/0029-direction-for-the-ipod-4g-firmware-effort.md).
+> Installer decisions live in [architecture-installer.md](../architecture-installer.md).
 Ticket: [0006](../../issues/0006-write-and-recovery-how-a-patched-image-gets-onto-a-4g-mono-and-h.md).
 Read-only. Evidence: `iPod5.5Firm`, Rockbox `ipodpatcher`, the dump.
 

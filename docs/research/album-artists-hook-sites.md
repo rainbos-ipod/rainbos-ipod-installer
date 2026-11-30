@@ -1,5 +1,9 @@
 # Album Artists hook sites in RetailOS 3.1.1 (4G mono)
 
+> **Findings only.** Measured read-only, and true whatever the firmware effort turns out to be.
+> The 4G firmware effort has no defined target yet, so nothing in this file is a design decision;
+> see [Direction for the iPod 4G firmware effort](../../issues/0029-direction-for-the-ipod-4g-firmware-effort.md).
+> Installer decisions live in [architecture-installer.md](../architecture-installer.md).
 Answers
 [Map every hook site Album Artists needs in RetailOS 3.1.1](../../issues/0025-map-every-hook-site-album-artists-needs-in-retailos-3-1-1.md).
 
@@ -91,6 +95,11 @@ Pool primitives (verified by call sites, signatures read from callers):
 Confidence key — **verified**: the instruction words quoted were read from the stock image at that offset and
 the behaviour was read from the surrounding disassembly. **inferred**: the site is real but the *role* is a
 judgement (e.g. "this is the Artists level" rather than "this is a browse level").
+
+The column headed *what a patch must do* is the only speculative column, and it is speculative about a shape
+nobody has chosen. It says what an in-image implementation of this one feature would need at that site, written
+before the firmware effort had a target. Read it as one option's consequences. The offsets, the words, and the
+description of what the stock code does are the measurements.
 
 | # | image offset | runtime | site | what the stock code does | anchor words (stock image) | what a patch must do | confidence + reason |
 |---|---|---|---|---|---|---|---|

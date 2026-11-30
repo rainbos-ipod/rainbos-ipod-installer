@@ -1,5 +1,11 @@
 # iPodFirm (`iPod5.5Firm`) as prior art: the target-descriptor and backend ledger
 
+> **Prior art, not a base.** Read because nothing else known ships firmware patches over this transport, not
+> because anything here is built on it. Nobody chose it as a foundation: its addresses belong to other
+> firmware builds for other models, and its author states they will not add models. Where a line below says
+> something *transfers*, that is a suggestion for the record, not a decision. Firmware direction belongs to
+> [the firmware story](../issues/0029-direction-for-the-ipod-4g-firmware-effort.md); installer decisions are in
+> [architecture-installer.md](architecture-installer.md).
 Audited 2026-11-28 against the local read-only clone at `/Users/michael/code/iPod5.5Firm`
 (`43eda56` "Build iPodFirm 0.1.277", GPL-2.0-or-later, Swift 6 / SwiftUI macOS 14 + a parallel Python
 CLI). Recorded for ticket

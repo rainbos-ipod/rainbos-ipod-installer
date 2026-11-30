@@ -1,5 +1,9 @@
 # Census: album artist is already on the device
 
+> **Findings only.** Measured read-only, and true whatever the firmware effort turns out to be.
+> The 4G firmware effort has no defined target yet, so nothing in this file is a design decision;
+> see [Direction for the iPod 4G firmware effort](../issues/0029-direction-for-the-ipod-4g-firmware-effort.md).
+> Installer decisions live in [architecture-installer.md](architecture-installer.md).
 The database on the attached 4G mono, read directly. 2026-11-27, read-only file access.
 `iPod_Control/iTunes/iTunesDB`, 10,630,965 bytes, SHA-256 `1b764796…`, 5,500 track records. The library is
 written by ZenPod (`iTunesDB.zenpod-backup`, `iPod_Control/iOpenPod`), not iTunes.

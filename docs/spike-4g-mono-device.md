@@ -1,5 +1,9 @@
 # Spike: what the attached iPod 4G mono exposes about its own firmware
 
+> **Findings only.** Measured read-only, and true whatever the firmware effort turns out to be.
+> The 4G firmware effort has no defined target yet, so nothing in this file is a design decision;
+> see [Direction for the iPod 4G firmware effort](../issues/0029-direction-for-the-ipod-4g-firmware-effort.md).
+> Installer decisions live in [architecture-installer.md](architecture-installer.md).
 Device: iPod 4th generation mono, Click Wheel, FireWire era, connected by USB-C 30-pin cable, mounted as
 `PLAYLIST`. `diskutil` reports 249.7 GB and `SysInfo` reports `HddFirmwareRev: iFlash85` — the storage is an
 **iFlash SD-card adapter**, not a 2004 microdrive, so write behaviour, flush semantics and failure modes here
@@ -64,23 +68,25 @@ is the encrypted `aupd` updater, so the 5.5G "move rsrc" escape hatch does not e
 stored in its directory entry either — it lives in the IPSW's `Restore/Accounting` manifest, which is why that
 image is read-only for us.
 
-## Headroom: 210.7 KiB over stock, 166,096 bytes on this device
+## Headroom: about 228 KiB over stock, about 180 KiB on this device
 
-The ceiling is an address, not the disk. The boot loader's size test is relative, and osos is addressed as a
-monolithic image, so growth stops where Apple's statically addressed data begins: **image offset `0x390000`**.
-Stock `osos` ends at `0x35B514`, giving a legal maximum length of `0x38BA00` — **215,788 bytes (210.7 KiB) over
-stock**, and **166,096 bytes** as this device stands. Derivation:
+The ceiling is an address, not a disk gap. osos runs at addresses equal to image offsets, so growth stops where
+Apple's statically addressed data begins, at **image offset `0x390000`**. Stock `osos` is `0x356F14` long, so the
+legal growth over a stock image is **`0x390008 − 0x356F14` = 233,716 bytes, about 228 KiB**, and about
+**180 KiB** on this device, because the loader already spent roughly 49 KiB. There is **no boot-code length test**:
+the comparison sometimes described as one takes both operands from literals in the image, so it is a build-time
+assertion and cannot fire at runtime. Derivation:
 [How far can osos grow on a 4G mono](../issues/0005-how-far-can-osos-grow-on-a-4g-mono-the-boot-code-s-size-test-and.md).
 
 Two consequences worth stating plainly:
 
-- **A stock image has only 748 bytes of slack before `aupd`**, which sits at `0x80000` in stock. The room this
-  device has exists because the third-party loader relocated `aupd` to `0x367800`; it is not available to a
-  stock image, so the free-space policy must be written against stock.
-- `aupd` is relocatable — the loader proves it — but moving it still leaves it 165,888 bytes short of a maximal
-  osos, so keeping `aupd` whole caps growth at 208 bytes. Dropping its directory entry buys the full budget and
-  gives up the vendor updater: a
-  [Backup, refusal and restore promise(../issues/0016-backup-refusal-and-restore-promise-for-a-disk-mode-device.md) trade.
+- **A stock image has 748 bytes of slack before `aupd`**, which sits immediately after `osos` at `0x35B600`. The
+  room this device shows exists because the third-party loader relocated `aupd` to `0x367800`, so any growth
+  budget has to be measured against a stock image, not against this one.
+- `aupd` is relocatable, and the loader proves it, but moving it still leaves it far short of a maximal osos, so
+  keeping `aupd` whole caps growth tightly. Dropping its directory entry buys the full budget and gives up the
+  vendor updater, which is a
+  [Backup, refusal and restore promise](../issues/0016-backup-refusal-and-restore-promise-for-a-disk-mode-device.md) trade.
 
 ## The 34.7 MiB tail is spoken for
 

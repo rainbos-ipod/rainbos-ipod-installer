@@ -4,7 +4,7 @@ Terms for patched-stock iPod firmware across models. The previous version of thi
 during charting: "OS family" conflated two different kinds of reuse and "Backend" was defined before
 the seam had a shape. The 2026-11-27 revision dropped the family vocabulary altogether, because the
 4G mono settled which parts of it predicted anything. See
-[Installer architecture](architecture-installer.md).
+[Installer architecture](docs/architecture-installer.md).
 
 ## Bundle
 

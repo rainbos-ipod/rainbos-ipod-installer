@@ -1,5 +1,9 @@
 # Research: Rockbox coexistence on a 4G mono
 
+> **Findings only.** Measured read-only, and true whatever the firmware effort turns out to be.
+> The 4G firmware effort has no defined target yet, so nothing in this file is a design decision;
+> see [Direction for the iPod 4G firmware effort](../../issues/0029-direction-for-the-ipod-4g-firmware-effort.md).
+> Installer decisions live in [architecture-installer.md](../architecture-installer.md).
 Ticket: [0008](../../issues/0008-rockbox-coexistence-on-disk-mode-models-what-the-loader-owns-and.md).
 Read-only. Evidence: the dump; `ipodpatcher.c`; `download.rockbox.org/bootloader/ipod/`;
 `iPod5.5Firm`.
@@ -47,15 +51,17 @@ Unmeasurable here (rockbox.org stats are bot-walled). ipod4g is still built (nig
 is one click, and every 4G mono in this kit (n=1 — our attached device) is already loader'd. But our buyer
 kept Apple's UI and Finder sync: refusal costs the overlap, not the market.
 
-## Recommendation
+## What this settled for the installer
 
 v1 preserves nothing and refuses nobody. Detect (`entry != 0`), report the loader (span + hash into the
 backup), refuse to **write** until one-touch consent to remove it — after a verified whole-partition backup,
 which already holds Rockbox and reverses the removal (0006). *This removes your Rockbox boot loader; reinstall
 it with Rockbox Utility or restore the backup.* Read, backup, verify and restore keep working on loader'd
-devices.
+devices. Ruled in [ticket 0008](../../issues/0008-rockbox-coexistence-on-disk-mode-models-what-the-loader-owns-and.md)
+and carried into [architecture-installer.md](../architecture-installer.md); everything below this heading is
+mechanism detail, and beyond the consent gate nothing there is adopted.
 
-## Injector
+## Detection, as adopted
 
 Parse, do not preserve. Probe returns `appleCodeLen` (= entry) and `loader` (absent, or span + hash). The
 write path gates hard: `entry != 0` without consent aborts (borrow the stop code `rockbox`); with consent,
