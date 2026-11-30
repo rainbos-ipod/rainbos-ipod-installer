@@ -229,7 +229,7 @@ Consequences for the design:
 2. **Screen entry ("Music > Artists").** `0x1b3644` is the ASCII string `Composers` in the UI string blob, not
    code. Strings are not referenced by address literal (a full-image scan for literals in `0x1b3000`–`0x1b6000`
    returns 6 unrelated hits), and `BMap`/`View`/`TCmd` are absent, so the string→menu→screen mechanism is still
-   unknown. That is ticket 0010's trace, and it is genuinely the other half of this answer.
+   unknown. That trace has not been done, and it is genuinely the other half of this answer.
 3. **Letter / A–Z index hook.** `0x91fc0` compares only the first code unit and is used by S16 with a
    "distinct first letter" flag at `browser+0x233`; the A–Z scroller entry point itself was not identified.
 4. **Collation details.** `0x92e58(text, units, 0x1d)` and `0x32ca0` (used by S8's article stripping) were not

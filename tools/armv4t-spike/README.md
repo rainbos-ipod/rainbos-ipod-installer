@@ -1,8 +1,7 @@
 # ARMv4T in-place code spike
 
 Recovered from a spike that died mid-run when the machine slept. This is a spike, not a build system, and
-nothing here is wired into anything. Ticket [0023](../../issues/0023-place-armv4t-code-at-a-chosen-address-on-the-host.md)
-finishes it and decides what, if anything, graduates into `tools/`.
+nothing here is wired into anything, and the firmware effort that would use it has no defined target yet.
 
 ## What is here
 
@@ -30,7 +29,7 @@ finishes it and decides what, if anything, graduates into `tools/`.
 
 ## What is still unproven
 
-Ticket 0023 owns these. Nothing here yet shows a hook placed at a real free address inside the osos image, with
+Nothing here yet shows a hook placed at a real free address inside the osos image, with
 branches and data addresses verified against a disassembly, and with ARMv6-only relocations such as `MOVW`
 rejected rather than silently emitted. That last one matters: clang will happily emit `MOVW`/`MOVT` pairs for a
 large constant when the CPU is not pinned correctly, and an ARM7TDMI faults on them.

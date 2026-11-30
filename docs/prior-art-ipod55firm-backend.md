@@ -485,8 +485,8 @@ Hook sub-keys: `kind` / `at` / `expect` / `to` on all 169; `chain` on **44**; `c
 `kind ∈ {word, bl, b}` (`:616-620`); `to` is either a global function name in the patch or a `0x…`
 literal (`:612-614`). `chain` lets two patches hook the same word and call each other — a linked list
 of patches at one site, with the previous target handed in as a symbol (`chainTarget`, `:664-686`). This is
-the most sophisticated idea in the schema and the one our extension ABI
-([0011](../issues/0011-what-an-extension-abi-would-cost-on-this-model.md)) should copy: hook coexistence
+the most sophisticated idea in the schema and the one an extension ABI, if one is
+ever built here, would copy: hook coexistence
 is otherwise solved by forbidding overlap, which is what `Patcher.conflicts` (`:471-512`) does for
 everything without `chain`.
 
@@ -779,7 +779,7 @@ Every address, count and identifier in this ledger is 5G/5.5G firmware 1.3 and m
 the whole `0x7358c0`-end-of-Apple-code map in `docs/firmware-format.md`; `HwVr 0xb0005 / 0xb0011`;
 drive sizes 30/60/80 GB; `trialBase 0x800000`. Also non-transferring: the ARMv4T/ARM7TDMI clang flags
 *as a 4G decision* (our silicon family is also ARMv4T per `GLOSSARY.md`, so this one probably does
-transfer — verify against ticket 0009); the `Settings menu 24598` declarative-menu machinery, which
+transfer, but it has not been verified here); the `Settings menu 24598` declarative-menu machinery, which
 needs a UI engine of the same resource format (4G mono has no `rsrc`, per ticket 0012);
 `search-5g`'s byte; the `Apple_MDFW`/MBR-type-`0x0B/0x0C` partition tests as literals (our spike found
 MBR entry 0 type `0x00` — confirm and generalise).

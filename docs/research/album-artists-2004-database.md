@@ -68,8 +68,8 @@ Tolerance for the unknown is real, which is what makes the patch a hook rather t
   See [album-artists-hook-sites.md](album-artists-hook-sites.md).
 
 There is no album-artist string, menu or sort key in the firmware: `AlbumArtist`, `AART`, `MPAA`, `sort`,
-`Grouping`, `Compilation`, `SoundCheck` and `Normalization` are all absent from osos. So a browse entry needs UI
-resources — ticket [How the 4G mono's UI is built](../../issues/0010-how-the-4g-mono-s-ui-is-built-menus-settings-and-strings-without.md).
+`Grouping`, `Compilation`, `SoundCheck` and `Normalization` are all absent from osos. So a browse entry needs UI resources,
+and how this generation builds menus and settings is not established.
 
 ## Why the file-tag route is not the answer here
 
@@ -90,9 +90,7 @@ before `0xb6c14`.
 1. Find the 4G hook sites independently, using iPodFirm's set of site *kinds* as the checklist. The importer
    dispatch and its skip path are already located in our coordinates; the load, build, filter, activate, reset
    and clear equivalents are not.
-2. Side index keyed by record id, sized against
-   [the free-space policy](../../issues/0014-free-space-policy-what-a-4g-patch-set-may-claim.md), which has not
-   yet decided how much of the ceiling an index may hold.
+2. Side index keyed by record id, sized against whatever memory allowance the firmware effort sets for it.
 3. A Browse sibling entry plus screen strings, via the UI mechanism ticket.
 4. Decide whether sort album artist (29) drives the index or artist (23) does, as Reprise keeps both columns.
 

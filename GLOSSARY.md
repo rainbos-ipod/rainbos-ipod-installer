@@ -14,8 +14,8 @@ injector, consumed by the shell. Never contains Apple's firmware bytes.
 ## Extension
 
 An installer-managed package that adds novel functionality, a plugin, as distinct from a patch. The
-distinction is borrowed from RepriseOS, not its code. Whether extensions are worth their cost on a
-model with no spare room is still open in ticket 0011 and ticket 0015.
+distinction is borrowed from RepriseOS, not its code. Whether extensions belong in this project at all is
+unasked, and it belongs to [the firmware story](issues/0029-direction-for-the-ipod-4g-firmware-effort.md).
 
 ## Feature
 
