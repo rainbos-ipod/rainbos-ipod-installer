@@ -5,3 +5,9 @@
 research-dumps/
 .DS_Store
 __pycache__/
+Firmware-*
+Firmware_*
+*.ipw
+*.img
+*.iso
+patches/**/*.o

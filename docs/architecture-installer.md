@@ -6,6 +6,35 @@ Decided with the product owner on 2026-11-27 across the grilling of
 restore). This is the shape the injector contract, the shell workflow and the bundle format all have to fit.
 Vocabulary is in [the glossary](../GLOSSARY.md).
 
+## Stack, repositories and layout
+
+Ruled with the product owner on 2026-11-27 in
+[ticket 0020](../issues/0020-name-the-4g-patch-set-and-fix-the-repo-layout.md).
+
+The application and the repository are both **Rainbow iPod Installer**. The patched firmware for the first
+target is **RainbOS 4G**, which is the naming basis for later models rather than a name that has to be retired
+when a second model arrives.
+
+The stack is **Rust with a Tauri interface**, in the shape of the Reprise installer, whose structure we match
+deliberately so a future comparison or merge is directory-to-directory rather than a rewrite. The reason is the
+development loop it comes with: one `Backend.invoke(command, args)` seam in front of the device, with a mock
+backend and a scenario file standing in for attached players and their failure states, which is how a screen
+gets built and tested with no hardware on the desk. Our own rule, that nothing which lacks a player may require
+one, is the same requirement in other words. We write our own code, since these are different models, and the
+Reprise installer stays GPL-3 prior art that nothing here is copied from.
+
+**Firmware work has its own repository now**, `rainbos-4g` beside this one, created empty apart from the ARMv4T
+spike. Firmware build work, patch tooling and analysis scripts go there; the installer, the decision map, the
+glossary and the measurements from the device stay here. Neither repository ever holds Apple firmware, a dump of
+a player, or an image built from one, which is why dumps and stock images live in `~/ipod-research/`.
+
+Layout is in [the README](../README.md). The parts that matter to the architecture: the injector is a Rust crate
+inside `src-tauri/`, model entries are data files compiled in, and 4G feature definitions live in
+`patches/4g-mono/` in this repository because there is one model and one feature and splitting that into a
+second repository would be a distribution problem we do not have yet.
+
+Licence is undecided on purpose, and the repository stays private until something has flashed a player once.
+
 ## The one decision everything else follows from
 
 The installer never edits what is on the player. It builds a complete patched firmware image on the Mac and
