@@ -21,22 +21,25 @@ copied and whose code we did not fork. See [docs/architecture-installer.md](docs
 
 ## Layout
 
+Paths marked *planned* do not exist yet; they are where the named work goes when it starts.
+
 | Path | What lives there |
 |---|---|
 | `issues/` | The map and its tickets. Convention in `docs/agents/issue-tracker.md`. |
 | `GLOSSARY.md` | Domain vocabulary. |
 | `docs/architecture-installer.md` | The living overview of decided installer architecture. |
-| `docs/adr/` | Starts when a decision must be dated and immutable rather than edited in place. |
 | `docs/research/` | Measurements from the device and the firmware. Findings, not design. |
 | `docs/specs/` | Output of the spec-assembly ticket, one file per target. |
-| `src/` | Tauri interface. |
-| `src-tauri/` | Rust. The injector is its own crate, and model entries are data files compiled in. |
-| `patches/4g-mono/` | Feature definitions for the 4G mono: addresses and descriptors, no Apple bytes. |
 | `tools/` | The device probe and other one-off analysis. |
+| `docs/adr/` | *Planned.* Starts when a decision must be dated and immutable rather than edited in place. |
+| `src/` | *Planned.* Tauri interface. |
+| `src-tauri/` | *Planned.* Rust. The injector and the firmware format are their own crates, and model entries are data files compiled in. |
 
-Firmware build work for the 4G mono lives in [../rainbos-4g](../rainbos-4g), not here. Captured firmware areas,
-dumps and stock Apple images live outside both repositories, in `~/ipod-research/`, because they are Apple's
-copyrighted work and contain one person's device data.
+Patch definitions are not kept here. They belong to [../rainbos-4g](../rainbos-4g), which owns the firmware
+work, and reach the installer as files it reads, so this repository holds no catalogue that could disagree with
+what ships. Firmware build work for the 4G mono lives there too. Captured firmware areas, dumps and stock Apple
+images live outside both repositories, in `~/ipod-research/`, because they are Apple's copyrighted work and
+contain one person's device data.
 
 ## Two rules
 

@@ -60,7 +60,8 @@ Cheap and proven: the loader moved it `0x35B600 → 0x367800` and the device boo
 512-byte pre-payload block and non-byte-sum checksum travel unchanged; that block was never rewritten while
 osos grew 49,692 bytes, so it binds neither length nor content at boot.
 
-The disk arithmetic, in partition coordinates. Stock `osos` occupies `0x4400 … 0x35B314` and `aupd` starts at
+The disk arithmetic, in directory `devOffset` coordinates, which sit `0x200` below partition offsets; the
+tail start `0x470E48` is a partition offset, and the 512-byte difference changes no conclusion here. Stock `osos` occupies `0x4400 … 0x35B314` and `aupd` starts at
 `0x35B600`, so a stock image has `0x2EC` = **748 bytes** of slack. On this device `osos` occupies
 `0x4400 … 0x367530` and `aupd` sits at `0x367800`, leaving `0x2D0` = **720 bytes**. Growing `osos` to its
 ceiling puts its end at `0x394408`, and `aupd` is 1,087,048 bytes, so an intact `aupd` would run to `0x49D850`.

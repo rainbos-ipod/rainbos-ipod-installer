@@ -24,28 +24,38 @@ feature; if the mini ever gets the same behaviour it is a second feature that ha
 with its own addresses and its own code. Features carry their own addresses and are never shared across
 models, so a model is added by writing new features for it rather than by generalising old ones.
 
+## Firmware format
+
+The code that understands one kind of firmware area: it parses the directory, places images in it, recomputes
+lengths and checksums, and moves an image when the layout requires it. It turns a stock binary plus features into
+the intended image, and knows nothing about features or devices. A model entry names which format its model
+uses. The PortalPlayer-era disk-mode models share one, a `!ATA` directory with byte-sum checksums, so this is
+where most of the reuse between those models lives. Added 2026-12-01, when the split between model entry,
+feature and injector turned out to leave this code without an owner.
+
 ## Injector
 
 The component that reads a player's firmware, writes firmware, verifies the write and takes the backup.
-It knows how bytes move and nothing about which model it is talking to or what a feature does. The
+It knows how bytes move and nothing about which model it is talking to or what a feature does. Restoring a
+backup is the same write with the backup as the image. The
 mechanism differs between a raw write to a firmware partition and a DFU restore, and that difference is
 an implementation fact about the injector rather than a compatibility axis in a design document.
 
 ## Model entry
 
 The facts about one model that ship inside the installer app on the Mac. It carries how to recognise the
-model from the device itself, where the firmware area sits and how it is laid out, how far code may grow
+model from the device itself, which firmware format it uses, where the firmware area sits, how far code may grow
 before it overwrites Apple's own variables, what the screen can draw, and a measured memory allowance. It
-holds no feature addresses, no chip family and no firmware version of the connected player, because the
-installer replaces the whole image rather than editing what is there. See
-[Target profile](#target-profile).
+holds no feature addresses and no chip family. See [Target profile](#target-profile).
 
 ## Model identifier
 
-What the player states about itself, read without any privileged access to the disk: a plain file on the
-data volume carrying the family number, the model number, the board name and the build, alongside the
-version field in the firmware area's own directory. This is how the installer decides which model entry
-applies, and it is a property of the device rather than of the firmware currently installed on it.
+What the player states about itself, read without any privileged access to the disk where possible: the USB
+identity it enumerates with, and the version field in the firmware area's own directory. A plain `SysInfo` file
+on the data volume, carrying the family number, the model number, the board name and the build, is supporting
+evidence when present, and is not relied on because a restored or rebuilt drive may lack it. This is how the
+installer decides which model entry applies, and it is a property of the device rather than of the firmware
+currently installed on it.
 
 ## Patch
 
@@ -66,7 +76,7 @@ covers the 4G mono work. It does not name the installer app, and it makes no cla
 ## Shell
 
 The desktop application a person uses: detects the device, selects the feature set, shows the workflow,
-performs install, update and backup. The shell holds no model knowledge; it asks the injector.
+performs install, update, backup and restore. The shell holds no model knowledge; it asks the injector.
 
 ## Stock binary
 

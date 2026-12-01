@@ -31,7 +31,7 @@ not run.**
 
 ## (c) under an existing loader
 
-Mechanically yes: keep `[entry,len)` byte-for-byte, keep entry, fix `len`/`chksum`; room exists — 166,096
+Mechanically yes: keep `[entry,len)` byte-for-byte, keep entry, fix `len`/`chksum`; room exists — 184,024
 bytes below the `0x390000` ceiling if `aupd` moves (0005). It fails on ownership: Rockbox's *update* reuses
 our entry and writes the loader over our growth, its *uninstall* sets `len = entry` and truncates that
 growth, so a routine Rockbox update silently corrupts a coexistent patch. Keeping the patch reachable would

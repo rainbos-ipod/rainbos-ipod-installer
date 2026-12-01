@@ -6,6 +6,11 @@ Decided with the product owner on 2026-11-27 across the grilling of
 restore). This is the shape the injector contract, the shell workflow and the bundle format all have to fit.
 Vocabulary is in [the glossary](../GLOSSARY.md).
 
+Revised on 2026-12-01 after a review against the research: restoring a backup moved into v1, the write is
+described as non-atomic, a player must already be on the supported build, a firmware-format layer joined the
+split, the builder detects overlapping writes, and identity no longer rests on `SysInfo`. Each change is marked
+where it lands, and the affected tickets carry an amendment.
+
 ## Stack, repositories and layout
 
 Ruled with the product owner on 2026-11-27 in
@@ -28,8 +33,8 @@ spike. Firmware build work, patch tooling and analysis scripts go there; the ins
 glossary and the measurements from the device stay here. Neither repository ever holds Apple firmware, a dump of
 a player, or an image built from one, which is why dumps and stock images live in `~/ipod-research/`.
 
-Layout is in [the README](../README.md). The parts that matter to the architecture: the injector is a Rust crate
-inside `src-tauri/`, model entries are data files compiled in, and patch definitions are owned by
+Layout is in [the README](../README.md). The parts that matter to the architecture: the injector and the firmware
+format are Rust crates inside `src-tauri/`, model entries are data files compiled in, and patch definitions are owned by
 [`rainbos-4g`](../../rainbos-4g), where the firmware work happens, and reach this application as files it reads
 rather than data baked into the binary. This repository holds no separate catalogue of features, so nothing here
 can disagree with what ships. [Ticket 0018](../issues/0018-bundle-format-and-trust-what-a-package-carries-when-the-image-is.md)
@@ -45,29 +50,35 @@ writes that over the player's firmware area.
 
 That came from the product owner's observation that flashing the whole thing makes the previous contents
 irrelevant. It is what removed three problems at once: no need to verify the layout of whatever the player
-holds, no wrong-build refusal, and no in-place surgery on a 21-year-old device while growing an image and
-repairing its pointers.
+holds, no refusal over which `osos` the player runs, and no in-place surgery on a 21-year-old device while
+growing an image and repairing its pointers. A build check came back on 2026-12-01 in a narrower form, keyed on
+`aupd` rather than `osos`, for the reason given below.
 
 Consequences worth stating out loud:
 
-- There is no "wrong build" refusal, and there is no build check on the device. We replace the area, so a
-  player on any earlier build comes out as the supported build with our features on it. Patch addresses belong
-  to the copy we build, never to the player's copy.
+- Patch addresses belong to the copy we build, never to the player's copy, so nothing about the player's `osos`
+  needs to be verified before it is replaced.
+- The player must already be on the supported build, judged by its `aupd` being byte-identical to the stock
+  binary's. `aupd` is not replaced like `osos` is: it is the only writer of the boot flash, and putting a
+  different build's `aupd` on a player is untested. This was a "no wrong-build refusal" until 2026-12-01; see
+  *What stops a write*.
 - Installing an update is the same operation as installing for the first time: rebuild from the stock binary,
-  flash. There is no incremental patching and no migration.
+  flash. There is no incremental patching and no migration. Restoring a backup is the same operation again,
+  with the backup as the image.
 - Anything in that firmware area that is not ours is destroyed, including the Rockbox chain loader found on the
   development device. That is a consent screen, not a mystery.
 - The player's music is unaffected, because the music lives in other partitions. The 4G mono's firmware area is
   MBR entry 0, partition-relative offset 0, 80,262 sectors, about 39.2 MiB, and it holds no user content.
+- Building the image off the device removes patching from the write, not risk from it. The new `osos` overwrites
+  the old one in place, so a write that stops part way leaves a player that will not boot. See *The write*.
 
 ## Who knows what
 
-Three parts, and the boundary between them is the decision, not an implementation detail.
+Four parts, and the boundary between them is the decision, not an implementation detail.
 
 **The model entry** ships inside the app on the Mac and holds facts about the player: how to recognise this
-model from the device, where the firmware area sits and how its images are laid out, the growth limit, the
-screen, and a measured memory allowance. It holds no feature addresses. It holds no chip family. It holds no
-assumption about which build the player is running.
+model from the device, which firmware format its firmware area uses, where that area sits, the growth limit, the
+screen, and a measured memory allowance. It holds no feature addresses. It holds no chip family.
 
 **A feature** is written for exactly one model and carries its own addresses and its own code. Album Artists on
 the 4G mono is one feature. If another model gets the same behaviour, that is a second feature with its own
@@ -75,7 +86,19 @@ addresses, which is the product owner's ruling and the reason nothing here is ge
 sixteen verified Album Artists sites live with the feature, so a feature we cannot locate is refused on its own
 instead of corrupting a shared file.
 
+**The firmware format** is code that understands one kind of firmware area: it parses the directory, places
+images, recomputes lengths and checksums, and moves `aupd` when the layout requires it. It is what turns a stock
+binary plus features into the intended image, and it knows nothing about features or devices. The 4G mono's
+format, a `!ATA` directory at partition offset `0x4200` with 512-byte blocks and a 32-bit byte sum per image, is
+shared by the PortalPlayer-era disk-mode models, which is how Rockbox's `ipodpatcher` serves all of them. Added
+2026-12-01: the earlier three-part split left this code with no owner, because it is not data, it is not
+byte-moving, and it is not a feature.
+
 **The injector** moves bytes: read, verify, write, reread. It knows neither models nor features.
+
+A second PortalPlayer-era model is therefore expected to cost a model entry and its own features, with the
+format and the injector unchanged. That is a design position until the second model measures it, which is
+[ticket 0019](../issues/0019-mini-2g-as-the-second-profile-what-the-seam-actually-costs.md).
 
 The raw disk access on macOS goes through `/usr/libexec/authopen`, which is already proven read-only in
 [`tools/probe_firmware_partition.swift`](../tools/probe_firmware_partition.swift) and needs no root and no
@@ -124,13 +147,19 @@ better experience and cannot be honest until somebody measures what a feature co
 firmware build, and where the patches come from. Someone deciding whether to trust this reads it before plugging
 anything in, and one supported model and one build are answers worth giving early.
 
+**A player with a backup on this Mac can be restored.** Added 2026-12-01. A recognised player, or one whose
+interrupted write the intent record remembers, is offered its saved backup, with its own confirmation and its own
+write prompt. A player on an earlier build is refused with the advice to update it with Apple's tools first.
+
 ## Identifying the player
 
-Ask the player. A plain file on its data volume states the family number, model number, board name and build,
-and the firmware area's own directory repeats a version field, `0x500b` on 3.1.1. One ordinary file read plus
-one sector read establishes which model entry applies. No family taxonomy sits in front of it: the 4G mono's
-single build carries drivers for two PortalPlayer chips, so chip family predicts nothing useful, and no
-decision here keys on it.
+Ask the player, using what is always there. The USB identity it enumerates with and the firmware area's own
+directory, whose version field reads `0x500b` on 3.1.1, decide which model entry applies; `aupd` in that area
+decides whether the player is on the supported build. The plain `SysInfo` file on the data volume states the
+family number, model number, board name and build, and is read as supporting evidence when it is present. It is
+not relied on, because a freshly restored or rebuilt drive may not have it. No family taxonomy sits in front of
+any of this: the 4G mono's single build carries drivers for two PortalPlayer chips, so chip family predicts
+nothing useful, and no decision here keys on it.
 
 ## The write
 
@@ -138,13 +167,27 @@ decision here keys on it.
 2. Patch the supplied stock binary into a complete intended image on the Mac, recomputing lengths and byte sums.
 3. Show the features about to be written and get one explicit confirmation.
 4. Write an intent record on the Mac.
-5. Write the differing ranges, with the single directory sector last so the change commits in one step.
+5. Write the differing ranges, image bodies first and the single directory sector last.
 6. Reread and compare. Clear the intent record.
 
-Only the image area is expected to differ, about 4.6 MiB of the 39.2 MiB, so a write moves far less than the
-partition size. The commit-last-directory-sector ordering comes from
-[write and recovery](research/write-and-recovery-path.md), which also records that `aupd` does not have to be
-touched at all.
+Only the image area is expected to differ, at most about 4.6 MiB of the 39.2 MiB, so a write moves far less than
+the partition size. The ordering comes from [write and recovery](research/write-and-recovery-path.md).
+
+**It is not atomic, and the documents used to say it was.** There is no free run of 3.4 MiB in the firmware area
+to stage a new `osos` beside the old one, so the new body overwrites the old one at the same directory offset.
+From the first range written until the last, the player holds neither image whole and will not boot. Writing the
+directory sector last still matters, because it keeps the directory's length and checksum from describing a body
+that is not fully on disk, but it is ordering, not a commit. A write can be cancelled before it starts and not
+after. The recovery for an interrupted write is restoring the backup, below.
+
+**Where `aupd` goes depends on the firmware.** A stock image has 748 bytes between the end of `osos` and `aupd`,
+so `aupd` can stay where it is only if features grow `osos` by no more than that. Past it, the likely direction
+is to move `aupd`, keeping its bytes and changing its directory offset, to `0x367800`, where the Rockbox loader on
+the development player put it. That boots, and leaves about 49 KiB (50,412 bytes over stock `osos`) of growth before the device-owned region that
+follows. Growth beyond that runs into the choices in [the size ceiling](research/osos-size-ceiling.md). Which of
+these is needed waits on the shape of the firmware, in
+[ticket 0029](../issues/0029-direction-for-the-ipod-4g-firmware-effort.md); the firmware format is where the
+answer will be implemented.
 
 ## Where patches come from, and what the user is shown
 
@@ -165,20 +208,38 @@ can are the ones who wrote it. What actually went in is recorded afterwards in t
 fault gets placed.
 
 Features are individually selectable, because trying one feature should cost one selection. Where two features
-depend on each other or conflict, that relationship is written in the patch itself and nowhere else, and where it
-rules a feature out the interface says so and why. Until a relationship is declared, any subset is allowed.
+depend on each other or conflict, that relationship is written in the patch itself, and where it rules a feature
+out the interface says so and why.
 
-Two things were left unanswered there on purpose: how a downloaded patch set is verified before it is trusted,
-and where a patch set release comes from and how it is made.
+**The builder detects overlapping writes itself.** Two features that write any of the same bytes cannot both be
+built, whether or not either declares a conflict, and the selection screen treats that exactly like a declared
+conflict. Space that features claim for added code or data is allocated by the builder rather than fixed by each
+feature, so two features cannot be written to land in the same place. A declared relationship records intent; the
+overlap check is what keeps an undeclared one from producing a corrupt image. Added 2026-12-01, superseding
+"until a relationship is declared, any subset is allowed".
+
+**What a patch file looks like waits on the firmware.** Whether features stay patches or become loaded payloads
+is open in [ticket 0029](../issues/0029-direction-for-the-ipod-4g-firmware-effort.md). The general guide is
+RepriseOS, whose every write records what it expects to find at its address, so a patch applied to the wrong
+bytes fails at build time instead of on the player. How that expectation is recorded without putting Apple's
+bytes in a patch file is part of the same open question.
+
+Two things were left unanswered in ticket 0018 on purpose: how a downloaded patch set is verified before it is
+trusted, and where a patch set release comes from and how it is made.
 
 ## What stops a write, with no override
 
 - The attached player does not identify as a model we have an entry for.
+- The player is not on the supported build: its `aupd` is not byte-identical to the one in the supported stock
+  binary, wherever the directory places it; the development player's is relocated and identical. The screen tells the person to update it with Apple's tools first. Added 2026-12-01, borrowed from
+  [the shipped 5.5G patcher](prior-art-ipod55firm-backend.md), which refuses on the same condition.
 - The supplied binary's hash is not the supported build.
+- The selected features write overlapping bytes, or do not fit.
 - The firmware area cannot be read cleanly, or the device cannot be opened for writing.
 - The backup just taken does not read back as written. This one is borrowed from
   [the shipped 5.5G patcher](prior-art-ipod55firm-backend.md), which treats a backup it cannot trust as worse
   than no backup, and it is the cheapest guarantee available.
+- For a restore: the backup on the Mac no longer hashes to what was recorded when it was taken.
 
 ## Consent, not refusal
 
@@ -196,12 +257,20 @@ runs an iFlash SD adapter in place of its original microdrive and that changes n
 ## Recovery, and what we do not promise
 
 Backups go to `~/Library/Application Support/` under our installer's name, keyed by a device id we generate on
-first contact rather than by the player's serial number, and they are kept. The intent record makes an
-interrupted write recognisable at the next launch.
+first contact rather than by the player's serial number, and they are kept, each with the hash it had when it
+was taken. The intent record makes an interrupted write recognisable at the next launch.
 
-Writing our backup back to the player is a later feature and out of the MVP. A player that will not boot is
-restored with iTunes or Finder, which wipes the disk and the music with it, and the confirmation screen says so
-before the first write rather than after the first failure. The product owner's position is that nobody patches
+**Writing our backup back to the player is in v1.** Changed on 2026-12-01 from "a later feature". The reason is
+that the write is not atomic and Apple's restore, the only other recovery, is unverified on a current Mac. Disk
+mode lives in the boot flash rather than in the firmware area, so a player whose firmware area is half written is
+expected to still reach it (Menu+Select to reset, then Select+Play at the logo), and the installer then writes
+the backup with the same injector, the same ordering and the same reread as any write. The intent record points
+at the matching backup. That disk mode survives a bad firmware area is inferred, not yet observed, and the spec's
+power-pull acceptance test is what proves it.
+
+Apple's restore through iTunes or Finder is the last resort. It wipes the disk and the music with it, and
+[write and recovery](research/write-and-recovery-path.md) records that it may need a period Mac or legacy iTunes.
+The confirmation screen says both before the first write. The product owner's position is that nobody patches
 firmware on this without holding their music somewhere else.
 
 The installer does not track which RainbOS version is installed, on the player or on the Mac, and support for
@@ -214,7 +283,8 @@ Settled with the product owner on 2026-11-27 in
 injector is linked into the app, and the app picks which injector to call. It receives a complete intended
 image of the firmware area, built and patched by the installer, diffs it against the read, writes the differing
 ranges, and reads back to confirm. It performs no patching, so the bytes about to land are one artifact the
-layer above can inspect before consent is given.
+layer above can inspect before consent is given. Restoring a backup is the same call with the backup as the
+intended image, which is why restore costs v1 a screen rather than a second write path.
 
 Everything that does not need a player runs against a plain file holding the firmware area, including write
 planning and rehearsing a whole write against a captured image. Privilege comes from Apple's `authopen` in two
@@ -236,6 +306,9 @@ the injector.
   single player, and family routing to different updater files was a packaging decision, so equal layout is
   likely and unverified.
 - Whether a firmware partition is ever found somewhere other than MBR entry 0.
-- The shell's screens and their states, which is [ticket 0017](../issues/0017-shell-workflow-the-screens-and-state-machine-for-a-device-that-n.md).
+- The 4G mono's USB identity, to be recorded from the development player for the model entry.
+- Whether disk mode still answers with a missing or bad directory, which the restore promise rests on.
 - How a downloaded patch set is verified, and where a patch set release comes from, both left open in 0018.
-- Where the free space a feature needs actually comes from, which belongs to the firmware effort.
+- Where the free space a feature needs actually comes from, whether `aupd` moves, and what a patch file looks
+  like, all of which belong to the firmware effort in
+  [ticket 0029](../issues/0029-direction-for-the-ipod-4g-firmware-effort.md).

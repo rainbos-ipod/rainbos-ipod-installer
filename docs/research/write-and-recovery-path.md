@@ -22,8 +22,9 @@ write descriptor before unmounting, so Cancel leaves the device mounted.
 
 **Granularity, atomicity.** 512-byte aligned offsets and lengths, `pwrite` + `fsync`; ipodpatcher's unsynced
 `lseek`+`write` is how `-w` half-writes. Write only changed blocks, leaving aupd and the tail untouched by
-construction. Order: osos body → `fsync` → directory sector 0x4200 → `fsync`; that sector is the commit. Never
-write LBA 0. Verify each range, then re-parse from the device: sum over new `len`, aupd and unplanned bytes ==
+construction. Order: osos body → `fsync` → directory sector 0x4200 → `fsync`. That sector orders the write rather than
+committing it: the body overwrites the old one in place, so the player is unbootable from the first body range
+until the last. Never write LBA 0. Verify each range, then re-parse from the device: sum over new `len`, aupd and unplanned bytes ==
 backup.
 
 **Backup.** Whole firmware partition, 39 MiB — header, directory, osos, aupd and the device-owned tail travel
@@ -45,7 +46,7 @@ the commit → rewrite backup at once. (3) Boots, patches wrong → rewrite back
 Updater is PowerPC/32-bit, FireWire is dead on Apple Silicon, so USB-C 30-pin. Erases the library. (7) Pull the
 iFlash/SD card, write LBA 0 and the partition from stock on a reader — no firmware, NOR or cable.
 
-**First experimental write.** (1) Charge; back up partition and LBA 0, hash both. (2) Build off-device; require entries {osos, aupd}, base 0x200, dir 0x4200, `len ≤ 0x38BA00` (ticket 0005), sum
+**First experimental write.** (1) Charge; back up partition and LBA 0, hash both. (2) Build off-device; require entries {osos, aupd}, base 0x200, dir 0x4200, `len ≤ 0x390008` (ticket 0005), sum
 recomputed, aupd and all bytes outside `[0x4400, osos end)` == backup. (3) Quit sync apps; re-read, require
 equality with the backup. (4) `authopen` the slice `-o O_RDWR`, then `unmountDisk`. (5) Print the plan (no
 block may touch aupd or the tail), dry-run, then body → `fsync` → directory → `fsync`. (6) Verify, re-parse,
