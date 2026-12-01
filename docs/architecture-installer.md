@@ -106,7 +106,7 @@ decision here keys on it.
 
 1. Read the player's whole firmware area into a file on the Mac. That read is also the backup.
 2. Patch the supplied stock binary into a complete intended image on the Mac, recomputing lengths and byte sums.
-3. Show what changes and get one explicit confirmation.
+3. Show the features about to be written and get one explicit confirmation.
 4. Write an intent record on the Mac.
 5. Write the differing ranges, with the single directory sector last so the change commits in one step.
 6. Reread and compare. Clear the intent record.
@@ -115,6 +115,31 @@ Only the image area is expected to differ, about 4.6 MiB of the 39.2 MiB, so a w
 partition size. The commit-last-directory-sector ordering comes from
 [write and recovery](research/write-and-recovery-path.md), which also records that `aupd` does not have to be
 touched at all.
+
+## Where patches come from, and what the user is shown
+
+Rules from [ticket 0018](../issues/0018-bundle-format-and-trust-what-a-package-carries-when-the-image-is.md).
+
+A patch is defined in [the firmware repository](../../rainbos-4g), where the work that finds it happens, and it
+carries its own name and description. This application holds no separate catalogue of features, so there is
+nothing here that can disagree with what ships. Patches arrive as files the application reads rather than data
+baked into the binary: by default a released patch set, with a locally chosen directory as the override used
+during development.
+
+Each patch names the build it was written against, and one build only. A supplied binary that is not that build
+means the patch does not apply, said in words someone can act on rather than as two hashes.
+
+Before writing, the user sees the features they selected, named in feature words, and nothing else. No addresses,
+no function names, no byte dumps: nobody at that screen can review material like that, and the only people who
+can are the ones who wrote it. What actually went in is recorded afterwards in the report, which is where a later
+fault gets placed.
+
+Features are individually selectable, because trying one feature should cost one selection. Where two features
+depend on each other or conflict, that relationship is written in the patch itself and nowhere else, and where it
+rules a feature out the interface says so and why. Until a relationship is declared, any subset is allowed.
+
+Two things were left unanswered there on purpose: how a downloaded patch set is verified before it is trusted,
+and where a patch set release comes from and how it is made.
 
 ## What stops a write, with no override
 
@@ -181,5 +206,6 @@ the injector.
   single player, and family routing to different updater files was a packaging decision, so equal layout is
   likely and unverified.
 - Whether a firmware partition is ever found somewhere other than MBR entry 0.
-- Everything downstream of this: the shell's screens, the bundle format, and where the free space for
-  features actually comes from.
+- The shell's screens and their states, which is [ticket 0017](../issues/0017-shell-workflow-the-screens-and-state-machine-for-a-device-that-never-enters-dfu.md).
+- How a downloaded patch set is verified, and where a patch set release comes from, both left open in 0018.
+- Where the free space a feature needs actually comes from, which belongs to the firmware effort.
