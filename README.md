@@ -7,6 +7,7 @@ Written in Rust with a Tauri interface, deliberately in the shape of the Reprise
 copied and whose code we did not fork. See [docs/architecture-installer.md](docs/architecture-installer.md).
 
 - **Decision map:** [issues/0001](issues/0001-map-patched-stock-ipod-firmware-beyond-the-classic.md)
+- **First-target spec:** [docs/specs/4g-mono-installer.md](docs/specs/4g-mono-installer.md)
 - **Installer architecture, decided:** [docs/architecture-installer.md](docs/architecture-installer.md)
 - **Firmware direction, undecided:** [issues/0029](issues/0029-direction-for-the-ipod-4g-firmware-effort.md)
 - **Domain terms:** [GLOSSARY.md](GLOSSARY.md)

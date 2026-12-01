@@ -88,7 +88,7 @@ content hash before doing anything else. Two forms are accepted: the plain firmw
 image with that binary inside it, which the installer opens and reads without asking the person to dig anything
 out. Anything else is refused with an explanation: an updater application, or a binary for another model.
 
-This supersedes the position in [ticket 0013](../issues/0013-the-injector-contract-what-a-model-backend-must-im.md),
+This supersedes the position in [ticket 0013](../issues/0013-the-injector-contract-what-a-model-backend-must-implement-and-wh.md),
 which refused a restore image. Making someone unpack an archive on the path where a wrong choice damages a
 player is friction the tool should absorb rather than hand over.
 
@@ -236,6 +236,6 @@ the injector.
   single player, and family routing to different updater files was a packaging decision, so equal layout is
   likely and unverified.
 - Whether a firmware partition is ever found somewhere other than MBR entry 0.
-- The shell's screens and their states, which is [ticket 0017](../issues/0017-shell-workflow-the-screens-and-state-machine-for-a-device-that-never-enters-dfu.md).
+- The shell's screens and their states, which is [ticket 0017](../issues/0017-shell-workflow-the-screens-and-state-machine-for-a-device-that-n.md).
 - How a downloaded patch set is verified, and where a patch set release comes from, both left open in 0018.
 - Where the free space a feature needs actually comes from, which belongs to the firmware effort.
