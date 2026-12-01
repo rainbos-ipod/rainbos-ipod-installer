@@ -29,9 +29,12 @@ glossary and the measurements from the device stay here. Neither repository ever
 a player, or an image built from one, which is why dumps and stock images live in `~/ipod-research/`.
 
 Layout is in [the README](../README.md). The parts that matter to the architecture: the injector is a Rust crate
-inside `src-tauri/`, model entries are data files compiled in, and 4G feature definitions live in
-`patches/4g-mono/` in this repository because there is one model and one feature and splitting that into a
-second repository would be a distribution problem we do not have yet.
+inside `src-tauri/`, model entries are data files compiled in, and patch definitions are owned by
+[`rainbos-4g`](../../rainbos-4g), where the firmware work happens, and reach this application as files it reads
+rather than data baked into the binary. This repository holds no separate catalogue of features, so nothing here
+can disagree with what ships. [Ticket 0018](../issues/0018-bundle-format-and-trust-what-a-package-carries-when-the-image-is.md)
+settled that, and left two things open on purpose: how a downloaded patch set is verified, and where a release
+comes from.
 
 Licence is undecided on purpose, and the repository stays private until something has flashed a player once.
 
