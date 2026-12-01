@@ -83,16 +83,46 @@ chmod.
 
 ## Inputs
 
-The person running the installer supplies the extracted Apple firmware binary for the supported build. The
-installer checks its content hash before doing anything else. Nothing else is accepted: not an IPSW, not an
-updater application, not a binary for another model. Apple firmware is never downloaded by the tool and never
-committed to a repository; Apple stopped serving these images years ago and the only working mirror found is a
-third-party collection, which is not something to build a dependency on. See
+The person running the installer supplies the firmware for the supported build, and the installer checks its
+content hash before doing anything else. Two forms are accepted: the plain firmware binary, and an Apple restore
+image with that binary inside it, which the installer opens and reads without asking the person to dig anything
+out. Anything else is refused with an explanation: an updater application, or a binary for another model.
+
+This supersedes the position in [ticket 0013](../issues/0013-the-injector-contract-what-a-model-backend-must-im.md),
+which refused a restore image. Making someone unpack an archive on the path where a wrong choice damages a
+player is friction the tool should absorb rather than hand over.
+
+The installer never fetches firmware itself. It uses a file the person chose. Apple stopped serving these images
+years ago and the copies that circulate are third-party, which is a reason to keep the tool out of the
+distribution business as well as a reason never to commit an image to a repository. See
 [build identity](research/retailos-build-identity.md).
 
 For the 4G mono the supported build is RetailOS 3.1.1, the last one Apple released, `BuildID 0x03118000`, and
 the 4G mono's own update releases reached capacities through different updater files while shipping identical
 firmware, so there is one build to support and not several.
+
+## What the screens say
+
+Ruled with the product owner on 2026-11-27 in
+[ticket 0017](../issues/0017-shell-workflow-the-screens-and-state-machine-for-a-device-that-n.md).
+
+**A player we cannot make sense of gets named, not shrugged at.** The screen says what the player reported about
+itself and which model we support, and offers to save what the installer found. A layout we have not seen on the
+one player we have measured is the only way the second model ever gets supported, and the person holding the
+player cannot help without being given something to hand over.
+
+**Elevated access is asked for where it is needed.** Read access when a supported player is recognised, before
+any backup. Write access on the confirmation screen, next to the description of what is about to change. Two
+prompts is the cost of never holding a standing grant, and asking for both up front would separate consent from
+the thing consented to.
+
+**A feature set that does not fit is refused before anything is written**, naming the feature that could not go
+in and saying that deselecting something is the remedy. Offering to show remaining space while choosing is the
+better experience and cannot be honest until somebody measures what a feature costs, which is firmware work.
+
+**The empty start explains itself.** With nothing attached the app says which players it supports, which
+firmware build, and where the patches come from. Someone deciding whether to trust this reads it before plugging
+anything in, and one supported model and one build are answers worth giving early.
 
 ## Identifying the player
 
