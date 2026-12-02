@@ -139,8 +139,11 @@ carries album artist on every track and the firmware discards it.
 
 ## What this spec does not answer
 
-- **How menus, strings and settings are added on this generation.** Album Artists needs a new browse menu and
-  most features need a setting. [Ticket 0034](../../issues/0034-menus-strings-and-settings-in-retailos-3-1-1.md).
+- **How a menu item reaches new behaviour.** Strings and menu items are resources an extension can add through the
+  resource lookup, and settings go in an extension's own file, per
+  [the menus, strings and settings findings](../research/menus-strings-settings.md). Menu actions are bytecode in
+  the `TCmd` resource, and the interpreter that runs it is not decoded yet;
+  [ticket 0043](../../issues/0043-the-tcmd-bytecode-interpreter-and-what-the-artists-action-selects.md).
 - **When the loader runs, and how it hooks code that is already running.** Settled while building it, in
   [ticket 0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
 - **How much heap is free, and what fills it.** [Ticket 0033](../../issues/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md)

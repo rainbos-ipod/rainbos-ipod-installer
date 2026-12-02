@@ -20,6 +20,7 @@ NOTES = {
     "0040": "M0, emulator E1: the main menu and a library, as the development player's board revision.",
     "0041": "M0, emulator E2: the testing features that make it the everyday loop.",
     "0042": "disk images with libraries of any size; 0033's per-track measurement needs them.",
+    "0043": "research: how a menu action's bytecode reaches native code; Album Artists needs it.",
     "0032": "the installer's firmware format and injector, enough for M1 to reach the player and come back.",
     "0033": "M1: proves build, write and recovery end to end, and takes the first heap measurements.",
     "0034": "research: what a menu entry, a string and a setting cost; Album Artists needs all three.",
