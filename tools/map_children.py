@@ -16,7 +16,10 @@ ISSUES = pathlib.Path(__file__).resolve().parent.parent / "issues"
 # One line of judgement per open ticket, beyond what its title says. Keyed by ticket number; a ticket with no
 # entry is listed by title alone.
 NOTES = {
-    "0031": "M0, time-boxed: the everyday loop, or the reason to try another emulator.",
+    "0039": "M0, emulator E0: CPU, memory map and simulated boot, checked against clicky's traces.",
+    "0040": "M0, emulator E1: the main menu and a library, as the development player's board revision.",
+    "0041": "M0, emulator E2: the testing features that make it the everyday loop.",
+    "0042": "disk images with libraries of any size; 0033's per-track measurement needs them.",
     "0032": "the installer's firmware format and injector, enough for M1 to reach the player and come back.",
     "0033": "M1: proves build, write and recovery end to end, and takes the first heap measurements.",
     "0034": "research: what a menu entry, a string and a setting cost; Album Artists needs all three.",

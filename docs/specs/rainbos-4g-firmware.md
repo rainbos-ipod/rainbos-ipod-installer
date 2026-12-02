@@ -90,12 +90,18 @@ also in [the installer architecture](../architecture-installer.md).
 
 ## Developing without risking the player
 
-An emulator is the everyday loop, and the player is the final word. The first candidate is
-[clicky](https://github.com/daniel5151/clicky), which emulates the 4G's PP5020, boots Apple firmware from a file
-without a boot-ROM dump, takes a disk image with a FAT32 data volume, and has a GDB stub. It lists the development
-player's board revision, `0x00050013`, as untested. Trying it is
-[ticket 0031](../../issues/0031-boot-stock-3-1-1-in-an-emulator-as-the-development-player.md), and if it fails,
-another emulator or extending one is equally on the table. Emulator work lives outside both repositories.
+An emulator is the everyday loop, and the player is the final word. The project writes its own, `rainbow-emu`, in
+Rust on macOS, with [clicky](https://github.com/daniel5151/clicky) as the reference for how the PP5020 and its
+devices behave: clicky boots Apple's firmware on the 4G's other board revision, and its device models are the
+knowledge a new emulator would otherwise have to rediscover. Ours differs in three ways: it covers the 4G mono
+only; it runs on one thread with cycle-counted scheduling, so the same inputs give the same run every time; and it
+is built for testing, with headless runs, scripted input, screenshots, a GDB stub and memory probes. While it is
+being ported, clicky's device-access traces are the check, and the player is the check after that.
+
+It does not model audio output, USB, FireWire or the CPU caches. Cache maintenance, which matters to the extension
+loader, is therefore proved only on the player. The emulator lives outside both repositories and nothing built
+on it is redistributed. A generator for disk images holding music databases of any size lives in `rainbos-4g`,
+because measuring memory per track needs it whether or not the emulator works.
 
 ## What counts as done
 
@@ -119,7 +125,8 @@ time compared through its low word, is worth looking for in the 4G's MP4 reader.
 
 | | Milestone | Proves | Ticket |
 |---|---|---|---|
-| M0 | Stock 3.1.1 boots in an emulator as the development player | The everyday loop exists | [0031](../../issues/0031-boot-stock-3-1-1-in-an-emulator-as-the-development-player.md) |
+| M0 | Stock 3.1.1 runs in our emulator as the development player, scriptably | The everyday loop exists | [0039](../../issues/0039-emulator-e0-cpu-memory-map-and-simulated-boot-to-apple-s-logo.md), [0040](../../issues/0040-emulator-e1-disk-lcd-click-wheel-to-the-main-menu-as-the-development-player.md), [0041](../../issues/0041-emulator-e2-headless-runs-scripted-input-screenshots-gdb-and-probes.md) |
+| — | Disk images with music databases of any size | Memory can be measured per track | [0042](../../issues/0042-test-library-generator-fat32-disk-images-with-a-music-database-of-any-size.md) |
 | — | The installer's image building and writing work from the command line | A build reaches a player and comes back off it | [0032](../../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md) |
 | M1 | The smallest core: safe-boot check, one file read, a heap report | The build, the write and the recovery, end to end, and the first measurements | [0033](../../issues/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md) |
 | M2 | The extension loader, hooks, and one trivial extension | That a file on disk can change what the player does | [0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md) |
