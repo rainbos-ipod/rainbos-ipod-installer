@@ -8,21 +8,31 @@ the seam had a shape. The 2026-11-27 revision dropped the family vocabulary alto
 
 ## Bundle
 
-A signed, model-specific payload plus manifest that the installer can verify and act on. Produced by an
-injector, consumed by the shell. Never contains Apple's firmware bytes.
+A released patch set for one model: the core's patch definitions and the extensions, with a manifest naming the
+stock build they were written against. Produced by the firmware repository's build, read by the shell. Never
+contains Apple's firmware bytes. How a downloaded bundle is verified before it is trusted is still open.
+
+## Core
+
+The part of a patch set that is flashed into the firmware image, always whole. It holds every bug fix, the
+extension loader, the hook framework, the safe-boot check, and any feature judged core enough to belong there.
+Changing it is the only thing that needs a firmware write. See
+[the firmware spec](docs/specs/rainbos-4g-firmware.md).
 
 ## Extension
 
-An installer-managed package that adds novel functionality, a plugin, as distinct from a patch. The
-distinction is borrowed from RepriseOS, not its code. Whether extensions belong in this project at all is
-unasked, and it belongs to [the firmware story](issues/0029-direction-for-the-ipod-4g-firmware-effort.md).
+A file on the player's data volume that the core loads at boot and that adds or changes behaviour through hooks
+and the RainbOS API, without a firmware write. Every feature that can be an extension is one, the project's own
+included, and anyone may write and share them, at their own risk. The concept is borrowed from RepriseOS, its
+code is not. Holding the safe-boot combination at boot skips every extension.
 
 ## Feature
 
-One piece of delivered behaviour, written for exactly one model. Album Artists on the 4G mono is one
-feature; if the mini ever gets the same behaviour it is a second feature that happens to share a name,
-with its own addresses and its own code. Features carry their own addresses and are never shared across
-models, so a model is added by writing new features for it rather than by generalising old ones.
+One piece of delivered behaviour, written for exactly one model, and delivered either as an extension or, when it
+must be, as part of the core. Album Artists on the 4G mono is one feature; if the mini ever gets the same
+behaviour it is a second feature that happens to share a name, with its own addresses and its own code. Features
+carry their own addresses and are never shared across models, so a model is added by writing new features for it
+rather than by generalising old ones.
 
 ## Firmware format
 
@@ -59,8 +69,10 @@ currently installed on it.
 
 ## Patch
 
-A code or resource change applied to a stock firmware image to fix a bug, add core functionality, or
-create a hook that extensions can use.
+A code or resource change to Apple's firmware that fixes a bug, adds core functionality, or creates a hook that
+extensions can use. A core patch is applied to the image at build time; an extension's hooks are applied to RAM
+when it loads. Either way every write states what it expects to find at its address, and the builder refuses
+writes that overlap.
 
 ## Patched stock firmware
 
@@ -76,7 +88,8 @@ covers the 4G mono work. It does not name the installer app, and it makes no cla
 ## Shell
 
 The desktop application a person uses: detects the device, selects the feature set, shows the workflow,
-performs install, update, backup and restore. The shell holds no model knowledge; it asks the injector.
+performs install, update, backup and restore, and installs and removes extensions. The shell holds no model
+knowledge; it asks the injector.
 
 ## Stock binary
 

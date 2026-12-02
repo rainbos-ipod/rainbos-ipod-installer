@@ -1,68 +1,68 @@
 #!/usr/bin/env python3
-"""Regenerate the map's Children section from the ticket files.
+"""Regenerate the open map's Children section from the ticket files.
 
-The frontier is derived, never typed: title, state and blocking edges come from each ticket's frontmatter, so
-the list cannot drift from the tickets. Run this after changing any `state:` or `blocked_by:` field.
+The map is the open issue labelled `wayfinder:map`, and its children are the open tickets whose `parent:` is the
+map's id. The frontier is derived, never typed: title, state and blocking edges come from each ticket's
+frontmatter, so the list cannot drift from the tickets. Run this after changing any `state:` or `blocked_by:`
+field.
 
     python3 tools/map_children.py
 """
 import pathlib
 import re
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-MAP = ROOT / "issues" / "0001-map-patched-stock-ipod-firmware-beyond-the-classic.md"
+ISSUES = pathlib.Path(__file__).resolve().parent.parent / "issues"
 
 # One line of judgement per open ticket, beyond what its title says. Keyed by ticket number; a ticket with no
 # entry is listed by title alone.
 NOTES = {
-    "0009": "research, resolve in session: a toolchain that emits ARMv4T code placeable where we choose, proved on hardware.",
-    "0010": "research, resolve in session: whether a menu item can be added at all, and what string and layout changes cost.",
-    "0011": "what a loadable extension would cost with no upstream extension point to hook into.",
-    "0012": "the key a profile is built on: family id, build id, image checksum, or something else.",
-    "0013": "the seam between shell and per-model code: which operations, what vocabulary, how a new model is added.",
-    "0014": "what a patch set may claim, how a feature pays for it, and what is never touched.",
-    "0015": "what is compiled into the image versus shipped beside it.",
-    "0016": "what we promise before touching a 21-year-old drive, and when we decline.",
-    "0017": "the user's sequence through detect, inspect, choose, install, recover, on macOS.",
-    "0018": "what a model's patch set ships as, and how it is verified before write.",
-    "0019": "what multi-model commits us to before the second model exists.",
-    "0020": "the artifact: patches plus injector plus shell plus docs, and where it lives.",
-    "0021": "spec assembly, once every branch above is closed.",
+    "0031": "M0, time-boxed: the everyday loop, or the reason to try another emulator.",
+    "0032": "the installer's firmware format and injector, enough for M1 to reach the player and come back.",
+    "0033": "M1: proves build, write and recovery end to end, and takes the first heap measurements.",
+    "0034": "research: what a menu entry, a string and a setting cost; Album Artists needs all three.",
+    "0035": "M2: the loader, hooks and API, proved by one visible trivial extension.",
+    "0036": "M3: the first feature a person sees.",
+    "0037": "M3: the first fix, chosen from 0033's numbers rather than in advance.",
+    "0038": "research: whether the Classic's audiobook-length bug is here too.",
 }
 
 
-def frontmatter(path: pathlib.Path) -> tuple[str, str, list[str]]:
+def frontmatter(path: pathlib.Path) -> dict[str, str]:
     body = re.match(r"^---\n(.*?)\n---\n", path.read_text(), re.S).group(1)
-    title = re.search(r"^title:\s*(.+)$", body, re.M).group(1).strip()
-    state = re.search(r"^state:\s*(\w+)", body, re.M).group(1)
-    blocked = re.search(r"^blocked_by:\s*\[([^\]]*)\]", body, re.M).group(1)
-    return title, state, [b.strip() for b in blocked.split(",") if b.strip()]
+    return {k: v.strip() for k, v in re.findall(r"^(\w+):[ \t]*(.*)$", body, re.M)}
+
+
+def ids(field: str) -> list[str]:
+    return [b.strip() for b in field.strip("[]").split(",") if b.strip()]
 
 
 def main() -> None:
-    tickets = sorted(p for p in (ROOT / "issues").glob("0*.md") if p.name[:4] != "0001")
-    open_ids = {p.name[:4] for p in tickets if frontmatter(p)[1] == "open"}
+    tickets = {p: frontmatter(p) for p in sorted(ISSUES.glob("[0-9]*.md"))}
+    maps = [p for p, f in tickets.items() if "wayfinder:map" in f["labels"] and f["state"] == "open"]
+    if len(maps) != 1:
+        raise SystemExit(f"expected exactly one open map, found {len(maps)}")
+    map_path = maps[0]
+    map_id = tickets[map_path]["id"]
+    open_ids = {f["id"] for f in tickets.values() if f["state"] == "open"}
 
     lines = ["<!-- one line per open child, leading with its blocking edges -->", ""]
     frontier = []
-    for path in tickets:
-        title, state, blocked = frontmatter(path)
-        if state != "open":
+    for path, f in tickets.items():
+        if f["state"] != "open" or f.get("parent") != map_id:
             continue
-        num = path.name[:4]
-        frontier.append(num)
-        edges = [f"[{b}]" for b in blocked if b in open_ids]
+        frontier.append(f["id"])
+        edges = [f"[{b}]" for b in ids(f["blocked_by"]) if b in open_ids]
         prefix = f"blocked by {', '.join(edges)} — " if edges else ""
-        note = NOTES.get(num, "")
-        lines.append(f"- [{title}]({path.name}) — {prefix}{note}".rstrip())
+        note = NOTES.get(f["id"], "")
+        lines.append(f"- [{f['title']}]({path.name}) — {prefix}{note}".rstrip())
 
-    text = MAP.read_text()
+    text = map_path.read_text()
     block = "## Children\n\n<!-- children -->\n" + "\n".join(lines) + "\n<!-- /children -->\n\n"
     text, n = re.subn(r"## Children\n.*?<!-- /children -->\n\n", block, text, flags=re.S)
     if n == 0:
         raise SystemExit("map has no `## Children` block between the markers; refusing to guess where it goes")
-    MAP.write_text(text)
-    print(f"{len(frontier)} open children: {', '.join(frontier)}")
+    map_path.write_text(text)
+    print(f"{map_path.name}: {len(frontier)} open children: {', '.join(frontier)}")
 
 
 if __name__ == "__main__":

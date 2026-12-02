@@ -22,9 +22,10 @@ build Apple released for it. That build reached different disk capacities throug
 carrying identical firmware, so there is one build to support rather than several. See
 [build identity](../research/retailos-build-identity.md).
 
-The features themselves are the work of [the RainbOS 4G repository](../../../rainbos-4g), and what they are is
-still open in [Direction for the iPod 4G firmware effort](../../issues/0029-direction-for-the-ipod-4g-firmware-effort.md).
-This spec describes the installer that carries them, and it does not depend on which features arrive.
+What it installs is [RainbOS 4G](rainbos-4g-firmware.md), built in [its own repository](../../../rainbos-4g): a
+thin **core**, flashed into the firmware image and always whole, holding every bug fix and the extension loader;
+and **extensions**, files on the player's data volume that add features without a firmware write. This spec
+describes the installer that carries both, and it does not depend on which features arrive.
 
 **Written in Rust with a Tauri interface**, in the shape of the Reprise installer, whose workflow was copied and
 whose code was not. The injector is a crate inside the application, and the development loop is a mock device
@@ -61,12 +62,11 @@ time; the limit is Apple's own addressed data. See
 [the size ceiling](../research/osos-size-ceiling.md).
 
 The disk is tighter than the address space. A stock image has 748 bytes between the end of `osos` and the start
-of `aupd`, so any feature that grows `osos` by more than that means moving `aupd`. The likely direction is to put
+of `aupd`, so a core that grows `osos` by more than that means moving `aupd`; extensions load into the heap and
+do not count. The likely direction is to put
 `aupd` where the development player's Rockbox loader put it, directory offset `0x367800`, which boots and leaves
-about 49 KiB (50,412 bytes over stock `osos`) of growth without entering the device-owned region after it. Whether that is what happens depends
-on the shape of the firmware, which is undecided in
-[ticket 0029](../../issues/0029-direction-for-the-ipod-4g-firmware-effort.md); it may be that features need no
-growth at all.
+about 49 KiB (50,412 bytes over stock `osos`) of growth without entering the device-owned region after it. Whether that is needed depends on how
+large the core grows, and [the firmware spec](rainbos-4g-firmware.md) keeps it deliberately thin.
 
 ## What the person provides
 
@@ -94,11 +94,16 @@ Rockbox boot loader present, which is consent rather than refusal, saying that i
 put it back; or recognised. A recognised player with a backup already on this Mac also offers to restore that
 backup.
 
-Then the firmware file, then a choice of which features to install, with anything ruled out by a dependency, a
-declared conflict or an overlapping write greyed out and the reason beside it. Then one confirmation screen
-listing the selected features by name and nothing else: no addresses, no function names, no byte dumps,
-alongside the restore promise in plain words. Afterwards a write report naming the features and the patch set
-used.
+Then the firmware file, then a choice of which features to install. The core is shown as included, with its
+fixes named in plain words, because fixes are not optional. Extensions are chosen individually, with anything
+ruled out by a dependency, a declared conflict or an overlapping write greyed out and the reason beside it. Then
+one confirmation screen listing the core's fixes and the selected features by name and nothing else: no
+addresses, no function names, no byte dumps, alongside the restore promise in plain words. Afterwards a write
+report naming what went in and the patch set used.
+
+Adding, removing or updating an extension on a player whose core is already current is a file copy to its data
+volume: no elevated access, no backup and no firmware write. The firmware write below happens only when the core
+changes. Extensions a person wrote or got elsewhere are installed the same way, with their origin shown.
 
 Elevated access is requested where it is used: read access when a supported player is recognised, before any
 backup; write access at the confirmation. Two prompts, and never a standing grant. Restoring a backup asks for
@@ -107,8 +112,8 @@ write access at its own confirmation.
 ## The write
 
 1. Read the player's whole firmware area into a file on the Mac. That read is also the backup.
-2. Build the intended image on the Mac: the supplied stock binary, patched with the selected features, lengths
-   and byte sums recomputed.
+2. Build the intended image on the Mac: the supplied stock binary, patched with the core, lengths and byte sums
+   recomputed.
 3. Confirm, as above.
 4. Write an intent record on the Mac, so an interrupted write is recognisable at the next launch.
 5. Write the differing ranges, image bodies first and the single directory sector last.
@@ -200,21 +205,22 @@ The first feature to put through line 5 and 7 is **Album Artists**, chosen as th
 player's own database already carries album artist on every track and the firmware discards it, so the work is in
 the firmware rather than in someone's library. See
 [the database measurements](../research/album-artists-2004-database.md) and
-[the hook-site map](../research/album-artists-hook-sites.md). Whether that stays the first feature is the
-firmware effort's decision, and this installer works the same whatever it settles on.
+[the hook-site map](../research/album-artists-hook-sites.md). It ships as an extension, milestone M3 in
+[the firmware spec](rainbos-4g-firmware.md).
 
 ## What this spec does not answer
 
 Handed on, not glossed over.
 
-- **What a feature costs in space, and where free space comes from**, including whether `aupd` moves. Nothing
-  can honestly show remaining capacity on a selection screen, and the fit check can only ever be a refusal at
-  build time, until the firmware effort measures this.
-  [Ticket 0029](../../issues/0029-direction-for-the-ipod-4g-firmware-effort.md).
-- **Whether features stay patches or some of them want to be separately loaded payloads, and the patch file
-  format.** A decision for the same ticket, and it changes what a patch set contains. RepriseOS's approach, where
-  every write states what it expects to find there, is the general guide; whatever the format, the builder
-  detects overlapping writes itself.
+- **How much heap an extension may claim**, which decides whether the selection screen can show remaining room.
+  Measured in [ticket 0033](../../issues/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md);
+  until then, a core that does not fit is a refusal at build time.
+- **The core's patch file and the extension container.** Settled in tickets
+  [0032](../../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md) and
+  [0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md). Every write states what it
+  expects to find, after RepriseOS, and the builder detects overlapping writes itself.
+- **Where extensions live on the data volume, and how the installer tells which are installed.** Settled with the
+  loader in [ticket 0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
 - **The USB identity of the 4G mono**, to be recorded from the development player.
 - **Whether a player with a missing or bad directory still answers in disk mode.** The restore promise depends
   on it, and acceptance line 6 is the test.

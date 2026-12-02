@@ -180,14 +180,15 @@ directory sector last still matters, because it keeps the directory's length and
 that is not fully on disk, but it is ordering, not a commit. A write can be cancelled before it starts and not
 after. The recovery for an interrupted write is restoring the backup, below.
 
-**Where `aupd` goes depends on the firmware.** A stock image has 748 bytes between the end of `osos` and `aupd`,
-so `aupd` can stay where it is only if features grow `osos` by no more than that. Past it, the likely direction
+**Where `aupd` goes depends on the core's size.** A stock image has 748 bytes between the end of `osos` and
+`aupd`, so `aupd` can stay where it is only if the core grows `osos` by no more than that. Extensions do not count,
+because they load into the heap. Past it, the likely direction
 is to move `aupd`, keeping its bytes and changing its directory offset, to `0x367800`, where the Rockbox loader on
 the development player put it. That boots, and leaves about 49 KiB (50,412 bytes over stock `osos`) of growth before the device-owned region that
 follows. Growth beyond that runs into the choices in [the size ceiling](research/osos-size-ceiling.md). Which of
-these is needed waits on the shape of the firmware, in
-[ticket 0029](../issues/0029-direction-for-the-ipod-4g-firmware-effort.md); the firmware format is where the
-answer will be implemented.
+these is needed waits on how large the core turns out, which
+[the firmware spec](specs/rainbos-4g-firmware.md) keeps deliberately thin; the firmware format is where the answer
+will be implemented.
 
 ## Where patches come from, and what the user is shown
 
@@ -207,9 +208,18 @@ no function names, no byte dumps: nobody at that screen can review material like
 can are the ones who wrote it. What actually went in is recorded afterwards in the report, which is where a later
 fault gets placed.
 
-Features are individually selectable, because trying one feature should cost one selection. Where two features
-depend on each other or conflict, that relationship is written in the patch itself, and where it rules a feature
-out the interface says so and why.
+**A patch set is a core and extensions.** Decided 2026-12-02 in
+[ticket 0029](../issues/0029-direction-for-the-ipod-4g-firmware-effort.md) and specified in
+[the firmware spec](specs/rainbos-4g-firmware.md). The core is flashed into the image and always written whole:
+every bug fix, the extension loader, the hook framework and the safe-boot check. Bug fixes are therefore not
+selectable, and the selection screen shows the core as included rather than as a choice. Everything else is an
+extension, a file the application copies to the player's data volume or removes from it, with no privileges, no
+backup and no firmware write. The firmware write described above happens only when the core changes.
+
+Extensions are individually selectable, because trying one feature should cost one selection. Where two depend on
+each other or conflict, that relationship is written in the extension or patch itself, and where it rules one out
+the interface says so and why. An extension may depend on the core, and cannot switch a fix off. Extensions the
+person wrote or got from someone else are installed the same way, at their own risk, with their origin shown.
 
 **The builder detects overlapping writes itself.** Two features that write any of the same bytes cannot both be
 built, whether or not either declares a conflict, and the selection screen treats that exactly like a declared
@@ -218,11 +228,11 @@ feature, so two features cannot be written to land in the same place. A declared
 overlap check is what keeps an undeclared one from producing a corrupt image. Added 2026-12-01, superseding
 "until a relationship is declared, any subset is allowed".
 
-**What a patch file looks like waits on the firmware.** Whether features stay patches or become loaded payloads
-is open in [ticket 0029](../issues/0029-direction-for-the-ipod-4g-firmware-effort.md). The general guide is
-RepriseOS, whose every write records what it expects to find at its address, so a patch applied to the wrong
-bytes fails at build time instead of on the player. How that expectation is recorded without putting Apple's
-bytes in a patch file is part of the same open question.
+**Every write states what it expects to find**, after RepriseOS: a core patch is checked at build time, an
+extension's hook when the loader applies it, so a write aimed at the wrong bytes is refused rather than landing.
+How that expectation is recorded without putting Apple's bytes in a file is settled when the core is first built,
+in [ticket 0032](../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md), and the
+extension container in [ticket 0035](../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
 
 Two things were left unanswered in ticket 0018 on purpose: how a downloaded patch set is verified before it is
 trusted, and where a patch set release comes from and how it is made.
@@ -309,6 +319,8 @@ the injector.
 - The 4G mono's USB identity, to be recorded from the development player for the model entry.
 - Whether disk mode still answers with a missing or bad directory, which the restore promise rests on.
 - How a downloaded patch set is verified, and where a patch set release comes from, both left open in 0018.
-- Where the free space a feature needs actually comes from, whether `aupd` moves, and what a patch file looks
-  like, all of which belong to the firmware effort in
-  [ticket 0029](../issues/0029-direction-for-the-ipod-4g-firmware-effort.md).
+- Whether `aupd` moves, which now depends only on how large the core grows, since extensions live in the heap
+  rather than in the image. See [the firmware spec](specs/rainbos-4g-firmware.md).
+- The core's patch file and the extension container, settled in tickets
+  [0032](../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md) and
+  [0035](../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).

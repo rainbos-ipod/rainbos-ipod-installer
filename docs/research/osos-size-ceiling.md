@@ -1,8 +1,8 @@
 # Research: how far can a patched osos grow on a 4G mono
 
 > **Findings only.** Measured read-only, and true whatever the firmware effort turns out to be.
-> The 4G firmware effort has no defined target yet, so nothing in this file is a design decision;
-> see [Direction for the iPod 4G firmware effort](../../issues/0029-direction-for-the-ipod-4g-firmware-effort.md).
+> Nothing in this file is a design decision. The firmware decisions built on it are in
+> [the RainbOS 4G firmware spec](../../docs/specs/rainbos-4g-firmware.md).
 > Installer decisions live in [architecture-installer.md](../architecture-installer.md).
 Ticket: [0005](../../issues/0005-how-far-can-osos-grow-on-a-4g-mono-the-boot-code-s-size-test-and.md).
 Session 2026-11-27, read-only; device dump vs stock `Firmware-4.3.1.1`/`-4.3.1`; capstone ARMv4 + literal scans.
@@ -91,6 +91,7 @@ pays for file bytes, so a per-track index must be allocated at runtime through A
 shipped in the image. Going past `0x390000` is mechanical but ugly: shift about 1,742 address literals plus the
 layout constants, a scriptable relink affordable in 32 MiB of RAM, worth attempting only once 228 KiB is spent.
 The cheaper question is whether payload needs to live in the image at all. That belongs to the firmware
-effort, which had no defined target as of 2026-11-27, so it is not asked here.
+effort; [the firmware spec](../specs/rainbos-4g-firmware.md) answered it on 2026-12-02 by loading extensions
+into the heap, which leaves the image budget to the core.
 In passing: `vers` **does** discriminate (`0x500A` = 3.1, `0x500B` = 3.1.1); `0x390000` here is not the
 Classic's `0x39000000` GPIO base.

@@ -6,12 +6,14 @@ the iPod 4th-generation mono, and the firmware it installs there is [RainbOS 4G]
 Written in Rust with a Tauri interface, deliberately in the shape of the RepriseOS installer, whose workflow we
 copied and whose code we did not fork. See [docs/architecture-installer.md](docs/architecture-installer.md).
 
-- **First-target spec:** [docs/specs/4g-mono-installer.md](docs/specs/4g-mono-installer.md)
-- **Decision map:** [issues/0001](issues/0001-map-patched-stock-ipod-firmware-beyond-the-classic.md), closed
-  2026-11-27 with its destination met
-- **Open work:** [Direction for the iPod 4G firmware effort](issues/0029-direction-for-the-ipod-4g-firmware-effort.md)
+- **Installer spec, first target:** [docs/specs/4g-mono-installer.md](docs/specs/4g-mono-installer.md)
+- **Firmware spec, RainbOS 4G:** [docs/specs/rainbos-4g-firmware.md](docs/specs/rainbos-4g-firmware.md)
+- **Open work:** [the RainbOS 4G map](issues/0030-map-rainbos-4g-from-first-boot-to-first-feature.md), from an
+  emulator boot to Album Artists as an extension
 - **Installer architecture, decided:** [docs/architecture-installer.md](docs/architecture-installer.md)
-- **Firmware direction, undecided:** [issues/0029](issues/0029-direction-for-the-ipod-4g-firmware-effort.md)
+- **Earlier maps:** [issues/0001](issues/0001-map-patched-stock-ipod-firmware-beyond-the-classic.md), the installer
+  decisions, closed 2026-11-27; [issues/0029](issues/0029-direction-for-the-ipod-4g-firmware-effort.md), the
+  firmware direction, closed 2026-12-02
 - **Domain terms:** [GLOSSARY.md](GLOSSARY.md)
 - **Tracker convention:** [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)
 - **Prior art, audited:** [the Reprise installer](docs/prior-art-reprise-installer.md) and

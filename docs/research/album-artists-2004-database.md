@@ -1,8 +1,8 @@
 # Research: Album Artists end to end on a 2004 database
 
 > **Findings only.** Measured read-only, and true whatever the firmware effort turns out to be.
-> The 4G firmware effort has no defined target yet, so nothing in this file is a design decision;
-> see [Direction for the iPod 4G firmware effort](../../issues/0029-direction-for-the-ipod-4g-firmware-effort.md).
+> Nothing in this file is a design decision. The firmware decisions built on it are in
+> [the RainbOS 4G firmware spec](../../docs/specs/rainbos-4g-firmware.md).
 > Installer decisions live in [architecture-installer.md](../architecture-installer.md).
 Ticket: [Album Artists end to end on a 2004 database](../../issues/0007-album-artists-end-to-end-on-a-2004-database.md).
 2026-11-27, read-only. Stock `~/ipod-research/4g-mono/stock/Firmware-4.3.1.1`, byte-identical to the device's

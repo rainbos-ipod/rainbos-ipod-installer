@@ -1,8 +1,8 @@
 # Album Artists hook sites in RetailOS 3.1.1 (4G mono)
 
 > **Findings only.** Measured read-only, and true whatever the firmware effort turns out to be.
-> The 4G firmware effort has no defined target yet, so nothing in this file is a design decision;
-> see [Direction for the iPod 4G firmware effort](../../issues/0029-direction-for-the-ipod-4g-firmware-effort.md).
+> Nothing in this file is a design decision. The firmware decisions built on it are in
+> [the RainbOS 4G firmware spec](../../docs/specs/rainbos-4g-firmware.md).
 > Installer decisions live in [architecture-installer.md](../architecture-installer.md).
 Answers
 [Map every hook site Album Artists needs in RetailOS 3.1.1](../../issues/0025-map-every-hook-site-album-artists-needs-in-retailos-3-1-1.md).

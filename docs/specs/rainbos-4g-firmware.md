@@ -1,0 +1,141 @@
+# Firmware spec: RainbOS 4G
+
+Assembled 2026-12-02 from the grilling of
+[ticket 0029](../../issues/0029-direction-for-the-ipod-4g-firmware-effort.md). It is the firmware counterpart to
+[the installer spec](4g-mono-installer.md), and like that one it lists at the end what it does not answer. The
+work it describes is on [the RainbOS 4G map](../../issues/0030-map-rainbos-4g-from-first-boot-to-first-feature.md),
+and the code lives in [`rainbos-4g`](../../../rainbos-4g).
+
+## What RainbOS is
+
+Apple's last firmware for the iPod 4th-generation mono, RetailOS 3.1.1, improved rather than replaced. It keeps
+Apple's interface, sync and playback, and adds three things: quality-of-life features, fixes for bugs in Apple's
+firmware such as running out of memory on large libraries, and a way to extend the player without reflashing it.
+
+It is for its author first and for other 4G mono owners after that, and anyone may write extensions for it.
+Extensions others write are open: the player loads whatever is in its extensions folder, and people who make and
+share their own do so at their own risk. If the project ever distributes a set of extensions, that set is its
+own curation and nothing more.
+
+RepriseOS, on the iPod Classic, is the model for the workflow: selectable features, extensions that install
+without a reflash, writes that state what they expect to find. Its approaches are reimplemented where they are the
+best way to do something, and its code is not copied. Neither RepriseOS nor iPodFirm is a base: their addresses
+belong to other firmware, and nothing here is built on their code.
+
+## Shape: a thin core and extensions
+
+**The core** is flashed into the firmware image by the installer. It holds:
+
+- every bug fix, always, because a fix is not a feature to opt out of;
+- the extension loader and the hook framework;
+- the safe-boot check, which skips every extension when a key combination is held at boot;
+- any feature later judged core enough to belong there, decided case by case.
+
+**Extensions** are files on the player's data volume. Every feature that can be an extension is one, including
+the project's own, so that the project's features exercise the same interface anyone else uses, and so that
+adding, removing or updating a feature is a file copy rather than a firmware write. Something goes into the core
+instead only if it must run before the data volume is readable, or must work with no extensions present.
+
+The reflash, with its backup and its risk, therefore happens only when the core changes.
+
+Why this shape is possible, from [the run-time findings](../research/osos-runtime-capabilities.md): the firmware
+has a path-based file layer and a read-whole-file routine to copy, one heap of about 26.8 MiB, nothing that
+prevents running code from it, and a cache flush. Apple's code itself runs from RAM, so a loader can rewrite any
+instruction after boot, which is what lets a file on disk hook the firmware. The roughly 228 KiB the image can
+grow by therefore bounds the core only; extensions live in the heap.
+
+## Changing Apple's code
+
+- **Hooks by default.** A hook diverts one site into new code and leaves Apple's function otherwise intact.
+- **In-place replacement for a fix whose cause is identified.** Replacing a function or a few instructions where
+  they stand, as RepriseOS's audiobook fix replaces three instructions.
+- **Larger rewrites when earned.** Replacing a subsystem, such as how memory is divided, is allowed when its
+  value is clearly identified and it can be shown to be solid, and it is decided on measurements, not expected.
+- **No dead-code removal effort.** The run-time findings found almost nothing removable: no duplicate chip
+  drivers, and the large blocks are language tables and CJK fonts that are still reachable.
+
+Every write, whether flashed or applied at run time, states what it expects to find at its address, and is
+refused when that is not what is there. The builder refuses a selected set whose writes overlap. Both rules are
+also in [the installer architecture](../architecture-installer.md).
+
+## The extension interface
+
+- **A versioned RainbOS API.** The services RainbOS provides to extensions, such as hooks, settings, menus, files
+  and memory, are reached through a table with a version. Names in it are stable within a major version, and the
+  loader refuses an extension built for a different major version.
+- **Apple's functions, called directly.** RetailOS 3.1.1 will never change, so its addresses are permanent. A
+  published symbol file names them, addresses and names only, never Apple's bytes, and an extension may call them.
+  The only thing that can break an extension is RainbOS changing, which is what the API version governs.
+- **Named hook sites.** Extensions attach to sites by name. Each site carries the instruction it expects, and the
+  loader checks it before patching.
+- **The file.** Built as ELF, then packed into a small container holding code, data, a short relocation list, the
+  API version it was built for and the hooks it declares, so the loader applies a handful of relocations rather
+  than parsing ELF on the player. The container layout and the folder it lives in are settled when the loader is
+  built, in [ticket 0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
+- **Safe boot.** Holding a key combination at boot skips every extension. It is a requirement before any
+  extension ships, and the combination must not collide with the reset or disk-mode combinations.
+
+## Building
+
+- **Toolchain.** Apple's clang, targeting ARM7TDMI in ARM mode only. The firmware contains no Thumb and never
+  switches state, so code it calls must be ARM. A check after linking refuses instructions this core cannot run,
+  `MOVW` and `MOVT` among them, which clang emits when the CPU is not pinned. The groundwork is the
+  [ARMv4T spike](../../../rainbos-4g/tools/armv4t-spike/).
+- **The core** is linked at a fixed address inside the image, below Apple's statics at `0x390000`. If it grows
+  `osos` by more than the 748 bytes a stock image leaves before `aupd`, `aupd` moves, as the installer spec
+  describes.
+- **Reproducible.** The same stock binary and the same sources produce the same image, byte for byte. Nobody can
+  download a RainbOS image, because it contains Apple's firmware, so reproducing it is the only way anyone can
+  trust what was built.
+
+## Developing without risking the player
+
+An emulator is the everyday loop, and the player is the final word. The first candidate is
+[clicky](https://github.com/daniel5151/clicky), which emulates the 4G's PP5020, boots Apple firmware from a file
+without a boot-ROM dump, takes a disk image with a FAT32 data volume, and has a GDB stub. It lists the development
+player's board revision, `0x00050013`, as untested. Trying it is
+[ticket 0031](../../issues/0031-boot-stock-3-1-1-in-an-emulator-as-the-development-player.md), and if it fails,
+another emulator or extending one is equally on the table. Emulator work lives outside both repositories.
+
+## What counts as done
+
+- **A core change** works in the emulator and on the player. The first time the core's write path changes, it
+  also passes the installer's power-pull-then-restore test.
+- **An extension** works in the emulator and on the player.
+- **Any build** is reproducible.
+
+## Memory and library size
+
+Measured before anything is fixed. The firmware counts tracks in a word on the import path, and bounds a single
+database record at 256 KiB rather than the library at 65,536 tracks, so the practical limit is the heap, and
+nothing yet says what fills it. The first core work reports free heap after boot, after the library loads and
+during playback, and the cost per track. The leading candidate fix is the one RepriseOS made on the Classic in
+[pull request 101](https://github.com/RepriseOS/repriseos/pull/101), sizing the disk block cache by drive type,
+which matters here because the development player runs flash, but it is chosen only if the numbers point at the
+cache. The audiobook bug fixed in [pull request 62](https://github.com/RepriseOS/repriseos/pull/62), a 64-bit
+time compared through its low word, is worth looking for in the 4G's MP4 reader.
+
+## Milestones
+
+| | Milestone | Proves | Ticket |
+|---|---|---|---|
+| M0 | Stock 3.1.1 boots in an emulator as the development player | The everyday loop exists | [0031](../../issues/0031-boot-stock-3-1-1-in-an-emulator-as-the-development-player.md) |
+| — | The installer's image building and writing work from the command line | A build reaches a player and comes back off it | [0032](../../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md) |
+| M1 | The smallest core: safe-boot check, one file read, a heap report | The build, the write and the recovery, end to end, and the first measurements | [0033](../../issues/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md) |
+| M2 | The extension loader, hooks, and one trivial extension | That a file on disk can change what the player does | [0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md) |
+| M3 | Album Artists as an extension, and the first memory fix in the core | The first feature, and the first fix | [0036](../../issues/0036-album-artists-as-an-extension.md), [0037](../../issues/0037-the-first-memory-fix-chosen-from-the-heap-report.md) |
+
+Album Artists stays the first feature a person sees, for the reason it was chosen: the player's database already
+carries album artist on every track and the firmware discards it.
+
+## What this spec does not answer
+
+- **How menus, strings and settings are added on this generation.** Album Artists needs a new browse menu and
+  most features need a setting. [Ticket 0034](../../issues/0034-menus-strings-and-settings-in-retailos-3-1-1.md).
+- **When the loader runs, and how it hooks code that is already running.** Settled while building it, in
+  [ticket 0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
+- **How much heap is free, and what fills it.** [Ticket 0033](../../issues/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md)
+  measures it.
+- **Licence.** Deferred until something has flashed a player.
+- **Whether a boot choice between Apple's firmware, RainbOS and Rockbox belongs anywhere.** Carried forward from
+  the first map and still unclaimed.
