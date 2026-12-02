@@ -102,7 +102,8 @@ lists, and recovers about 11 MB on flash storage mainly by sizing the disk block
 4G's run-time-sized heap consumer is the same cache, and whether its media lists count in halfwords even though
 the import path above does not, are both open. Its
 [#62](https://github.com/RepriseOS/repriseos/pull/62) fixes audiobooks stopping at 13h31m, where a 64-bit sample
-time is compared through a sign-extended low word; the same pattern is worth looking for in the 4G's MP4 reader.
+time is compared through a sign-extended low word. That pattern is not in 3.1.1, which never reads edit lists;
+see [the audiobook findings](mp4-audiobook-length.md).
 
 ## To measure, on hardware or in an emulator
 

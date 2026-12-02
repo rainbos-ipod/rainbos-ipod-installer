@@ -118,8 +118,10 @@ nothing yet says what fills it. The first core work reports free heap after boot
 during playback, and the cost per track. The leading candidate fix is the one RepriseOS made on the Classic in
 [pull request 101](https://github.com/RepriseOS/repriseos/pull/101), sizing the disk block cache by drive type,
 which matters here because the development player runs flash, but it is chosen only if the numbers point at the
-cache. The audiobook bug fixed in [pull request 62](https://github.com/RepriseOS/repriseos/pull/62), a 64-bit
-time compared through its low word, is worth looking for in the 4G's MP4 reader.
+cache. The audiobook bug fixed in [pull request 62](https://github.com/RepriseOS/repriseos/pull/62) is not in
+3.1.1, which never reads edit lists; audiobook length here is bounded instead by a media header limited to 32-bit
+durations, about 27 hours at 44.1 kHz, and chapter lists stop at 127. See
+[the audiobook findings](../research/mp4-audiobook-length.md).
 
 ## Milestones
 
