@@ -96,8 +96,9 @@ see [the TCmd findings](../research/tcmd-bytecode.md#side-finding-initialised-da
 
 An emulator is the everyday loop, and the player is the final word. The project writes its own, `rainbow-emu`, in
 Rust on macOS, with [clicky](https://github.com/daniel5151/clicky) as the reference for how the PP5020 and its
-devices behave: clicky boots Apple's firmware on the 4G's other board revision, and its device models are the
-knowledge a new emulator would otherwise have to rediscover. Ours differs in three ways: it covers the 4G mono
+devices behave: its device models are the knowledge a new emulator would otherwise have to rediscover. As
+published, clicky's simulated boot loader leaves out the `'IsyS'` tag that 3.1.1 checks for, so 3.1.1 reboots;
+a local copy with the tag added boots it, and serves as the reference. Ours differs in three ways: it covers the 4G mono
 only; it runs on one thread with cycle-counted scheduling, so the same inputs give the same run every time; and it
 is built for testing, with headless runs, scripted input, screenshots, a GDB stub and memory probes. While it is
 being ported, clicky's device-access traces are the check, and the player is the check after that.
