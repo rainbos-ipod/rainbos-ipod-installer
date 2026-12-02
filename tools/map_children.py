@@ -28,6 +28,7 @@ NOTES = {
     "0036": "M3: the first feature a person sees.",
     "0037": "M3: the first fix, chosen from 0033's numbers rather than in advance.",
     "0038": "research: whether the Classic's audiobook-length bug is here too.",
+    "0044": "research: one mechanism for menu items to run extension code, chosen before any is built.",
 }
 
 

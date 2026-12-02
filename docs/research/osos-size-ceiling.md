@@ -95,3 +95,13 @@ effort; [the firmware spec](../specs/rainbos-4g-firmware.md) answered it on 2026
 into the heap, which leaves the image budget to the core.
 In passing: `vers` **does** discriminate (`0x500A` = 3.1, `0x500B` = 3.1.1); `0x390000` here is not the
 Classic's `0x39000000` GPIO base.
+
+## Amended 2026-12-02: initialised data is in the image
+
+The statics at `0x10390000` and above have initial values, and those values are inside the image. A scatter-load
+table at `osos+0x203b8` copies `0xd96c` bytes from image offset `0x32de04` to `0x10390004` at start-up and
+zero-fills the next `0xc8dc8` bytes, alongside some IRAM copies. The load addresses are fixed literals, so
+appending code after the image end leaves them alone, which agrees with the device booting after the loader
+grew `osos` by 49 KiB. A patch to initialised data edits the load image at `0x32de04 + (address − 0x10390004)`,
+not the runtime address. Found while decoding the `TCmd` interpreter; detail in
+[the TCmd findings](tcmd-bytecode.md#side-finding-initialised-data-is-a-copy-not-in-place).

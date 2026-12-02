@@ -241,7 +241,9 @@ Consequences for the design:
    unknown. That trace has not been done, and it is genuinely the other half of this answer.
    **Corrected 2026-12-02:** `BMap`, `View`, `TCmd`, `Menu` and `Str ` are present as resource types, stored
    byte-reversed, which this search missed. Music → Artists is item 2 of `Menu` resource `0x25ee`, whose action is
-   an entry point into `TCmd` bytecode; see [menus, strings and settings](menus-strings-settings.md).
+   `TCmd` function `0x83a`. That bytecode calls member `0xfc` of the browse object, whose native is `0xc68a0`; it
+   calls `0xc679c` and the mode switch `0xe2dac(self, 6)`. Composers' native `0xc6b54` enters this browse module at
+   `0xa7168`. Leads for this question, not yet followed; see [the TCmd findings](tcmd-bytecode.md).
 3. **Letter / A–Z index hook.** `0x91fc0` compares only the first code unit and is used by S16 with a
    "distinct first letter" flag at `browser+0x233`; the A–Z scroller entry point itself was not identified.
 4. **Collation details.** `0x92e58(text, units, 0x1d)` and `0x32ca0` (used by S8's article stripping) were not

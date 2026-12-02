@@ -13,8 +13,8 @@ is `0x10000000` plus image offset. Confidence is marked **V** (verified by disas
 
 Menus and strings are **resources**, looked up by a four-character type and a numeric ID through one function,
 `0x75584`, which walks a chain of open resource files and returns the first match (V). A menu is a list of items;
-each item names its label by string ID and its action as an entry point into a bytecode program, the `TCmd`
-resource (V). Each language is a separate resource file that overrides the English strings by ID (V).
+each item names its label by string ID and its action as a function in a bytecode program, the `TCmd`
+resource (V; corrected by [the TCmd findings](tcmd-bytecode.md)). Each language is a separate resource file that overrides the English strings by ID (V).
 
 Settings are one fixed-size binary file, `iPod_Control\Device\Preferences`, 0xb3c bytes, mirrored in memory and
 written back whole (V).
@@ -25,10 +25,9 @@ What that means for an extension:
   hooking `0x75584` or by linking its own resource file into the chain. Translations are more resources with the
   same ID. No code change is needed to display it.
 - **A menu entry** is a new item in a `Menu` resource, served the same way: for Album Artists, a replacement for
-  Music menu `0x25ee` with a ninth item. The item's action is the open part. Existing actions are `TCmd` bytecode,
-  and the Artists and Composers entries differ by what looks like one browse-category operand. Whether an item can
-  reach new native code, or reuse the Artists bytecode with a new category, depends on the bytecode interpreter,
-  which this note did not decode.
+  Music menu `0x25ee` with a ninth item. Its action is a `TCmd` function ID. Artists and Composers differ by which
+  native member their bytecode calls, not by an operand, so a new item needs new bytecode, a native hook, or both;
+  see [the TCmd findings](tcmd-bytecode.md).
 - **A setting** belongs in the extension's own file. Apple's Preferences file has a fixed layout, is read up to
   0xb3c bytes and written back at exactly 0xb3c bytes, so anything appended is dropped on the next save.
 
@@ -87,18 +86,20 @@ exists (I).
 
 ## Menus (V)
 
-A `Menu` resource is a 32-bit item count followed by 40-byte items:
+A `Menu` resource is a 32-bit item count followed by items. The builder `0xf7b6c` walks them by the size in word
+0, so every item here is 40 bytes because each has `0x24` bytes after that word. Word meanings corrected by
+[the TCmd findings](tcmd-bytecode.md):
 
 | Word | Meaning |
 |---|---|
-| 0 | `0x24` in every item |
-| 1 | item kind: `0x20` plain, `0x22` and `0x24` command, `0x26` with a submenu arrow (I) |
-| 2 | a `TCmd` offset shared by all items of a menu, likely the item class's script (I) |
-| 3 | **action**: the item's entry offset into `TCmd` |
+| 0 | size of the rest of the item, `0x24` in every item (V) |
+| 1 | item kind in the low byte: bit `0x20` selects the constructor `0xf1de4` over `0xefc50` (V); `0x20` plain, `0x22` and `0x24` command, `0x26` with a submenu arrow (I) |
+| 2 | a tagged `TCmd` function ID shared by all items of a menu, `(id << 2) \| 2`: the Music menu's `0x1d92` is function 45 (V), likely the item class's script (I) |
+| 3 | **action**: a tagged `TCmd` function ID. Artists' `0x20ea` is ID `0x83a`, function 259 (V) |
 | 4 | 0 in most items |
 | 5 | position code in the high half (`0x0307`, `0x0308`, …) and the label string ID in the low half |
 | 6 | target resource ID, for example a view or menu |
-| 7 | target kind: `8`, `0x2780` or `0x5001` |
+| 7 | target kind: `8`, `0x2780` or `0x5001`; `0xf1de4` checks for `0x5001` (V) |
 | 8 | the label string ID again, sign-extended from 16 bits for negative IDs |
 | 9 | auxiliary resource, for example a check mark bitmap, or 0 |
 
@@ -113,17 +114,18 @@ The menus that matter here:
 | `0x3582` | Results, Unit Tests, File Tests, Memory Use | diagnostics; how it is reached is unknown |
 
 In the Music menu every item has kind `0x24`, class `0x1d92` and target kind `0x5001`, and differs only in its
-label and action: Artists is `0x20ea`, Composers `0x2092`, Albums `0x20ae`. The labels use negative string IDs
+label and action: Artists is `0x20ea`, Composers `0x2092`, Albums `0x20ae`, which are function IDs `0x83a`,
+`0x824` and `0x82b`. The labels use negative string IDs
 (Artists `-0x5b`, Composers `-0x60`), while the Main Menu's copies use positive ones (`0x25f1`, `0x25f7`); every
 full translation covers both.
 
-## The `TCmd` bytecode (V for the layout, G for the meaning)
+## The `TCmd` bytecode
 
-`TCmd` `0x2380` is one resource of 0xb6da bytes at `0x1b56d0`, and menu actions are byte offsets into it. The
-bytecode at the Artists and Composers entries is nearly identical, `04 00 68 00 3b 09 9d 35 00 6b 39 …` against
-`04 00 46 00 3b 09 9d 35 00 6b 39 …`, differing in one operand, `0x68` against `0x46`, which reads like a
-browse-category parameter (G). The same run, `3b 09 9d 35 00`, recurs through the Music menu's entries and may be
-a call into native code (G). The interpreter was not located; `TCmd` is referenced from code at `0x8cd80`.
+`TCmd` `0x2380` is one resource of 0xb6da bytes at `0x1b56d0`. It is a compiled program run by the interpreter at
+`0x8f94c`. An earlier version of this section read menu actions as byte offsets into it and `0x68` against `0x46`
+as a browse category. Both readings were wrong: actions are tagged function IDs, and those two bytes are function
+code lengths. [The TCmd findings](tcmd-bytecode.md) have the program layout, the instruction set and the
+native-call mechanism.
 
 ## Settings (V)
 
@@ -142,15 +144,14 @@ rewritten at 0xb3c bytes on save. What each offset means beyond the defaults abo
 | Change | Through hooks alone? |
 |---|---|
 | Add or override a string, in any language | **Yes.** Answer `Str ` lookups for its IDs at `0x75584`, or link a resource file into the chain. |
-| Add a Music menu item | **Yes for the item and its label**, by serving a replacement `Menu` `0x25ee`. **Not yet known for its action**, which is `TCmd` bytecode. |
-| Make that item do something new | **Open.** Needs the interpreter, to learn either how bytecode calls native code or whether the Artists bytecode's category operand selects from a table an extension can extend. |
+| Add a Music menu item | **Yes for the item and its label**, by serving a replacement `Menu` `0x25ee`. Its action is a `TCmd` function ID; an existing ID gives a copy of an existing item. |
+| Make that item do something new | **Yes, with work.** No category operand exists to change. New bytecode patched into the loaded program, a repointed unused native member slot, or both; costs in [the TCmd findings](tcmd-bytecode.md#how-an-extension-gives-a-menu-item-behaviour). |
 | Add a setting | **Yes, in its own file**, through the file layer in [the run-time findings](osos-runtime-capabilities.md). Not by growing Apple's Preferences file. |
-| Show a setting in Settings | Same as a menu item: the item can be served, its action needs the interpreter. |
+| Show a setting in Settings | Same as a menu item: the item can be served, and its action needs bytecode or a native member. |
 
 ## Not settled
 
-1. **The `TCmd` interpreter**: where it is, its opcodes, how it calls native code, and what the Artists entry's
-   operand `0x68` selects. This is what Album Artists needs next.
+1. ~~**The `TCmd` interpreter**~~: answered in [the TCmd findings](tcmd-bytecode.md).
 2. **The chain order**: confirm that the selected language's file is searched before the English file, and where
    in the chain an added file should go.
 3. **The Preferences layout** beyond the defaults, and whether iTunes reads or writes this file.

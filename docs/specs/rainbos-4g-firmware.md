@@ -58,6 +58,10 @@ Every write, whether flashed or applied at run time, states what it expects to f
 refused when that is not what is there. The builder refuses a selected set whose writes overlap. Both rules are
 also in [the installer architecture](../architecture-installer.md).
 
+A write to Apple's initialised data, such as a default value or the bytecode opcode table, goes to that data's
+load image inside `osos`, at `0x32de04 + (address − 0x10390004)`, because start-up copies it to RAM from there;
+see [the TCmd findings](../research/tcmd-bytecode.md#side-finding-initialised-data-is-a-copy-not-in-place).
+
 ## The extension interface
 
 - **A versioned RainbOS API.** The services RainbOS provides to extensions, such as hooks, settings, menus, files
@@ -139,11 +143,14 @@ carries album artist on every track and the firmware discards it.
 
 ## What this spec does not answer
 
-- **How a menu item reaches new behaviour.** Strings and menu items are resources an extension can add through the
-  resource lookup, and settings go in an extension's own file, per
-  [the menus, strings and settings findings](../research/menus-strings-settings.md). Menu actions are bytecode in
-  the `TCmd` resource, and the interpreter that runs it is not decoded yet;
-  [ticket 0043](../../issues/0043-the-tcmd-bytecode-interpreter-and-what-the-artists-action-selects.md).
+- **Which route Album Artists takes to give its menu item behaviour.** Strings and menu items are resources an
+  extension can add through the resource lookup, and settings go in an extension's own file, per
+  [the menus, strings and settings findings](../research/menus-strings-settings.md). A menu action is a function in
+  the `TCmd` bytecode program, and bytecode reaches C by calling members of native objects through one table of
+  function pointers. Six ways to run extension code from a menu item, with their limits and the research each
+  needs, are in [the TCmd findings](../research/tcmd-bytecode.md#how-an-extension-gives-a-menu-item-behaviour).
+  One mechanism is chosen after that research, before any is implemented, and becomes the RainbOS API's way to
+  give a menu item behaviour, so every extension does it the same way.
 - **When the loader runs, and how it hooks code that is already running.** Settled while building it, in
   [ticket 0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
 - **How much heap is free, and what fills it.** [Ticket 0033](../../issues/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md)
