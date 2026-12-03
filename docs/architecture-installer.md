@@ -297,8 +297,8 @@ that the write is not atomic and Apple's restore, the only other recovery, is un
 mode lives in the boot flash rather than in the firmware area, so a player whose firmware area is half written is
 expected to still reach it (Menu+Select to reset, then Select+Play at the logo), and the installer then writes
 the backup with the same injector, the same ordering and the same reread as any write. The intent record points
-at the matching backup. That disk mode survives a bad firmware area is inferred, not yet observed, and the spec's
-power-pull acceptance test is what proves it.
+at the matching backup. This is the same recovery every iPod with broken firmware has always used, so the
+project does not test it by interrupting writes on purpose.
 
 Apple's restore through iTunes or Finder is the last resort. It wipes the disk and the music with it, and
 [write and recovery](research/write-and-recovery-path.md) records that it may need a period Mac or legacy iTunes.

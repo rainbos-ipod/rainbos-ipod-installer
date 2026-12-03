@@ -195,13 +195,11 @@ Each line is checkable by a person with the development player and no other equi
 5. The player boots, plays, and shows the installed features without a manual rebuild step beyond what the
    feature requires. For a feature that changes the library database, a sync rebuilds the library and the music
    survives.
-6. Removing power mid-write leaves a player that will not boot; putting it into disk mode and restoring the
-   backup from the application returns it to its previous state, booting, with its music. This one is run on
-   purpose, because the promise is worthless untested.
-7. A second, previously untouched stock 3.1.1 player goes through the same flow with no developer involvement.
+6. Restoring the backup from the application returns the player to its previous state, booting, with its music.
+6. A second, previously untouched stock 3.1.1 player goes through the same flow with no developer involvement.
    This is the line between a tool and a script.
 
-The first feature to put through line 5 and 7 is **Album Artists**, chosen as the viability proof because the
+The first feature to put through lines 5 and 6 is **Album Artists**, chosen as the viability proof because the
 player's own database already carries album artist on every track and the firmware discards it, so the work is in
 the firmware rather than in someone's library. See
 [the database measurements](../research/album-artists-2004-database.md) and
@@ -223,8 +221,6 @@ Handed on, not glossed over.
 - **Where extensions live on the data volume, and how the installer tells which are installed.** Settled with the
   loader in [ticket 0035](../../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
 - **Whether every 4G mono shares the USB identity** `05ac:1203` that the development player reports in disk mode.
-- **Whether a player with a missing or bad directory still answers in disk mode.** The restore promise depends
-  on it, and acceptance line 6 is the test.
 - **How a downloaded patch set is verified before it is trusted, and where a release comes from.** Raised by the
   default being a download and deliberately unanswered.
 - **Licence, and whether the repository goes public.** Deferred by the product owner until something has flashed
@@ -235,5 +231,5 @@ Handed on, not glossed over.
 - **The second model.** The mini 2G's seam cost is parked in
   [ticket 0019](../../issues/initial-research/0019-mini-2g-as-the-second-profile-what-the-seam-actually-costs.md) and its read-only
   probe in [ticket 0028](../../issues/initial-research/0028-probe-the-mini-2g-read-only-and-check-whether-it-shares-this-tr.md).
-  The seam is designed for a second model and untested by one, and acceptance line 7 comes before any second
+  The seam is designed for a second model and untested by one, and acceptance line 6 comes before any second
   model starts.

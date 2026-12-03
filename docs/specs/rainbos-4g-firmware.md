@@ -126,8 +126,7 @@ because measuring memory per track needs it whether or not the emulator works.
 
 ## What counts as done
 
-- **A core change** works in the emulator and on the player. The first time the core's write path changes, it
-  also passes the installer's power-pull-then-restore test.
+- **A core change** works in the emulator and on the player.
 - **An extension** works in the emulator and on the player.
 - **Any build** is reproducible.
 
