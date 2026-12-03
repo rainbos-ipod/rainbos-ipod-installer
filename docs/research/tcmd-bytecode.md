@@ -5,6 +5,10 @@
 > design decision. The firmware decisions it informs are in [the RainbOS 4G firmware spec](../specs/rainbos-4g-firmware.md).
 
 Answers [ticket 0043](../../issues/0043-the-tcmd-bytecode-interpreter-and-what-the-artists-action-selects.md).
+
+**Amended 2026-12-03** by [the menu-item findings](menu-item-extension-code.md) (ticket 0044), which checked the
+native calls in the emulator. The member descriptors start at `0x1e03d4`, and the index rule `m − 0x5b` was wrong,
+so the natives this note gave for the Music items were wrong too. Those passages are corrected below.
 Image and coordinates as in [the run-time findings](osos-runtime-capabilities.md): image offset `0` is file offset
 `0x4600`, and the runtime address is `0x10000000` plus the image offset. DRAM is mirrored at `0`, so code also
 uses addresses without the `0x10` prefix. Confidence is marked **V** (verified by disassembly, by parsing the data
@@ -23,8 +27,8 @@ Two readings in [the menus, strings and settings findings](menus-strings-setting
   browse category, and those two functions are not menu actions (V).
 
 Bytecode reaches native code by calling members of native objects. The firmware defines 45 native classes in a
-read-only table. Each class owns a contiguous range of member IDs, and each member ID indexes one table of 376
-function pointers at `0x1dfdf0` (V for the tables, I for the index rule, which two independent checks agree on).
+read-only table. Each class owns a contiguous range of member IDs, and the dispatcher finds each member's function
+in a table of 376 pointers at `0x1dfdf0` from the member's descriptor and its class record (V).
 
 The Music menu's browse items differ by **which native member they call**, not by an operand. Artists calls member
 `0xfc` of the browse object, and Composers calls `0xfd`. No category table exists for an extension to extend (V).
@@ -32,7 +36,7 @@ The Music menu's browse items differ by **which native member they call**, not b
 An extension's code can run from a menu item in six ways, from repointing one of the browse class's 11 unused
 member slots to adding new IDs to the VM's global space. They are listed with their limits and the research each
 needs under [How an extension gives a menu item behaviour](#how-an-extension-gives-a-menu-item-behaviour). None is
-chosen here.
+chosen here; [the menu-item findings](menu-item-extension-code.md) measure them and recommend one.
 
 ## Loading the program (V)
 
@@ -126,24 +130,24 @@ Composers is function 237 and function 236, the same code with three changes: th
 
 | Item | Action ID | Function | Browse member | Native |
 |---|---|---|---|---|
-| Playlists | `0x806` | 207 | `0xe4` | `0xca38c` |
-| Artists | `0x83a` | 259 | `0xfc` | `0xc68a0` |
-| Albums | `0x82b` | 244 | `0xfe` | `0xc6ab8` |
-| Songs | `0x819` | 226 | `0xe3`, `0xfb`, `0x100` | `0x100`: `0xb1be0` |
-| Podcasts | `0x831` | 250 | `0xec`, `0x102` | `0x102`: `0xc6598` |
-| Genres | `0x841` | 266 | `0xff`, then `0xfb` | `0xff`: `0xb200c` |
-| Composers | `0x824` | 237 | `0xfd` | `0xc6b54` |
-| Audiobooks | `0x812` | 219 | `0x101` | `0xbd7b8` |
+| Playlists | `0x806` | 207 | `0xe4` | `0xc5520` |
+| Artists | `0x83a` | 259 | `0xfc` | `0xe0498` |
+| Albums | `0x82b` | 244 | `0xfe` | `0xe033c` |
+| Songs | `0x819` | 226 | `0xe3`, `0xfb`, `0x100` | `0x100`: `0xe2d40` |
+| Podcasts | `0x831` | 250 | `0xec`, `0x102` | `0x102`: `0xe2120` |
+| Genres | `0x841` | 266 | `0xff`, then `0xfb` | `0xff`: `0xe1808` |
+| Composers | `0x824` | 237 | `0xfd` | `0xe0c28` |
+| Audiobooks | `0x812` | 219 | `0x101` | `0xe04e8` |
 
 The browse object is script global `0x9ad`. Function 74 builds it at start-up as `G[0x9ac].member[0xc7]()`, where
 `G[0x9ac]` is `Native[0x40].member[0xe0]()`.
 
-The natives behind these members reach the browse module described in
-[the album-artists hook-site map](album-artists-hook-sites.md). Composers' native `0xc6b54` calls `0xa7168`, and
-Albums' native calls `0xa781c`. Both are in the browse module (`0xa6f00` to `0xaa600`), next to `0xa7110`, which calls
-S17 (I). Artists' native `0xc68a0` calls `0xc679c` and then `0xe2dac(self, 6)`. `0xe2dac` is a seven-way switch on
-modes 0 to 6 (V). Whether mode 6 means "artist" was not checked (G). These are leads for the hook map's open
-question about where the Artists list is built.
+These natives size the list rather than build it. Artists' `0xe0498` reads the artist count from the database
+object and sets the list's row count to that plus one, and Albums and Composers do the same with their own counts
+(V, from [the menu-item findings](menu-item-extension-code.md#the-index-rule-v)). Member `0xfb`, which Songs and
+Genres call with an argument, is `0xe2dac`, a seven-way switch on modes 0 to 6 (V). The list's rows come from
+elsewhere, probably along the on-select chain from `0x83c`. That is the lead for the hook map's open question
+about where the Artists list is built.
 
 ## How bytecode calls native code
 
@@ -158,29 +162,26 @@ caching it. The record fields this note relies on:
 | `+0x0a` | member count |
 | `+0x12` | first member ID |
 | `+0x14` | end of the member range |
-| `+0x1c` | index of the class's first member in the native function table |
+| `+0x1c` | index of the class's first member descriptor |
+| `+0x1e`, `+0x20`, `+0x21` | static members in earlier classes; this class's instance and static members |
 
 Class `0x40` owns members `0xc7` to `0xe0`. Class `0x41` owns `0xe1` to `0x13d`, 94 members, including every browse
 member above. Member IDs are global and dense: each class's range follows the previous class's range.
 
 ### Member descriptors (V)
 
-At `0x1e0450`, 361 descriptors of 8 bytes describe members `0x6b` onward, one per ID, in order: a pointer to a
-type signature, the member ID, the argument count and a flags byte. Their argument counts match every call site
-checked: `0x6c` takes 2, `0x76` and `0x7a` take 1, and `0xfc`, `0xc7` and `0xe0` take 0.
+At `0x1e03d4`, 376 descriptors of 8 bytes describe the members in ID order: the member ID, the argument count, a
+flags byte (`0x08` instance, `0x0c` static) and a pointer to a type signature. Some IDs have none. Their argument
+counts match every call site checked: `0x6c` takes 2, `0x76` and `0x7a` take 1, and `0xfc`, `0xc7` and `0xe0` take 0.
 
-### The native function table (V for the table, I for the index rule)
+### The native function table (V)
 
-`0x1dfdf0` holds 376 function pointers. Exactly one instruction refers to it: the literal load at `0x951c8` in
-the native call dispatcher `0x94dc0`, which jumps through it at `0x951e0`. The index for member `m` is
-`m − 0x5b`. Three things support that rule. Each class's `+0x1c` equals its first member's descriptor number plus
-16, for example `0x5c + 0x10 = 0x6c` for class `0x40`. The 376 slots are 361 descriptors plus 16 leading entries.
-And the rule puts class `0x41`'s browse members `0xf1` to `0x102` in one contiguous run of code, `0xc5430` to `0xc6b54`.
-The dispatcher's own index arithmetic at `0x9519c` to `0x951c4` was not fully reconciled with this, so the rule stays
-**I** until the emulator confirms one call.
-
-The dispatcher converts VM arguments to C arguments using the descriptor's signature. That conversion was not
-decoded. A native installed in a slot must accept what that slot's signature passes.
+`0x1dfdf0` holds 376 function pointers: 22 for static members, then 354 for instance members from `0x1dfe48`. The
+dispatcher `0x94dc0` reads the first part through the literal at `0x951c8` and the second through the word at
+`0x1e03d0`. It computes the index from the descriptor's position and the class record, not from the member ID. The
+rule, checked against 42 calls in the emulator, is in
+[the menu-item findings](menu-item-extension-code.md#the-index-rule-v), with the signature types the dispatcher
+converts. A native installed in a slot must accept what that slot's signature passes.
 
 ### Whether an extension can add a native function
 
@@ -189,12 +190,13 @@ class's IDs, and the bytecode refers to member IDs as literal operands. Three ro
 
 1. **Repoint an unused slot.** No bytecode uses these members of class `0x41`: `0xe6`, `0xf3`, `0x120`, `0x124`,
    `0x125`, `0x126`, `0x12a`, `0x12b`, `0x131`, `0x132` and `0x134`. Class `0x40` has five more. Over all classes,
-   75 members are unused. The function table sits in the read-only image and has one reader, so changing one
-   word redirects one member for bytecode and nothing else (I). `0xe6`, `0x124` and `0x131` take no arguments.
+   75 members are unused. The function table sits in the read-only image and only the dispatcher reads it, so
+   changing one word redirects one member for bytecode and nothing else (I). `0xe6`, `0x124` and `0x131` take no
+   arguments.
    Native code might call these functions directly, which repointing the slot doesn't affect.
 2. **Hook the dispatcher** at `0x94dc0` and handle chosen member IDs before the table lookup. That costs more than
    route 1, because member lookup has to succeed before the dispatcher runs.
-3. **Hook an existing native**, for example Artists' `0xc68a0`, and branch on extension state. That needs nothing
+3. **Hook an existing native**, for example Artists' `0xe0498`, and branch on extension state. That needs nothing
    new in the VM, but the hook has to tell the two menu items apart.
 
 ## What `0x68` selects
@@ -267,7 +269,7 @@ objects an extension provides: callable functions, or native objects with their 
 
 ### Option 5: hook an existing native and branch on state
 
-Wrap a native such as Artists' `0xc68a0` and change its behaviour when a flag is set. On its own the hook can't
+Wrap a native such as Artists' `0xe0498` and change its behaviour when a flag is set. On its own the hook can't
 tell which menu item ran it, so it suits replacing a behaviour, not adding an item.
 
 ### Option 6: copy the item, hook the menu's activate method, hook the browse natives
@@ -288,6 +290,9 @@ It writes no bytecode:
   own deep hooks into the natives it changes, and the flag mechanism is specific to "copy of an existing item".
 - **Research before use.** The 4G's menu list `activate` method. [The hook-site map](album-artists-hook-sites.md)
   already covers the 4G browse natives.
+
+The research each option lists above is done; [the menu-item findings](menu-item-extension-code.md#the-options-measured)
+give the results.
 
 ### How they relate
 
@@ -320,13 +325,10 @@ breaking anything. The last row's length and the routine that walks the table (`
 
 ## Not settled
 
-1. **The dispatcher's index arithmetic.** The rule `m − 0x5b` rests on the table layout and cross-checks. One
-   emulated call of a known member would confirm it.
-2. **The argument signature format** that the dispatcher uses to convert VM values to C arguments.
-3. **How a menu item calls its action.** Every Music item's action is a function ID, and the item kind
-   (`0x5001`) is checked at `0xf1de4`. The path from a click to the interpreter call was not traced, so it is
-   not known whether an action may name a native global instead of a function.
-4. **Unused function IDs**, needed if new bytecode takes over one.
+Items 1 to 4 of the original list, the index rule, the signature format, the path from a click to the action and
+the unused function IDs, are answered in [the menu-item findings](menu-item-extension-code.md). The index rule
+`m − 0x5b` was wrong.
+
 5. **The on-select chain** from Artists (`0x83c`) to the albums of the chosen artist.
 6. **Whether 3.1.1 reads album artist from the database at all**, which decides how much of the browse the
    extension has to build. [The 2004 database findings](album-artists-2004-database.md) cover what the database

@@ -76,6 +76,15 @@ see [the TCmd findings](../research/tcmd-bytecode.md#side-finding-initialised-da
   API version it was built for and the hooks it declares, so the loader applies a handful of relocations rather
   than parsing ELF on the player. The container layout and the folder it lives in are settled when the loader is
   built, in [ticket 0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
+- **Menu items run extension functions.** An extension gives a menu item behaviour in one way only: it registers
+  a C function, the core assigns it a global ID from a block above Apple's last (`0x9e7`), and the item's action
+  word names that ID. The core builds a function object for each registered function, and one core hook at the
+  script engine's global lookup returns it, so Apple's own path calls the function with the event as its
+  argument. From there the function can call Apple's script functions by ID, which is how it opens Apple's
+  screens. An extension function can stand anywhere Apple accepts a function, not only as a menu action.
+  Extensions add functions, not classes: bytecode can't call members on an extension's objects. Chosen in
+  [ticket 0044](../../issues/0044-how-a-menu-item-runs-extension-code.md) over five alternatives, measured in
+  [the menu-item findings](../research/menu-item-extension-code.md).
 - **Safe boot.** Holding a key combination at boot skips every extension. It is a requirement before any
   extension ships, and the combination must not collide with the reset or disk-mode combinations.
 
@@ -144,14 +153,6 @@ carries album artist on every track and the firmware discards it.
 
 ## What this spec does not answer
 
-- **Which route Album Artists takes to give its menu item behaviour.** Strings and menu items are resources an
-  extension can add through the resource lookup, and settings go in an extension's own file, per
-  [the menus, strings and settings findings](../research/menus-strings-settings.md). A menu action is a function in
-  the `TCmd` bytecode program, and bytecode reaches C by calling members of native objects through one table of
-  function pointers. Six ways to run extension code from a menu item, with their limits and the research each
-  needs, are in [the TCmd findings](../research/tcmd-bytecode.md#how-an-extension-gives-a-menu-item-behaviour).
-  One mechanism is chosen after that research, before any is implemented, and becomes the RainbOS API's way to
-  give a menu item behaviour, so every extension does it the same way.
 - **When the loader runs, and how it hooks code that is already running.** Settled while building it, in
   [ticket 0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
 - **How much heap is free, and what fills it.** [Ticket 0033](../../issues/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md)
