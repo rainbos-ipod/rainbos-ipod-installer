@@ -117,6 +117,6 @@ see [the audiobook findings](mp4-audiobook-length.md).
 7. Heap used per track, as free bytes against library size.
 8. Whether the test and statistics screens can be reached.
 
-Measured in rainbow-emu on 2026-12-03, in [where the heap goes](heap-at-run-time.md): items 1, 6 and 7, and
+Measured in rainbow-emu on 2026-12-03, in [where the heap goes](heap-at-run-time.md): items 1, 2, 6 and 7, and
 parts of 4 and 5. Most of the heap goes to the music read-ahead cache, which takes all but about 2 MiB after the
 import.

@@ -109,7 +109,11 @@ The numbering is that of [the run-time findings](osos-runtime-capabilities.md#to
    is zero, as assumed. The free list's head node at `0x103cdcb8` holds the first free block at `+4`, each block
    holds its size in its first word under the mask `0x3ffffffc` and the next block at `+4`, and the sizes sum to
    the free word exactly at every sample taken.
-2. **The boot value of `0x4000601c`.** Not read; item 1 settles the heap start it was meant to confirm.
+2. **The boot value of `0x4000601c` (V in the emulator).** Apple's own start-up writes it: 12 µs after reset it
+   holds `0x1d00`, the total of the twelve task stacks that `0x5c4` sums into the descriptor at `0x40006000`
+   and carves off the heap's front, as the run-time findings read. By the time the parse driver runs, Apple's
+   copy of code into fast RAM has replaced it, and the core reports `0xe8b901ff` there, an instruction. The core
+   puts the word in its report so the player can confirm the same; item 1 settles the heap start directly.
 3. **The uncached alias.** Not reachable: rainbow-emu does not model caches.
 4. **Disk DMA (V, half).** Apple reads and writes files with the controller's DMA commands: a 25 s first boot
    with the core issued 108 READ DMA (`0xc8`) and 158 WRITE DMA (`0xca`), against two PIO WRITE SECTORS (`0x30`), one IDENTIFY
@@ -122,7 +126,9 @@ The numbering is that of [the run-time findings](osos-runtime-capabilities.md#to
    of seek is still unread.
 6. **Which component takes most of the heap (V).** The read-ahead cache, above.
 7. **Heap per track (V).** 342 bytes at import, 74 more for Shuffle Songs, above.
-8. **The test and statistics screens.** Not tried.
+8. **The test and statistics screens.** Not tried: the core adds no menu items yet, and the screens get their
+   numbers from the statistics getter `0xd7994`, a stub that returns zero, so they would show less than the
+   report.
 
 Also found while building the core: the click-wheel driver keeps the held buttons at `0x10419c6c`, set by the
 wheel interrupt at `0x149638` from bits 8 to 12 of the wheel status, Select 1, Next 2, Previous 4, Play 8 and
