@@ -340,6 +340,9 @@ the injector.
 - Whether a firmware partition is ever found somewhere other than MBR entry 0.
 - Whether other 4G mono players share the development player's USB identity, `05ac:1203` in disk mode, recorded on
   2026-12-03 in ticket 0032.
+- Whether Finder's "needs to be restored" dialog is what blocks disk reads on a 4G in disk mode. One read failed
+  while it was likely open and the retry worked after it was dismissed; test it with the dialog left open on
+  purpose. See [write and recovery](research/write-and-recovery-path.md#measured-on-the-development-player-2026-12-03).
 - The backup store. The command line from ticket 0032 takes explicit paths, with each backup's SHA-256 in a sidecar.
   Its one intent record is already in the store's place, `~/Library/Application Support/Rainbow iPod Installer/`,
   and while it exists the command line refuses every backup and write and allows only a restore. The store under `~/Library/Application Support/`, keyed by a generated device id,

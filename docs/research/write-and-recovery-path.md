@@ -86,7 +86,9 @@ of unmodified stock 3.1.1, and a restore through the installer's command line, a
   is macOS's handling of the old disk mode, not a fault in the player. While the dialog is open the disk does not
   read reliably: one read of sector 0 failed with `EIO`. Once the dialog is dismissed without restoring, reads and
   writes work, and the installer finds the firmware partition itself whether or not macOS lists it. Never accept
-  the restore: it erases the disk. The interface has to tell the person to dismiss that dialog first.
+  the restore: it erases the disk. The interface has to tell the person to dismiss that dialog first. Not yet
+  tested directly: run a backup with the dialog left open on purpose, and confirm the read fails, then succeeds
+  once it is dismissed.
 
 ### Apple's original layout, and the `aupd` move
 
