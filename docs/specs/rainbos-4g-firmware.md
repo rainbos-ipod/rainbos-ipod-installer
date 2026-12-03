@@ -162,8 +162,10 @@ carries album artist on every track and the firmware discards it.
 
 - **When the loader runs, and how it hooks code that is already running.** Settled while building it, in
   [ticket 0035](../../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
-- **How much heap is free, and what fills it.** [Ticket 0033](../../issues/initial-research/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md)
-  measures it.
+- **How much heap is free, and what fills it.** Measured in the emulator by
+  [ticket 0033](../../issues/initial-research/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md), in
+  [where the heap goes](../research/heap-at-run-time.md): the music read-ahead cache takes all but about 2 MiB after
+  the import. The development player's numbers are still to come.
 - **Licence.** Deferred until something has flashed a player.
 - **Whether a boot choice between Apple's firmware, RainbOS and Rockbox belongs anywhere.** Carried forward from
   the first map and still unclaimed.
