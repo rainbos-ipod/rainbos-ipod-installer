@@ -162,8 +162,11 @@ Play from reset changes nothing else about the boot (V).
 - **How the cache behaves with real music.** The test files are one second long, so each block holds a whole
   file and the cache holds dozens of open files; real tracks of several megabytes span many blocks.
 - **What fails when Shuffle Songs runs out**, and whether playing from Songs fails the same way.
-- **Whether the cache's request, the immediate at `0x31cc8`, can be smaller** without audible cost on flash
-  storage. Fewer blocks would leave more heap for extensions and for long Now Playing lists; it is the obvious
-  candidate for [ticket 0037](../../issues/initial-research/0037-the-first-memory-fix-chosen-from-the-heap-report.md)
-  to measure, as RepriseOS's [pull request 101](https://github.com/RepriseOS/repriseos/pull/101) sized the
-  Classic's disk cache by drive type.
+- **Whether the cache's request, the immediate at `0x31cc8`, can be smaller on flash storage.** On a hard disk
+  the cache is what lets the drive spin down between bursts, so a smaller one costs battery, skip protection and
+  drive wear, and the request stays Apple's there. On a flash adapter, fewer blocks would leave more heap for
+  extensions and for long Now Playing lists. RepriseOS's [pull request 101](https://github.com/RepriseOS/repriseos/pull/101)
+  tells the two apart by the ATA identify data and shrinks the cache on flash only. Whether gapless playback needs
+  the read-ahead is open in [ticket 0049](../../issues/features/0049-what-stands-between-two-tracks.md), and
+  [ticket 0037](../../issues/initial-research/0037-the-first-memory-fix-chosen-from-the-heap-report.md) waits on it
+  before changing the cache.
