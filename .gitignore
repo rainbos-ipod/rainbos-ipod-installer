@@ -6,6 +6,8 @@ research-dumps/
 .DS_Store
 __pycache__/
 Firmware-*
+# The rule above also matches this crate on a case-insensitive filesystem.
+!/src-tauri/crates/firmware-format/
 Firmware_*
 *.ipw
 *.img

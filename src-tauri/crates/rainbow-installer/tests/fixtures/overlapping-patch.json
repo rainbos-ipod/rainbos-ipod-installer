@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "name": "Overlapping test patch",
+  "description": "Appends bytes over the test patch's append. For the overlap refusal only.",
+  "stock_sha256": "5b5ce4e560ce03859a2ec30ca7f36ada01dd68e15ce0ca62b3bf847158378d58",
+  "writes": [
+    {
+      "image": "osos",
+      "offset": "0x356f80",
+      "data": "deadbeef",
+      "expect": "new"
+    }
+  ]
+}

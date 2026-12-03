@@ -61,11 +61,11 @@ time, and the screen geometry. The growth ceiling is measured, at image offset `
 time; the limit is Apple's own addressed data. See
 [the size ceiling](../research/osos-size-ceiling.md).
 
-The disk is tighter than the address space. A stock image has 748 bytes between the end of `osos` and the start
-of `aupd`, so a core that grows `osos` by more than that means moving `aupd`; extensions load into the heap and
+The disk is tighter than the address space. A stock image has 236 bytes between the end of `osos` and the start
+of `aupd` (first given as 748, which counted `aupd`'s own 512-byte leading block as free; corrected 2026-12-03 in ticket 0032), so a core that grows `osos` by more than that means moving `aupd`; extensions load into the heap and
 do not count. The likely direction is to put
 `aupd` where the development player's Rockbox loader put it, directory offset `0x367800`, which boots and leaves
-about 49 KiB (50,412 bytes over stock `osos`) of growth without entering the device-owned region after it. Whether that is needed depends on how
+about 49 KiB (49,900 bytes over stock `osos`) of growth without entering the device-owned region after it. Whether that is needed depends on how
 large the core grows, and [the firmware spec](rainbos-4g-firmware.md) keeps it deliberately thin.
 
 ## What the person provides
@@ -129,7 +129,7 @@ make the change atomic; it makes the directory's length and checksum describe th
 is fully on disk. The recovery for an interrupted write is the installer's own restore, below.
 
 The ordering comes from [write and recovery](../research/write-and-recovery-path.md). That research found
-`aupd` can stay byte-identical when `osos` does not grow past the 748 bytes before it; moving it, which keeps
+`aupd` can stay byte-identical when `osos` does not grow past the 236 bytes before it; moving it, which keeps
 its bytes and changes only its directory offset, is described above and depends on the firmware's shape.
 
 ## The seam
@@ -215,13 +215,14 @@ Handed on, not glossed over.
 - **How much heap an extension may claim**, which decides whether the selection screen can show remaining room.
   Measured in [ticket 0033](../../issues/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md);
   until then, a core that does not fit is a refusal at build time.
-- **The core's patch file and the extension container.** Settled in tickets
-  [0032](../../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md) and
-  [0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md). Every write states what it
-  expects to find, after RepriseOS, and the builder detects overlapping writes itself.
+- **The extension container.** Settled in
+  [ticket 0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md). The core's patch file
+  was settled in [ticket 0032](../../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md)
+  and is described in [the installer architecture](../architecture-installer.md): every write states what it
+  expects to find as a hash of the stock bytes, and the builder refuses overlapping writes.
 - **Where extensions live on the data volume, and how the installer tells which are installed.** Settled with the
   loader in [ticket 0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
-- **The USB identity of the 4G mono**, to be recorded from the development player.
+- **Whether every 4G mono shares the USB identity** `05ac:1203` that the development player reports in disk mode.
 - **Whether a player with a missing or bad directory still answers in disk mode.** The restore promise depends
   on it, and acceptance line 6 is the test.
 - **How a downloaded patch set is verified before it is trusted, and where a release comes from.** Raised by the

@@ -29,6 +29,7 @@ probe source.
 
 | Fact | Value |
 |---|---|
+| USB identity in disk mode | `05ac:1203`, product name `iPod`, recorded 2026-12-03 |
 | Firmware partition | MBR entry 0, type byte `0x00`, start LBA 63, 80,262 sectors = **39.2 MiB**, absolute offset `0x7e00` |
 | FAT32 volume | MBR entry 1, start LBA 80,325 |
 | macOS visibility | `diskutil list` shows only the FAT32 slice; the firmware slice is invisible but readable |
@@ -80,7 +81,8 @@ assertion and cannot fire at runtime. Derivation:
 
 Two consequences worth stating plainly:
 
-- **A stock image has 748 bytes of slack before `aupd`**, which sits immediately after `osos` at `0x35B600`. The
+- **A stock image has 236 bytes of slack before `aupd`**, whose 512-byte leading block sits immediately after `osos` at
+  `0x35B600`. This said 748 until 2026-12-03, counting that block as free. The
   room this device shows exists because the third-party loader relocated `aupd` to `0x367800`, so any growth
   budget has to be measured against a stock image, not against this one.
 - `aupd` is relocatable, and the loader proves it, but moving it still leaves it far short of a maximal osos, so

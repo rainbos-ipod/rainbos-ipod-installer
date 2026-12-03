@@ -12,7 +12,7 @@ Session 2026-11-27, read-only; device dump vs stock `Firmware-4.3.1.1`/`-4.3.1`;
 The ceiling is an address, not a disk gap. Apple's statically addressed data begins at `0x390000` (RAM
 `0x10390000`), and osos runs at addresses equal to image offsets, so growth stops there. **Budget over a stock
 image: `0x390008 − 0x356F14 = 233,716 bytes, about 228 KiB.** On this device about 180 KiB remains, because the
-loader already spent 49 KiB. What a stock image can actually use is 748 bytes, because `aupd` sits immediately
+loader already spent 49 KiB. What a stock image can actually use is 236 bytes, because `aupd` sits immediately
 after `osos` on disk, so the useful budget only appears once `aupd` is moved.
 
 There is no boot-code length test. The comparison often described as one is a build-time assertion: both of its
@@ -60,11 +60,16 @@ Cheap and proven: the loader moved it `0x35B600 → 0x367800` and the device boo
 512-byte pre-payload block and non-byte-sum checksum travel unchanged; that block was never rewritten while
 osos grew 49,692 bytes, so it binds neither length nor content at boot.
 
-The disk arithmetic, in directory `devOffset` coordinates, which sit `0x200` below partition offsets; the
-tail start `0x470E48` is a partition offset, and the 512-byte difference changes no conclusion here. Stock `osos` occupies `0x4400 … 0x35B314` and `aupd` starts at
-`0x35B600`, so a stock image has `0x2EC` = **748 bytes** of slack. On this device `osos` occupies
-`0x4400 … 0x367530` and `aupd` sits at `0x367800`, leaving `0x2D0` = **720 bytes**. Growing `osos` to its
-ceiling puts its end at `0x394408`, and `aupd` is 1,087,048 bytes, so an intact `aupd` would run to `0x49D850`.
+The disk arithmetic, in partition offsets. A directory entry's `devOffset` is where the image's 512-byte leading
+block starts, and its data follows at `devOffset + 0x200`; the byte sum covers the data only. Stock `osos` data
+occupies `0x4600 … 0x35B514` and `aupd`'s leading block starts at `0x35B600`, so a stock image has `0xEC` =
+**236 bytes** of slack. On this device `osos` data occupies `0x4600 … 0x367730` and `aupd`'s block sits at
+`0x367800`, leaving `0xD0` = **208 bytes**. Corrected on 2026-12-03 in
+[ticket 0032](../../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md): this paragraph
+first gave 748 and 720 bytes, measuring to `aupd`'s data and so counting its leading block as free. That block
+belongs to `aupd`: the Rockbox loader moved it along with `aupd`, byte for byte. Growing `osos` to its ceiling puts
+its end at `0x394608`, and `aupd` with its block is 1,087,048 bytes, so an intact `aupd` would run from `0x394800`
+to `0x49DE48`.
 The partition is 41,094,144 bytes, so there is room in principle, but `0x470E48` is where the device-owned tail
 begins, so keeping `aupd` whole while growing to the ceiling means placing part of it in the region the device
 writes while running. The choice is therefore `aupd` intact and inside today's bounds, or maximal `osos` with
@@ -85,7 +90,7 @@ device-owned, likely encrypted. Leave it: the ceiling sits 5.2 MiB from image st
 
 ## (e) verdict
 
-**228 KiB of address space over stock, 748 bytes of disk slack on a stock image, about 180 KiB here.** Code is
+**228 KiB of address space over stock, 236 bytes of disk slack on a stock image, about 180 KiB here.** Code is
 not scarce: iPodFirm's whole Album Artists feature is 3,688 bytes. Data is scarce, because the image length
 pays for file bytes, so a per-track index must be allocated at runtime through Apple's allocator rather than
 shipped in the image. Going past `0x390000` is mechanical but ugly: shift about 1,742 address literals plus the

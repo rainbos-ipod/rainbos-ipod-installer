@@ -180,15 +180,24 @@ directory sector last still matters, because it keeps the directory's length and
 that is not fully on disk, but it is ordering, not a commit. A write can be cancelled before it starts and not
 after. The recovery for an interrupted write is restoring the backup, below.
 
-**Where `aupd` goes depends on the core's size.** A stock image has 748 bytes between the end of `osos` and
-`aupd`, so `aupd` can stay where it is only if the core grows `osos` by no more than that. Extensions do not count,
+**Where `aupd` goes depends on the core's size.** A stock image has 236 bytes between the end of `osos` and
+`aupd` (first given as 748, which counted `aupd`'s own 512-byte leading block as free; corrected 2026-12-03 in ticket 0032), so `aupd` can stay where it is only if the core grows `osos` by no more than that. Extensions do not count,
 because they load into the heap. Past it, the likely direction
 is to move `aupd`, keeping its bytes and changing its directory offset, to `0x367800`, where the Rockbox loader on
-the development player put it. That boots, and leaves about 49 KiB (50,412 bytes over stock `osos`) of growth before the device-owned region that
+the development player put it. That boots, and leaves about 49 KiB (49,900 bytes over stock `osos`) of growth before the device-owned region that
 follows. Growth beyond that runs into the choices in [the size ceiling](research/osos-size-ceiling.md). Which of
 these is needed waits on how large the core turns out, which
-[the firmware spec](specs/rainbos-4g-firmware.md) keeps deliberately thin; the firmware format is where the answer
-will be implemented.
+[the firmware spec](specs/rainbos-4g-firmware.md) keeps deliberately thin.
+
+The firmware format implements that rule, as built in
+[ticket 0032](../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md). It starts from the
+area read off the player and takes both directory entries from the stock binary, with `osos`'s length and byte sum
+recomputed. `aupd` stays where the player has it while `osos` ends before it, moves with its leading block to
+`0x367800` when `osos` does not, and the build is refused when `osos` would reach even that. Bytes the player's
+directory gave to its images and the new directory does not are zeroed, and every other byte, the header and the
+device-owned tail included, is written back as read. On the development player, stock 3.1.1 with no patches
+therefore changes 50,688 bytes: the Rockbox loader's end of `osos` and the directory sector. `aupd` stays at
+`0x367800`.
 
 ## Where patches come from, and what the user is shown
 
@@ -230,9 +239,19 @@ overlap check is what keeps an undeclared one from producing a corrupt image. Ad
 
 **Every write states what it expects to find**, after RepriseOS: a core patch is checked at build time, an
 extension's hook when the loader applies it, so a write aimed at the wrong bytes is refused rather than landing.
-How that expectation is recorded without putting Apple's bytes in a file is settled when the core is first built,
-in [ticket 0032](../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md), and the
-extension container in [ticket 0035](../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
+How a hook records it is settled with the extension container in
+[ticket 0035](../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
+
+**The core arrives as a patch file**, settled 2026-12-03 in
+[ticket 0032](../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md). It is JSON that
+`rainbos-4g`'s build emits, with a format version, a name, a description, the SHA-256 of the stock binary it was
+written against, and a list of writes. Each write names the image (`osos` only), an image offset, and its data in
+hex. It states what it expects either as `expect_sha256`, the SHA-256 of the stock bytes it replaces, or as
+`"expect": "new"` for bytes past the end of the stock image, which grow it. A hash keeps Apple's bytes out of the
+file. When it does not match, the builder shows the bytes it found in the person's own stock binary. The parser is
+[`patch.rs`](../src-tauri/crates/installer-core/src/patch.rs). Only the core writes into the image today, and it
+is linked at a fixed address, so the builder refuses overlapping writes but does not yet allocate space between
+features. That waits for a second patch that writes into the image.
 
 Two things were left unanswered in ticket 0018 on purpose: how a downloaded patch set is verified before it is
 trusted, and where a patch set release comes from and how it is made.
@@ -316,11 +335,15 @@ the injector.
   single player, and family routing to different updater files was a packaging decision, so equal layout is
   likely and unverified.
 - Whether a firmware partition is ever found somewhere other than MBR entry 0.
-- The 4G mono's USB identity, to be recorded from the development player for the model entry.
+- Whether other 4G mono players share the development player's USB identity, `05ac:1203` in disk mode, recorded on
+  2026-12-03 in ticket 0032.
+- The backup store. The command line from ticket 0032 takes explicit paths, with each backup's SHA-256 in a sidecar.
+  Its one intent record is already in the store's place, `~/Library/Application Support/Rainbow iPod Installer/`,
+  and while it exists the command line refuses every backup and write and allows only a restore. The store under `~/Library/Application Support/`, keyed by a generated device id,
+  waits for the app, along with how a returning player is recognised without its serial number.
 - Whether disk mode still answers with a missing or bad directory, which the restore promise rests on.
 - How a downloaded patch set is verified, and where a patch set release comes from, both left open in 0018.
 - Whether `aupd` moves, which now depends only on how large the core grows, since extensions live in the heap
   rather than in the image. See [the firmware spec](specs/rainbos-4g-firmware.md).
-- The core's patch file and the extension container, settled in tickets
-  [0032](../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md) and
+- The extension container, settled in ticket
   [0035](../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).

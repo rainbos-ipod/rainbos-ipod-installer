@@ -86,7 +86,7 @@ see [the TCmd findings](../research/tcmd-bytecode.md#side-finding-initialised-da
   `MOVW` and `MOVT` among them, which clang emits when the CPU is not pinned. The groundwork is the
   [ARMv4T spike](../../../rainbos-4g/tools/armv4t-spike/).
 - **The core** is linked at a fixed address inside the image, below Apple's statics at `0x390000`. If it grows
-  `osos` by more than the 748 bytes a stock image leaves before `aupd`, `aupd` moves, as the installer spec
+  `osos` by more than the 236 bytes a stock image leaves before `aupd`, `aupd` moves, as the installer spec
   describes.
 - **Reproducible.** The same stock binary and the same sources produce the same image, byte for byte. Nobody can
   download a RainbOS image, because it contains Apple's firmware, so reproducing it is the only way anyone can

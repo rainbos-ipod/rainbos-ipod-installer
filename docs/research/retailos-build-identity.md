@@ -53,7 +53,9 @@ offset (the partition begins at the image's byte 0):
 0x0464E00 end of image (440 bytes of slack after aupd)
 ```
 
-**Stock headroom between Apple's code end and `aupd` is 748 bytes (`0x2EC`), not 50 KiB.** Everything
+**Stock headroom between Apple's code end and `aupd` is 236 bytes (`0xEC`), not 50 KiB.** `aupd`'s directory
+offset `0x35B600` is its 512-byte leading block, which ends where its data starts at `0x35B800`; this line first
+said 748 bytes by measuring to the data. Corrected 2026-12-03 in ticket 0032. Everything
 the spike measured as headroom was bought by the previous writer moving `aupd`, not free space Apple
 left. (Ticket 0005 owns the size limit; this is input to it.)
 
@@ -213,7 +215,7 @@ the whole investigation: one 4.6 MB download and three Python passes.
   BuildID `0x0311_8000`, and **one profile covers FamilyID 4 and 10** — the "may cover both"
   guess in *Not yet specified* on the map is now confirmed, though other 4G builds (3.1 and below,
   present in the archive) are separate profiles.
-* Patch budget must be read as **748 bytes of stock headroom** plus whatever relocating `aupd` buys,
+* Patch budget must be read as **236 bytes of stock headroom** plus whatever relocating `aupd` buys,
   not 50 KiB of discovered slack. Ticket 0005's premise gets harder, not easier.
 * A target profile needs a cheap identity probe that does not touch the raw disk: `SysInfo` on the
   mounted volume. That is worth carrying into ticket 0012.

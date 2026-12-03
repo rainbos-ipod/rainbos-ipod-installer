@@ -1,0 +1,28 @@
+# The iPod 4th generation (mono) on RetailOS 3.1.1. Facts measured from the development player and Apple's
+# stock binary; see docs/spike-4g-mono-device.md and docs/research/osos-size-ceiling.md.
+
+name = "iPod 4th generation (mono)"
+build = "RetailOS 3.1.1"
+format = "portalplayer-ata"
+
+# The directory version field of both images on 3.1.1. 3.1 reads 0x500a.
+directory_version = 0x500b
+
+# SHA-256 of Apple's Firmware-4.3.1.1, the stock binary inside iPod_4.3.1.1.ipsw and iPod_10.3.1.1.ipsw.
+stock_sha256 = "5b5ce4e560ce03859a2ec30ca7f36ada01dd68e15ce0ca62b3bf847158378d58"
+
+# The firmware area is this MBR entry of the player's disk.
+firmware_partition = 0
+
+# Where aupd goes when osos no longer ends before it: where the Rockbox loader put it on the development player,
+# which boots. It ends exactly where the device-owned tail begins there.
+moved_aupd_offset = 0x367800
+
+# osos runs at image offsets, and Apple's statically addressed data begins at 0x390000.
+max_osos_len = 0x390000
+
+# The USB identity in disk mode, recorded from the development player on 2026-12-03. Every 4G mono capacity is
+# expected to share it, which a second player would confirm.
+[usb]
+vendor = 0x05ac
+product = 0x1203

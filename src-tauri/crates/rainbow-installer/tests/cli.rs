@@ -1,0 +1,244 @@
+//! The command line end to end against files. Tests that need Apple's stock binary and a captured firmware area
+//! run only when `RAINBOW_STOCK` and `RAINBOW_AREA` name them, and skip otherwise.
+
+use firmware_format::{assemble, parse, synthetic, Layout};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const LAYOUT: Layout = Layout { moved_aupd_offset: 0x6400, max_osos_len: 0x2000 };
+
+struct Run {
+    ok: bool,
+    out: String,
+}
+
+/// Runs the command line with `dir` as its state directory, so each test has its own intent record.
+fn cli(dir: &Path, args: &[&str]) -> Run {
+    let o = Command::new(env!("CARGO_BIN_EXE_rainbow-installer"))
+        .args(args)
+        .env("RAINBOW_INSTALLER_STATE", dir.join("state"))
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
+    Run { ok: o.status.success(), out }
+}
+
+fn tmp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rainbow-installer-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn s(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+fn fixture(name: &str) -> String {
+    format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+/// A player area in the stock shape, and the area a one-word change to its osos would make.
+fn player_and_intended() -> (Vec<u8>, Vec<u8>) {
+    let player = synthetic::stock();
+    let mut osos = player[0x4600..0x5600].to_vec();
+    osos[0x40] ^= 0xff;
+    let intended = assemble(&player, &player, &osos, &LAYOUT).unwrap();
+    (player, intended)
+}
+
+#[test]
+fn backup_write_and_restore_round_trip_on_a_file() {
+    let dir = tmp("round-trip");
+    let (player, intended) = player_and_intended();
+    let (area, backup, image) = (dir.join("area.bin"), dir.join("backup.bin"), dir.join("image.bin"));
+    std::fs::write(&area, &player).unwrap();
+    std::fs::write(&image, &intended).unwrap();
+
+    let r = cli(&dir, &["backup", "--file", s(&area), "--out", s(&backup)]);
+    assert!(r.ok, "{}", r.out);
+    assert_eq!(std::fs::read(&backup).unwrap(), player);
+
+    let r = cli(&dir, &["write", "--file", s(&area), "--image", s(&image), "--backup", s(&backup)]);
+    assert!(r.ok, "{}", r.out);
+    assert_eq!(std::fs::read(&area).unwrap(), intended);
+    assert!(!dir.join("state/intent.json").exists());
+
+    let r = cli(&dir, &["restore", "--file", s(&area), "--backup", s(&backup)]);
+    assert!(r.ok, "{}", r.out);
+    assert_eq!(std::fs::read(&area).unwrap(), player);
+}
+
+#[test]
+fn restore_refuses_a_backup_that_changed_after_it_was_taken() {
+    let dir = tmp("changed-backup");
+    let (player, _) = player_and_intended();
+    let (area, backup) = (dir.join("area.bin"), dir.join("backup.bin"));
+    std::fs::write(&area, &player).unwrap();
+    assert!(cli(&dir, &["backup", "--file", s(&area), "--out", s(&backup)]).ok);
+    let mut b = std::fs::read(&backup).unwrap();
+    b[0x5000] ^= 1;
+    std::fs::write(&backup, &b).unwrap();
+
+    let r = cli(&dir, &["restore", "--file", s(&area), "--backup", s(&backup)]);
+    assert!(!r.ok);
+    assert!(r.out.contains("no longer hashes to what was recorded"), "{}", r.out);
+    assert_eq!(std::fs::read(&area).unwrap(), player);
+}
+
+#[test]
+fn write_refuses_a_player_that_changed_since_its_backup() {
+    let dir = tmp("changed-player");
+    let (player, intended) = player_and_intended();
+    let (area, backup, image) = (dir.join("area.bin"), dir.join("backup.bin"), dir.join("image.bin"));
+    std::fs::write(&area, &player).unwrap();
+    std::fs::write(&image, &intended).unwrap();
+    assert!(cli(&dir, &["backup", "--file", s(&area), "--out", s(&backup)]).ok);
+    let mut changed = player.clone();
+    changed[0x7f00] ^= 1;
+    std::fs::write(&area, &changed).unwrap();
+
+    let r = cli(&dir, &["write", "--file", s(&area), "--image", s(&image), "--backup", s(&backup)]);
+    assert!(!r.ok);
+    assert!(r.out.contains("changed since this backup was taken"), "{}", r.out);
+    assert_eq!(std::fs::read(&area).unwrap(), changed);
+}
+
+#[test]
+fn an_unfinished_write_allows_only_a_restore() {
+    let dir = tmp("unfinished");
+    let (player, intended) = player_and_intended();
+    let (area, backup, image) = (dir.join("area.bin"), dir.join("backup.bin"), dir.join("image.bin"));
+    std::fs::write(&area, &player).unwrap();
+    std::fs::write(&image, &intended).unwrap();
+    assert!(cli(&dir, &["backup", "--file", s(&area), "--out", s(&backup)]).ok);
+    std::fs::create_dir_all(dir.join("state")).unwrap();
+    std::fs::write(dir.join("state/intent.json"), "half a record").unwrap();
+    let mut half = player.clone();
+    half[0x4800] ^= 0xff;
+    std::fs::write(&area, &half).unwrap();
+
+    let r = cli(&dir, &["backup", "--file", s(&area), "--out", s(&dir.join("again.bin"))]);
+    assert!(!r.ok && r.out.contains("says a write did not finish"), "{}", r.out);
+    let r = cli(&dir, &["write", "--file", s(&area), "--image", s(&image), "--backup", s(&backup)]);
+    assert!(!r.ok && r.out.contains("says a write did not finish"), "{}", r.out);
+    assert_eq!(std::fs::read(&area).unwrap(), half);
+
+    let r = cli(&dir, &["restore", "--file", s(&area), "--backup", s(&backup)]);
+    assert!(r.ok, "{}", r.out);
+    assert_eq!(std::fs::read(&area).unwrap(), player);
+    assert!(!dir.join("state/intent.json").exists());
+}
+
+#[test]
+fn write_asks_before_removing_a_rockbox_loader() {
+    let dir = tmp("rockbox");
+    let (mut player, _) = player_and_intended();
+    player[0x4600 + 0x800..0x4600 + 0x80f].copy_from_slice(b"Loading Rockbox");
+    player[0x4200 + 24..0x4200 + 28].copy_from_slice(&0x800u32.to_le_bytes());
+    let sum = firmware_format::byte_sum(&player[0x4600..0x5600]);
+    player[0x4200 + 28..0x4200 + 32].copy_from_slice(&sum.to_le_bytes());
+    let stock = synthetic::stock();
+    let intended = assemble(&player, &stock, &stock[0x4600..0x5600], &LAYOUT).unwrap();
+    let (area, backup, image) = (dir.join("area.bin"), dir.join("backup.bin"), dir.join("image.bin"));
+    std::fs::write(&area, &player).unwrap();
+    std::fs::write(&image, &intended).unwrap();
+    assert!(cli(&dir, &["backup", "--file", s(&area), "--out", s(&backup)]).ok);
+
+    let r = cli(&dir, &["write", "--file", s(&area), "--image", s(&image), "--backup", s(&backup)]);
+    assert!(!r.ok);
+    assert!(r.out.contains("--remove-rockbox"), "{}", r.out);
+    assert_eq!(std::fs::read(&area).unwrap(), player);
+
+    let r = cli(&dir, &["write", "--file", s(&area), "--image", s(&image), "--backup", s(&backup), "--remove-rockbox"]);
+    assert!(r.ok, "{}", r.out);
+    assert_eq!(std::fs::read(&area).unwrap(), intended);
+}
+
+#[test]
+fn build_refuses_a_file_that_is_not_the_supported_firmware() {
+    let dir = tmp("not-firmware");
+    let (player, _) = player_and_intended();
+    let (area, backup, other) = (dir.join("area.bin"), dir.join("backup.bin"), dir.join("other.bin"));
+    std::fs::write(&area, &player).unwrap();
+    assert!(cli(&dir, &["backup", "--file", s(&area), "--out", s(&backup)]).ok);
+
+    std::fs::write(&other, b"not firmware at all").unwrap();
+    let r = cli(&dir, &["build", "--stock", s(&other), "--base", s(&backup), "--out", s(&dir.join("i.bin"))]);
+    assert!(!r.ok);
+    assert!(r.out.contains("this is not iPod firmware; expected the RetailOS 3.1.1 firmware binary"), "{}", r.out);
+
+    std::fs::write(&other, synthetic::stock()).unwrap();
+    let r = cli(&dir, &["build", "--stock", s(&other), "--base", s(&backup), "--out", s(&dir.join("i.bin"))]);
+    assert!(!r.ok);
+    assert!(r.out.contains("this is iPod firmware with directory version 0x500b, but not the supported build"), "{}", r.out);
+}
+
+/// Apple's stock binary and a captured firmware area, when the environment names them.
+fn real_inputs() -> Option<(String, String)> {
+    match (std::env::var("RAINBOW_STOCK"), std::env::var("RAINBOW_AREA")) {
+        (Ok(s), Ok(a)) => Some((s, a)),
+        _ => {
+            eprintln!("skipped: set RAINBOW_STOCK and RAINBOW_AREA");
+            None
+        }
+    }
+}
+
+#[test]
+fn against_a_captured_area_builds_reproducibly_and_rehearses_a_write() {
+    let Some((stock_path, area_path)) = real_inputs() else { return };
+    let dir = tmp("captured");
+    let stock = std::fs::read(&stock_path).unwrap();
+    let captured = std::fs::read(&area_path).unwrap();
+    let (area, backup) = (dir.join("area.bin"), dir.join("backup.bin"));
+    std::fs::write(&area, &captured).unwrap();
+
+    let r = cli(&dir, &["identify", "--file", s(&area), "--stock", &stock_path]);
+    assert!(r.ok, "{}", r.out);
+    assert!(r.out.contains("iPod 4th generation (mono) on RetailOS 3.1.1"), "{}", r.out);
+    assert!(r.out.contains("Rockbox boot loader: present"), "{}", r.out);
+
+    assert!(cli(&dir, &["backup", "--file", s(&area), "--out", s(&backup)]).ok);
+    let build = |out: &str, patches: &[&str]| {
+        let out = dir.join(out);
+        let mut args = vec!["build", "--stock", &stock_path, "--base", s(&backup), "--out", s(&out)];
+        for p in patches {
+            args.extend(["--patch", p]);
+        }
+        let r = cli(&dir, &args);
+        (r, out)
+    };
+
+    // Stock with no patches puts Apple's osos back, byte for byte, and leaves aupd where the player has it.
+    let (r, plain) = build("plain.bin", &[]);
+    assert!(r.ok, "{}", r.out);
+    let plain = std::fs::read(plain).unwrap();
+    let osos = |a: &[u8]| a[parse(a).unwrap().find("osos").unwrap().data()].to_vec();
+    assert_eq!(osos(&plain), osos(&stock));
+    assert_eq!(parse(&plain).unwrap().find("aupd").unwrap().dev_offset, 0x367800);
+
+    // A test patch builds the same bytes twice.
+    let test_patch = fixture("test-patch.json");
+    let (r1, one) = build("one.bin", &[&test_patch]);
+    let (r2, two) = build("two.bin", &[&test_patch]);
+    assert!(r1.ok && r2.ok, "{}{}", r1.out, r2.out);
+    let one = std::fs::read(one).unwrap();
+    assert_eq!(one, std::fs::read(two).unwrap());
+    assert_eq!(osos(&one).len(), osos(&stock).len() + 256);
+
+    // Two patches that write the same bytes are refused.
+    let (r, out) = build("overlap.bin", &[&test_patch, &fixture("overlapping-patch.json")]);
+    assert!(!r.ok);
+    assert!(r.out.contains("both write osos bytes 0x356f80..0x356f84"), "{}", r.out);
+    assert!(!out.exists());
+
+    // The write of an unmodified stock image, and the restore, rehearsed on the copy.
+    let plain_path = dir.join("plain.bin");
+    let r = cli(&dir, &["write", "--file", s(&area), "--image", s(&plain_path), "--backup", s(&backup), "--remove-rockbox"]);
+    assert!(r.ok, "{}", r.out);
+    assert_eq!(std::fs::read(&area).unwrap(), plain);
+    let r = cli(&dir, &["restore", "--file", s(&area), "--backup", s(&backup)]);
+    assert!(r.ok, "{}", r.out);
+    assert_eq!(std::fs::read(&area).unwrap(), captured);
+}

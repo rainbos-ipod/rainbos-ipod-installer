@@ -94,9 +94,11 @@ knowledge; it asks the injector.
 ## Stock binary
 
 The extracted Apple firmware binary for the supported build, which the person running the installer
-supplies from a file they already hold. The installer checks its content hash before doing anything else
-and accepts nothing else, so an IPSW, an updater application or the wrong model is a refusal with an
-explanation. Apple firmware is never downloaded by the tool and never committed to the repository.
+supplies from a file they already hold, either on its own or inside the Apple restore image (IPSW) that carries
+it, which the installer opens itself. The installer checks the binary's content hash before doing anything else
+and accepts nothing else, so an updater application, another build or the wrong model is a refusal with an
+explanation. The restore image was a refusal too until 2026-12-01, when the
+[architecture](docs/architecture-installer.md#inputs) changed. Apple firmware is never downloaded by the tool and never committed to the repository.
 
 ## Target profile
 

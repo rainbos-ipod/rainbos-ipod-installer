@@ -35,13 +35,33 @@ Paths marked *planned* do not exist yet; they are where the named work goes when
 | `tools/` | The device probe and other one-off analysis. |
 | `docs/adr/` | *Planned.* Starts when a decision must be dated and immutable rather than edited in place. |
 | `src/` | *Planned.* Tauri interface. |
-| `src-tauri/` | *Planned.* Rust. The injector and the firmware format are their own crates, and model entries are data files compiled in. |
+| `src-tauri/` | Rust workspace. `firmware-format` parses and assembles firmware areas, `injector` moves bytes (files, and raw disks through `authopen`), `installer-core` holds model entries, input checks, patch files, the build, backups and the intent record, and `rainbow-installer` is the command line. Model entries are data files compiled in. |
 
 Patch definitions are not kept here. They belong to [../rainbos-4g](../rainbos-4g), which owns the firmware
 work, and reach the installer as files it reads, so this repository holds no catalogue that could disagree with
 what ships. Firmware build work for the 4G mono lives there too. Captured firmware areas, dumps and stock Apple
 images live outside both repositories, in `~/ipod-research/`, because they are Apple's copyrighted work and
 contain one person's device data.
+
+## The command line
+
+Until the interface exists, `rainbow-installer` backs up, builds, writes and restores a firmware area, against a
+player in disk mode (`--disk diskN`) or a file that holds a firmware area (`--file area.bin`). Run it with no
+arguments for usage.
+
+```sh
+cd src-tauri && cargo build --release
+B=target/release/rainbow-installer
+$B identify --disk disk4 --stock iPod_4.3.1.1.ipsw
+$B backup   --disk disk4 --out backup.bin
+$B build    --stock iPod_4.3.1.1.ipsw --base backup.bin --patch core.json --out image.bin
+$B write    --disk disk4 --image image.bin --backup backup.bin
+$B restore  --disk disk4 --backup backup.bin
+```
+
+`cargo test` runs everything that needs no Apple files. Set `RAINBOW_STOCK` to `Firmware-4.3.1.1` and
+`RAINBOW_AREA` to a captured firmware area to add the test that builds from them and rehearses a write and a
+restore on a copy.
 
 ## Two rules
 
