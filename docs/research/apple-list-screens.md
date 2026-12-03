@@ -2,7 +2,7 @@
 
 > **Findings only.** Measured on 2026-12-03 by static disassembly of the stock 3.1.1 image and by running it in
 > `rainbow-emu` with breakpoints, from the Music menu of rainbos-4g's `e1.img` (100 tracks, 7 artists). One
-> experiment loaded a 1.4 KiB C stub into unused RAM and changed three words of the image in RAM; nothing was
+> experiment loaded a 1.4 KiB C stub into unused RAM and changed four words of the image in RAM; nothing was
 > written to a player. The proposal at the end feeds [the firmware spec](../specs/rainbos-4g-firmware.md).
 
 Answers [ticket 0045](../../issues/initial-research/0045-apple-s-list-screens-how-rows-are-filled-and-how-an-extension-supplies-a-list.md).
@@ -88,22 +88,24 @@ only for `0x80` and `0x2500` (V). So the binding of a screen to its commander is
 
 ## The Artists list, end to end
 
-### Opening (V)
+### Opening (V unless marked)
 
 | Step | Bytecode | Native calls |
 |---|---|---|
 | The action, `0x83a` | `0x76b(0x80, Str -0x19)`, the title | members `0x61` (`0x1ba10`) and `0x60` (`0x1b848`) on title element `0x261f` |
-| `0x83b` | `G[0x99d].0x6c(3, 0x10)` | `0x1b9e0` |
+| `0x83b` | `G[0x99d].0x6c(3, 0x10)` | `0x1b9e0`: the call is V; what it does to key `(3, 0x10)` is G, probably clearing that key's handler |
 | | `G[0x9ad].0xfc()` | `0xe0498`: the count |
 | | `G[0x99d].0x76(0x83c)` | `0x1b924`: **on-enter** handler |
-| | `G[0x99d].0x7a(0x79e)` | `0x1ba9c`: a handler run on entry before on-enter; `0x79e` installs default keys (I) |
+| | `G[0x99d].0x7a(0x79e)` | `0x1ba9c`: the call is V. That Apple runs the handler on entry before on-enter is I, from one trace; that `0x79e` installs default keys is I, from its bytecode |
 | On-enter, `0x83c` | `G[0x9ad].0xfb(…)`, the browse mode | `0xe2dac` |
 | | key handlers through member `0x6a` | `0x1b964(controller, 3, 0x10, 0x83f)`; `0x75d(0x744)` gives `(3, 0x6e)` to `0x744`; `0x75f(0x83d)` gives `(3, 0x6f)` to `0x83d`; `(2, 0x6f)` to `0x83e` |
 | | `G[0x99e].0x8a(0x261d)`, `0x74a(0x2610)` | header and push, as above |
 
 Natives get handlers as tagged function IDs, for example `0x2062` for `0x818`, and the controller later calls them
 by ID through `0x91404` and `0x9cf04`. Key `(3, 0x6f)` is a click on a row and `(3, 0x6e)` is Menu (V: the stub's
-handlers ran on those presses). `(3, 0x10)` and the `2` group were not identified.
+handlers ran on those presses). Still open: which input key `(3, 0x10)` and the `2` group are, what member `0x6c`
+does to a key, and when exactly the controller runs the `0x7a` handler. The stub copied Apple's `0x6c` and `0x7a`
+calls without depending on the answers.
 
 ### The count (V)
 
@@ -173,16 +175,17 @@ a side structure, A3 answers rows from it, A4 sets the count, and A5 must be hoo
 ### The stub (V)
 
 A C stub of 1.4 KiB, built with the spec's toolchain flags and the ARMv4T spike's `minilink.py` at `0x380000`, was
-loaded at step 0 with three words changed before boot:
+loaded at step 0 with four words changed before boot. Vtable words hold offsets from the vtable `0x26294`, not
+addresses, so the new word is the target minus `0x26294`:
 
-| Word | Was | Now |
-|---|---|---|
-| `0x94b7c`, global lookup's not-found exit | `mov r1, #0x80000001` | `b` to the stub's trampoline |
-| `0x262e4`, browse vtable `+0x50` | `0x7492c` | the stub's `h50` |
-| `0x262fc`, browse vtable `+0x68` | `0x6f290` | the stub's `h68` |
+| Word | Stock word | Means | New word |
+|---|---|---|---|
+| `0x94b7c`, global lookup's not-found exit | `mov r1, #0x80000001` | | `b nf_tramp` |
+| `0x262e4`, browse vtable `+0x50` | `0x4e698` | `0x26294 + 0x4e698` = `0x7492c` | `h50 − 0x26294` |
+| `0x262fc`, browse vtable `+0x68` | `0x48ffc` | `0x26294 + 0x48ffc` = `0x6f290` | `h68 − 0x26294` |
+| `0x1b1b9c`, Composers' action in `Menu` `0x25ee` | `0x2092` (`0x824`) | | `0x4002`, extension ID `0x1000` |
 
-and the Composers item's action word in `Menu` `0x25ee` (image `0x1b1b9c`) set to extension ID `0x1000`, as an
-extension's served menu item would carry it. The extension functions:
+The last stands in for an extension's served menu item. The extension functions:
 
 | ID | Function | Does |
 |---|---|---|
@@ -260,5 +263,20 @@ changes.
 Static reads used the scratch helpers from [the TCmd findings](tcmd-bytecode.md#method), a parser for `View`
 elements, and a heuristic stack walk over `break_log` memory dumps. The emulator runs used `break_log` with three
 new steps, `load`, `shot` and `peek`, to load the linked stub at step 0, save screens and read its debug block.
-The stub's source and binary stay out of the repositories. Library: rainbos-4g's `e1.img`. Board `0x50013`,
-battery power.
+Library: rainbos-4g's `e1.img`. Board `0x50013`, battery power.
+
+The stub's source, linker symbols and run script are in
+[rainbos-4g's `research/0045-list-stub`](../../../rainbos-4g/research/0045-list-stub/); its README says how to build
+and run it, and no binaries are committed. The contracts it relies on:
+
+- **The trampoline at `0x94b7c`.** On entry `r4` is the result slot, `r5` points at the `found` flag and `r6` is 0.
+  For IDs above Apple's ranges the untagged ID is in `r0` and `r7 = 1`; otherwise `r7` holds the tagged ID (I). The
+  trampoline calls the C lookup, stores its object or nil into the slot with `0xe7658(r4, value)`, stores 1 or 0 to
+  `[r5]`, and ends as Apple's exit does: `mov r0, #1; pop {r4-r8, pc}`.
+- **Looking up a global from C.** `0x94bd0(scope, tagged ID, &slot)`, with `slot` set to nil first and the scope at
+  `[0x1041ba30 + 0x84]`. For a native global, the C object is `[slot + 0x2c]` with bit 0 cleared.
+- **The function object template.** `0x68e78(0xa2)` builds a holder for function `0x7d9`, which does nothing; the
+  object is at the holder's `+0x34`. The stub sets its `+0x38` to the C function, `+0x44` to the tagged ID and
+  `+0x48` to 0.
+- **Calling Apple's script functions.** `0x12e068(scope, [object + 0x34], nargs, argv, &result)`.
+- **Vtable words** are offsets from the vtable `0x26294`, as in the table above.
