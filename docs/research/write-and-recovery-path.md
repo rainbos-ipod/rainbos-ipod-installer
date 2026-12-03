@@ -81,11 +81,12 @@ of unmodified stock 3.1.1, and a restore through the installer's command line, a
   the write had changed.
 - **Sector 0 of this disk** begins with an `MSDOS5.0` boot sector and still carries the partition table and the
   `55 aa` signature.
-- **Current macOS treats a 4G in disk mode as needing a restore.** On some connections it listed the disk with no
-  partitions and Finder offered to restore the iPod. That is macOS's handling of the old disk mode, not a fault in
-  the player, and the installer does not depend on it: it reads the partition table itself. One read of sector 0
-  failed with `EIO` during such a connection, possibly while macOS was probing the disk, and a retry seconds later
-  read the whole area cleanly. Never accept Finder's restore offer: it erases the disk.
+- **Current macOS treats a 4G in disk mode as needing a restore.** Each time the player connects in disk mode,
+  Finder shows a dialog saying the iPod needs to be restored, and macOS may list the disk with no partitions. That
+  is macOS's handling of the old disk mode, not a fault in the player. While the dialog is open the disk does not
+  read reliably: one read of sector 0 failed with `EIO`. Once the dialog is dismissed without restoring, reads and
+  writes work, and the installer finds the firmware partition itself whether or not macOS lists it. Never accept
+  the restore: it erases the disk. The interface has to tell the person to dismiss that dialog first.
 
 ### Apple's original layout, and the `aupd` move
 

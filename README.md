@@ -47,7 +47,8 @@ contain one person's device data.
 
 Until the interface exists, `rainbow-installer` backs up, builds, writes and restores a firmware area, against a
 player in disk mode (`--disk diskN`) or a file that holds a firmware area (`--file area.bin`). Run it with no
-arguments for usage.
+arguments for usage. When a 4G connects in disk mode, Finder says it needs to be restored: dismiss that dialog
+without restoring before running a command, because the disk does not read reliably while it is open.
 
 ```sh
 cd src-tauri && cargo build --release

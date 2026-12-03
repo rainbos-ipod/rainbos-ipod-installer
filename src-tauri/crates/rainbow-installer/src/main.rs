@@ -259,6 +259,12 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
+            if e.contains("Input/output error") {
+                eprintln!(
+                    "If Finder is showing a dialog saying the iPod needs to be restored, dismiss it without \
+                     restoring, then run this again. Restoring erases the disk."
+                );
+            }
             ExitCode::FAILURE
         }
     }
