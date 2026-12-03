@@ -294,11 +294,15 @@ option 6's activate hook and pending flag.
 the hook builds is released like Apple's. Ticket 0045 ran the hook and built objects from a template.
 
 **Amended 2026-12-03 (V):** ticket 0035 checked both in the emulator, with the hook building objects through
-`0x12e894`. Each selection of a menu item naming an extension function built its object in the same block, which
-was back on the engine's free list afterwards, and free heap stayed at 1,872,488 bytes over 400 selections. A
-callback's return value is the call's success: `0x12e168` returns it, `0x95778` reduces it to 0 or 1, and `0x9cf04`
-turns a failed call and a nil result alike into status 0. A zero return from a menu action therefore changed
-nothing. A zero return to bytecode was not checked.
+`0x12e894`. Function objects come from the script engine's pool of 0x54-byte blocks (`0x960e4` pops the head of a
+free list at `0x1041ba20`, `0x96070` pushes onto it), not from the allocator. Over 392 calls from 400 presses of a
+menu item naming an extension function, the list's length stayed at 4 after every press and every object was
+built in the same block, so each was released before the next lookup. The core's function table and the
+extension's image were unchanged afterwards. A callback's return value is the call's success: `0x12e168` returns
+it, `0x95778` reduces it to 0 or 1, and `0x9cf04` turns a failed call and a nil result alike into status 0. A zero
+return from a menu action therefore changed nothing. A zero return to bytecode was not checked. The run is in
+[`research/0035-menu-function`](../../../rainbos-4g/research/0035-menu-function/). A first version of this
+amendment rested on the allocator's free bytes, which can't show a leak from the pool.
 
 ## Corrections to earlier findings
 

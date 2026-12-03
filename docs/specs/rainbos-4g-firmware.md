@@ -87,11 +87,16 @@ see [the TCmd findings](../research/tcmd-bytecode.md#side-finding-initialised-da
   interface task, the only task where Apple's file layer works, and it comes before the menus are drawn, so hooks
   are in place before their sites first run. The safe-boot check is read there first, and when it is held the
   loader loads nothing.
-- **Loading.** A container built for another API major, or a newer minor, is refused, and so is one where any
-  hook's site does not hold the instruction it expects, which also refuses a second extension hooking a site the
-  first already took. A refused extension changes nothing. Otherwise the loader puts the image, its `.bss` and one
-  trampoline per hook in a single heap block, relocates it, calls the extension's `rainbos_init` with the API
-  table, and then points each site at its trampoline.
+- **Loading.** A container comes from a volume any computer can write, so the loader trusts none of it. It
+  refuses one built for another API major or a newer minor; one whose header gives sizes out of bounds (more than
+  64 hooks, an image or `.bss` over 1 MiB, more relocations than the image has words, an entry point outside the
+  image); one shorter than its header says; one with a relocation or handler outside the image or two hooks at one
+  site; and one where any hook's site does not hold the instruction it expects. A refused extension changes
+  nothing. Otherwise the loader puts the image, its `.bss` and one trampoline per hook in a single heap block,
+  relocates it, calls the extension's `rainbos_init` with the API table, and then points each site at its
+  trampoline.
+- **Two extensions on one site.** The first to load keeps the site. The loader refuses the second, logging that
+  the site is taken and by which extension, rather than chaining hooks.
 - **Patching code that is already running.** Each site is one aligned word, replaced by `b trampoline` in one
   store after the trampoline is complete, so a task reaching the site runs either Apple's instruction or the
   branch, and both run Apple's instruction. The trampoline saves the registers and flags, calls the handler with
@@ -115,9 +120,9 @@ see [the TCmd findings](../research/tcmd-bytecode.md#side-finding-initialised-da
   word names that ID. One core hook at the script engine's global lookup, `0x94b7c`, builds a function object for
   a registered ID each time it is looked up, with `0x12e894`, the constructor Apple's lookup uses for its own
   native functions, so Apple's own path calls the function with the event as its argument and releases the object
-  as it releases its own; the emulator showed no heap growth over 400 selections. A function's return value only
-  tells the engine whether the call failed, and a menu action ignores the difference. From there the function can call Apple's script functions by ID, which is how it
-  opens Apple's screens. An extension function can stand anywhere Apple accepts a function, not only as a menu action.
+  as it releases its own: over 400 selections in the emulator every object went back to the engine's pool. A
+  function's return value only tells the engine whether the call failed, and a menu action ignores the difference.
+  From there the function can call Apple's script functions by ID, which is how it opens Apple's screens. An extension function can stand anywhere Apple accepts a function, not only as a menu action.
   Extensions add functions, not classes: bytecode can't call members on an extension's objects. Chosen in
   [ticket 0044](../../issues/initial-research/0044-how-a-menu-item-runs-extension-code.md) over five alternatives, measured in
   [the menu-item findings](../research/menu-item-extension-code.md).
