@@ -235,6 +235,10 @@ Consequences for the design:
    the derived key at `record+0x2c` through a path that does not use the accessor, or it consumes a
    precomputed order and never compares artist strings at runtime. This must be settled before claiming a
    filter-site count.
+   **Answered 2026-12-03** by [the list-screen findings](apple-list-screens.md#album-artists-sites): the second.
+   The Artists level reads a sorted table of distinct artist string indices at `db+0xa8c`, built once by
+   `0x4a1d0(db, 4)` from each track's `+0x28`, and its rows are answered by `0x6e60c`. Those findings add five
+   sites, A1 to A5, and reconcile S9, S10, S12, S13 and S16 with them.
 2. **Screen entry ("Music > Artists").** `0x1b3644` is the ASCII string `Composers` in the UI string blob, not
    code. Strings are not referenced by address literal (a full-image scan for literals in `0x1b3000`–`0x1b6000`
    returns 6 unrelated hits), and `BMap`/`View`/`TCmd` are absent, so the string→menu→screen mechanism is still
@@ -245,7 +249,8 @@ Consequences for the design:
    **Corrected 2026-12-03:** an earlier version gave `0xc68a0` here, from a wrong index rule; see
    [the menu-item findings](menu-item-extension-code.md#the-index-rule-v). `0xe0498` only sets the list's row count
    from the artist count, so the list is built elsewhere, probably along the on-select chain from `0x83c`. Not yet
-   followed.
+   followed. **Answered 2026-12-03** by [the list-screen findings](apple-list-screens.md): `0x83c` is the on-enter
+   handler, and the rows come from the browse object's answers, as in item 1.
 3. **Letter / A–Z index hook.** `0x91fc0` compares only the first code unit and is used by S16 with a
    "distinct first letter" flag at `browser+0x233`; the A–Z scroller entry point itself was not identified.
 4. **Collation details.** `0x92e58(text, units, 0x1d)` and `0x32ca0` (used by S8's article stripping) were not

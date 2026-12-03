@@ -78,13 +78,20 @@ see [the TCmd findings](../research/tcmd-bytecode.md#side-finding-initialised-da
   built, in [ticket 0035](../../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
 - **Menu items run extension functions.** An extension gives a menu item behaviour in one way only: it registers
   a C function, the core assigns it a global ID from a block above Apple's last (`0x9e7`), and the item's action
-  word names that ID. The core builds a function object for each registered function, and one core hook at the
-  script engine's global lookup returns it, so Apple's own path calls the function with the event as its
-  argument. From there the function can call Apple's script functions by ID, which is how it opens Apple's
-  screens. An extension function can stand anywhere Apple accepts a function, not only as a menu action.
+  word names that ID. One core hook at the script engine's global lookup builds a function object for a registered
+  ID each time it is looked up, as Apple does for its own functions, so Apple's own path calls the function with
+  the event as its argument. From there the function can call Apple's script functions by ID, which is how it
+  opens Apple's screens. An extension function can stand anywhere Apple accepts a function, not only as a menu action.
   Extensions add functions, not classes: bytecode can't call members on an extension's objects. Chosen in
   [ticket 0044](../../issues/initial-research/0044-how-a-menu-item-runs-extension-code.md) over five alternatives, measured in
   [the menu-item findings](../research/menu-item-extension-code.md).
+- **Extension lists.** An extension shows a list through Apple's list screen `0x2610`, Artists', with its own
+  title, rows and choose callback, from inside one of its extension functions. The core hooks two lookup methods
+  of the browse object, `0x3300`, and answers the screen's title and row text from the extension while its list is
+  open; otherwise it passes them to Apple. Album Artists uses the same two hooks in its own mode, and the core
+  dispatches by mode. One extension list is on screen at a time. Chosen in
+  [ticket 0045](../../issues/initial-research/0045-apple-s-list-screens-how-rows-are-filled-and-how-an-extension-supplies-a-list.md),
+  measured in [the list-screen findings](../research/apple-list-screens.md).
 - **Safe boot.** Holding a key combination at boot skips every extension. It is a requirement before any
   extension ships, and the combination must not collide with the reset or disk-mode combinations.
 

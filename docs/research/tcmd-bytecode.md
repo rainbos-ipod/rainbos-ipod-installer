@@ -9,6 +9,10 @@ Answers [ticket 0043](../../issues/initial-research/0043-the-tcmd-bytecode-inter
 **Amended 2026-12-03** by [the menu-item findings](menu-item-extension-code.md) (ticket 0044), which checked the
 native calls in the emulator. The member descriptors start at `0x1e03d4`, and the index rule `m − 0x5b` was wrong,
 so the natives this note gave for the Music items were wrong too. Those passages are corrected below.
+
+**Amended 2026-12-03** by [the list-screen findings](apple-list-screens.md) (ticket 0045). Member `0x76` sets a
+screen's on-enter handler, not its on-select handler: `0x83c` runs when the Artists screen opens, and the row handler
+is `0x83d`. The list's rows come from the browse object's `'Str '` answers, read from a table at `db+0xa8c`.
 Image and coordinates as in [the run-time findings](osos-runtime-capabilities.md): image offset `0` is file offset
 `0x4600`, and the runtime address is `0x10000000` plus the image offset. DRAM is mirrored at `0`, so code also
 uses addresses without the `0x10` prefix. Confidence is marked **V** (verified by disassembly, by parsing the data
@@ -122,11 +126,11 @@ Function 260 then calls four members:
 |---|---|
 | `G[0x99d].member[0x6c](3, 0x10)` | configure the list controller (I) |
 | `G[0x9ad].member[0xfc]()` | **select the Artists browse** |
-| `G[0x99d].member[0x76](G[0x83c])` | function `0x83c` becomes the on-select handler (I) |
-| `G[0x99d].member[0x7a](G[0x79e])` | shared by every item (I) |
+| `G[0x99d].member[0x76](G[0x83c])` | function `0x83c` becomes the on-enter handler (V, [ticket 0045](apple-list-screens.md#opening-v)) |
+| `G[0x99d].member[0x7a](G[0x79e])` | shared by every item; `0x79e` installs default key handlers (I) |
 
 Composers is function 237 and function 236, the same code with three changes: the title constant
-(`Str -0x16`, "Composers"), member `0xfd` instead of `0xfc`, and on-select handler `0x825` instead of `0x83c`.
+(`Str -0x16`, "Composers"), member `0xfd` instead of `0xfc`, and on-enter handler `0x825` instead of `0x83c`.
 
 | Item | Action ID | Function | Browse member | Native |
 |---|---|---|---|---|
@@ -145,9 +149,9 @@ The browse object is script global `0x9ad`. Function 74 builds it at start-up as
 These natives size the list rather than build it. Artists' `0xe0498` reads the artist count from the database
 object and sets the list's row count to that plus one, and Albums and Composers do the same with their own counts
 (V, from [the menu-item findings](menu-item-extension-code.md#the-index-rule-v)). Member `0xfb`, which Songs and
-Genres call with an argument, is `0xe2dac`, a seven-way switch on modes 0 to 6 (V). The list's rows come from
-elsewhere, probably along the on-select chain from `0x83c`. That is the lead for the hook map's open question
-about where the Artists list is built.
+Genres call with an argument, is `0xe2dac`, a seven-way switch on modes 0 to 6 (V). The list's rows come from the
+browse object, which answers each row's text from a table of artist string indices at `db+0xa8c`; see
+[the list-screen findings](apple-list-screens.md#the-artists-list-end-to-end).
 
 ## How bytecode calls native code
 
@@ -218,7 +222,7 @@ of native objects, and the dispatcher `0x94dc0` jumps through the function table
 ### Option 1: new bytecode calling a repointed member slot
 
 The extension's function is copied from an existing one (for Album Artists, functions 259 and 260 and the
-on-select chain from `0x83c`) and patched into the program after `0x95484` loads it. The new bytecode calls an
+on-enter chain from `0x83c`) and patched into the program after `0x95484` loads it. The new bytecode calls an
 unused member of a native class, and the core points that member's slot in the function table at the extension's
 C function.
 
@@ -329,7 +333,9 @@ Items 1 to 4 of the original list, the index rule, the signature format, the pat
 the unused function IDs, are answered in [the menu-item findings](menu-item-extension-code.md). The index rule
 `m − 0x5b` was wrong.
 
-5. **The on-select chain** from Artists (`0x83c`) to the albums of the chosen artist.
+5. **The on-select chain** from Artists (`0x83c`) to the albums of the chosen artist. Answered in
+   [the list-screen findings](apple-list-screens.md#choosing-a-row-v-for-the-path-i-for-the-filter): `0x83c` is
+   the on-enter handler, and a chosen row runs `0x83d`, then `0xc560c`.
 6. **Whether 3.1.1 reads album artist from the database at all**, which decides how much of the browse the
    extension has to build. [The 2004 database findings](album-artists-2004-database.md) cover what the database
    holds.

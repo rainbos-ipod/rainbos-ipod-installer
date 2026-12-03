@@ -6,6 +6,11 @@
 > a player. The recommendation at the end is a proposal for [the firmware spec](../specs/rainbos-4g-firmware.md),
 > not a decision.
 
+**Amended 2026-12-03** by [the list-screen findings](apple-list-screens.md) (ticket 0045), which ran the
+not-found hook. Apple builds a new function object on every global lookup, so a hook must build one per lookup
+too, and a native global's C pointer at `+0x2c` has bit 0 set. The rows of the Artists list are answered by the
+browse object, not built along the on-select chain. Those passages are corrected below.
+
 Answers [ticket 0044](../../issues/initial-research/0044-how-a-menu-item-runs-extension-code.md). It builds on
 [the TCmd findings](tcmd-bytecode.md), and corrects one of them: the native function table's index rule.
 Coordinates are as there: image offset `0` is file offset `0x4600`, the code runs from the alias at `0`, and RAM
@@ -27,7 +32,7 @@ disassembly) or **G** (guess).
 4. **Calling C-provided objects.** A function object whose `+0x38` holds a C function and whose flags lack bit 3
    is called directly as `fn(receiver, nargs, argv, result)`. Apple's menu path called such a function (V).
    Global lookup returns "not found" for IDs above Apple's ranges without failing, so new IDs need one hook at its
-   not-found exit (I).
+   not-found exit (I; run in the emulator by [ticket 0045](apple-list-screens.md#what-the-experiment-showed-about-the-vm-v), V).
 5. **Calling bytecode from C.** `0x12e068` calls any callable with a receiver and arguments, and `0x91404` calls a
    global function by ID with one C object. Both are re-entrant: a C function called from a menu action opened the
    Composers screen through Apple's own bytecode (V).
@@ -113,7 +118,8 @@ rule `m − 0x5b` gave different targets for every member checked.
 The browse members do less than the old reading suggested. Artists' `0xe0498` reads the artist count from the
 database object (`0x7157c` returns `[db+0xa90]`), sets the list's row count to that plus one for "All" through a
 `'VMax'` message, and returns. Albums (`0xe033c`, `0x714f8`) and Composers (`0xe0c28`, `0x71680`) do the same with
-their own counts. The list's rows come from elsewhere, along the on-select chain (I). `0xe2dac`, the seven-way mode
+their own counts. The list's rows come from the browse object's answers to `'Str '` lookups, read from a table at
+`db+0xa8c` ([the list-screen findings](apple-list-screens.md#the-rows-v)). `0xe2dac`, the seven-way mode
 switch, is member `0xfb`, which Songs and Genres call with a mode argument. Artists does call `0xfb` too: in the
 trace it ran with argument 1 after `0xfc`.
 
@@ -127,7 +133,7 @@ more than five arguments.
 | 2, 3, 4 | unsigned 8-bit, signed 8-bit, unsigned 8-bit (character), each range-checked by `0x1038f0` |
 | 5, 6 | signed and unsigned 16-bit |
 | 7 to 10 | 32-bit |
-| `0xb` | an object of the class that follows in two bytes (`(b0 − 1) × 255 + b1 − 1`, an index into the class table), or a subclass; passes the C pointer at the object's `+0x2c` |
+| `0xb` | an object of the class that follows in two bytes (`(b0 − 1) × 255 + b1 − 1`, an index into the class table), or a subclass; passes the C pointer at the object's `+0x2c`, which has bit 0 set there |
 | `0xc` | a class follows as for `0xb`; the value passes as type 7 |
 
 VM values the conversion relies on: integers are `(n << 1) | 1`; IDs are `(id << 2) | 2`; `0x80000001` is nil;
@@ -209,6 +215,11 @@ lookup among the global scope object's own members (G). During boot and navigati
 for IDs 4 and 7, and `0x12ddd4` never ran from `0x94bd0`. An unknown ID is harmless: `0x9cf04` sees nil and
 returns 0.
 
+**Amended 2026-12-03:** [ticket 0045](apple-list-screens.md#what-the-experiment-showed-about-the-vm-v) ran a hook at
+`0x94b7c` for IDs `0x1000` to `0x1003` (V). They arrive from `0x94b70` with the untagged ID in `r0` and `r7 = 1`.
+For Apple's own functions, `0x949d0` builds a new function object on every lookup through `0x68e78`, so the hook
+builds one per lookup as well, from a template such as the empty function `0x7d9`.
+
 ## Calling bytecode from C (V)
 
 `0x12e068(receiver, callee, nargs, argv, &result)` pushes the callee, the receiver and the arguments on the
@@ -220,7 +231,7 @@ program's top-level code once, from the loader, and is not for reuse.
 
 **Experiment 2.** A second stub, called the same way as in experiment 1, took the C event from `argv[0]` (the
 pointer at its `+0x2c`) and called `0x91404` with Composers' action, `0x824`. Selecting Artists opened the Composers
-screen with its title and list, including Composers' on-select handler `0x825`. A C function called from bytecode
+screen with its title and list, including Composers' on-enter handler `0x825`. A C function called from bytecode
 can call back into bytecode.
 
 ## The options, measured
@@ -243,9 +254,12 @@ Make option 4 the RainbOS API's only way to give a menu item behaviour, as **ext
 
 1. The core reserves a block of global IDs above Apple's, for example from `0x1000`, and assigns one to each
    function an extension registers.
-2. The core builds a function object for each with Apple's constructor `0x12e948` and the function class, then sets
-   `+0x38` to a core trampoline, the argument count and the tagged ID.
-3. One core hook at `0x949d0`'s not-found exit, `0x94b7c`, returns the registered function object for a reserved ID.
+2. One core hook at `0x949d0`'s not-found exit, `0x94b7c`, builds a function object for a reserved ID on each
+   lookup, as Apple does for its own (`0x68e78`), and sets `+0x38` to the C function, `+0x44` to the tagged ID and
+   `+0x48` to 0. **Amended 2026-12-03:** an earlier version built one object per function once; Apple's objects
+   live for one lookup, and [ticket 0045](apple-list-screens.md#what-the-experiment-showed-about-the-vm-v) ran this
+   shape (V).
+3. The hook stores the object with `0xe7658` and sets `found`, so the caller sees an ordinary function.
 4. An extension's menu item carries the tagged ID as its action word. Apple's own path calls it.
 5. The RainbOS API gives the callback its arguments as VM values with helpers to read them, and lets it call
    Apple's functions by ID (`0x91404`) or any callable (`0x12e068`).
@@ -263,8 +277,8 @@ option 6's activate hook and pending flag.
   checked against the hook. Menu actions and C calls don't use it.
 - A callback runs on the UI thread inside the VM and must return; long work belongs elsewhere.
 
-**Before the core relies on it** (ticket 0035): build a function object with `0x12e948` instead of changing one, run
-the not-found hook in the emulator, and check what a callback's zero return does.
+**Before the core relies on it** (ticket 0035): check what a callback's zero return does, and whether the object
+the hook builds is released like Apple's. Ticket 0045 ran the hook and built objects from a template.
 
 ## Corrections to earlier findings
 
