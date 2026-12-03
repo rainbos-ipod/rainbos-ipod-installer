@@ -2,7 +2,7 @@
 
 > **Findings only.** Measured in rainbow-emu on 2026-12-03 with stock 3.1.1 and with the RainbOS core of
 > [ticket 0033](../../issues/initial-research/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md),
-> on generated libraries. The development player's own numbers are still to come from the same core. Decisions
+> on generated libraries, then on the development player with the same core on 2026-12-03. Decisions
 > built on these findings belong in [the firmware spec](../specs/rainbos-4g-firmware.md) and in
 > [ticket 0037](../../issues/initial-research/0037-the-first-memory-fix-chosen-from-the-heap-report.md).
 
@@ -24,6 +24,28 @@ so tracks, and 50,000 tracks leave the cache 29 blocks (V).
 Shuffle Songs costs about 74 bytes per track on top of a fixed 300 KB, all from the 2 MB the cache leaves. At
 20,000 tracks it leaves 95 KB free. At 30,000 it returns to the main menu, and at 50,000 it does nothing, with no
 message (V).
+
+## On the development player
+
+The core ran on the development player, written by the installer, on battery, with the player's own library of
+5,500 tracks. It read `RainbOS\hello.txt` through Apple's file layer and wrote 14 samples over 7 minutes of
+Shuffle Songs with no write errors. The player confirms the emulator (V):
+
+| Point | Free heap on the player | Emulator |
+|---|---:|---:|
+| Parse driver starts | 27,247,000 | about 27.2 MB at every size |
+| After the import | 24,484,060 | 25,114,256 at 5,000 tracks |
+| First menu, 17 s | 1,999,816 | 2,018,068 at 5,000 tracks |
+| Shuffle Songs playing | 1,207,068 to 1,212,152 | 1,345,676 at 5,000 tracks |
+
+- The import took 2,762,940 bytes, 502 bytes per track. Generated tracks cost 342, because real tracks carry
+  longer strings and more fields.
+- Shuffle Songs took about 790 KB. The emulator's model, 305 KB plus 73.5 bytes per track, predicts 709 KB.
+- Free heap stayed flat through playback, so nothing leaked over the run.
+- `0x4000601c` read `0xe8b901ff` at the parse driver, as in the emulator.
+- The safe-boot check read buttons `0x0` with nothing held and `0x1a` with Menu+Play held from the Apple logo
+  (`0x18` plus Next, brushed by a thumb). The parse driver runs after the wheel driver has read the buttons, so the
+  check needs no earlier site.
 
 ## Method
 
@@ -137,8 +159,6 @@ Play from reset changes nothing else about the boot (V).
 
 ## Not settled
 
-- **The development player's numbers.** Its library, its real music files and its settings may move every
-  figure above; the core's report on its volume will say.
 - **How the cache behaves with real music.** The test files are one second long, so each block holds a whole
   file and the cache holds dozens of open files; real tracks of several megabytes span many blocks.
 - **What fails when Shuffle Songs runs out**, and whether playing from Songs fails the same way.
