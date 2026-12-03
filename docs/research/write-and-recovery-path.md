@@ -81,3 +81,28 @@ of unmodified stock 3.1.1, and a restore through the installer's command line, a
   the write had changed.
 - **Sector 0 of this disk** begins with an `MSDOS5.0` boot sector and still carries the partition table and the
   `55 aa` signature.
+- **Sector 0 does not always read in disk mode.** On some disk-mode entries macOS listed `disk5` with no
+  partitions, Finder offered to restore the iPod, and one read of sector 0 failed with `EIO`. A retry seconds later
+  read the whole area cleanly. Never accept Finder's restore offer: it erases the disk.
+
+### Apple's original layout, and the `aupd` move
+
+Run the same day, to learn whether a stock-layout player uses the bytes after its `aupd`, which the move to
+`0x367800` overwrites.
+
+- **Apple's layout boots.** The player was given stock `osos`, `aupd` back at `0x35B600`, and the 49,664 bytes from
+  `0x464C48` to `0x470E48` zeroed. It booted, played, skipped tracks, saved settings and ran games.
+- **The running firmware wrote nothing after `aupd`.** A backup after that use differed from what was written in
+  the directory sector alone. The zeroed range and the tail were unchanged.
+- **3.1.1 rewrites the directory after the first boot of a fresh image.** `aupd`'s `id` went from 0 to 1,
+  `aupd`'s last word from `0x048D0040` to `0x10000000`, and `osos`'s last word from `0x048D0040` to `0xFFFFFFFF`.
+  The stock binary's values mark the image as not yet past that step. On that boot the player asked to be plugged in,
+  which it did on every write that carried the stock values and on none that kept the player's. The step most
+  likely runs `aupd`, the boot-flash writer, so the builder now keeps each entry's `id` and last word as the
+  player has them.
+- **The move boots.** From that layout, `osos` grew by 256 bytes, so the builder moved `aupd` to `0x367800`. The
+  player booted without asking to be plugged in, and a backup after use matched what was written exactly.
+- **What a factory player keeps after `aupd` is still unknown**, because this player's original bytes there were
+  overwritten when the Rockbox installer moved `aupd`. The firmware does not need them: it ran with them zeroed and
+  never wrote them.
+

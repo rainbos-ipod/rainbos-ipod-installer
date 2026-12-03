@@ -176,7 +176,7 @@ fn osos_then_aupd(dir: &Directory) -> Result<(Entry, Entry), FormatError> {
 }
 
 /// Assembles an area: `base` with `osos` in place of its `osos`, and `aupd` and both directory entries taken from
-/// `template`, an area holding the images in their original form. `aupd` stays where `base` has it if `osos` ends
+/// `template`, an area holding the images in their original form, apart from each entry's `id` and `load_addr`. `aupd` stays where `base` has it if `osos` ends
 /// before it, and otherwise moves to the layout's offset. Bytes `base`'s directory gave to its images and the new
 /// directory doesn't are zeroed. Every other byte, including the header and whatever follows the images, is kept
 /// as `base` has it.
@@ -194,7 +194,10 @@ pub fn assemble(base: &[u8], template: &[u8], osos: &[u8], layout: &Layout) -> R
         return Err(FormatError::TooLong { len: osos.len(), max: layout.max_osos_len as usize });
     }
 
-    let new_osos = Entry { len: osos.len() as u32, checksum: byte_sum(osos), ..tmpl_osos };
+    // `id` and `load_addr` stay as `base` has them. RetailOS 3.1.1 rewrites both after the first boot of a fresh
+    // image, apparently to record that `aupd` has run, so the template's values would ask for that run again.
+    let player_fields = |e: Entry, old: &Entry| Entry { id: old.id, load_addr: old.load_addr, ..e };
+    let new_osos = player_fields(Entry { len: osos.len() as u32, checksum: byte_sum(osos), ..tmpl_osos }, &old_osos);
     let osos_end = new_osos.data().end;
     let aupd_offset = if osos_end <= old_aupd.dev_offset as usize {
         old_aupd.dev_offset
@@ -203,7 +206,7 @@ pub fn assemble(base: &[u8], template: &[u8], osos: &[u8], layout: &Layout) -> R
     } else {
         return Err(FormatError::DoesNotFit { osos_end, limit: layout.moved_aupd_offset as usize });
     };
-    let new_aupd = Entry { dev_offset: aupd_offset, ..tmpl_aupd };
+    let new_aupd = player_fields(Entry { dev_offset: aupd_offset, ..tmpl_aupd }, &old_aupd);
     if new_aupd.extent().end > base.len() {
         return Err(FormatError::Truncated);
     }
@@ -316,5 +319,17 @@ mod tests {
         base[0x4200 + 80..0x4200 + 84].copy_from_slice(&u32::from_le_bytes(*b"!ATA").to_le_bytes());
         let err = assemble(&base, &stock, &stock[0x4600..0x5600], &LAYOUT).unwrap_err();
         assert!(matches!(err, FormatError::UnexpectedLayout(_)), "{err:?}");
+    }
+
+    #[test]
+    fn keeps_the_fields_the_running_firmware_writes_into_the_directory() {
+        let stock = synthetic::stock();
+        let mut base = synthetic::stock();
+        // What 3.1.1 writes after its first boot: aupd's id becomes 1, and the last word of each entry changes.
+        base[0x4200 + 36..0x4200 + 40].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+        base[0x4200 + 48..0x4200 + 52].copy_from_slice(&1u32.to_le_bytes());
+        base[0x4200 + 76..0x4200 + 80].copy_from_slice(&0x1000_0000u32.to_le_bytes());
+        let built = assemble(&base, &stock, &stock[0x4600..0x5600], &LAYOUT).unwrap();
+        assert_eq!(built[0x4200..0x4400], base[0x4200..0x4400]);
     }
 }

@@ -109,7 +109,10 @@ Directory only, plus an appended loader and a relocated `aupd`. Seven fields:
 
 The image now ends at `0x470E48`, i.e. **49,664 bytes (`0xC200`) past the stock image end**, and the
 device boots. That is evidence the tail can be grown into — but the spike measured that tail as 88.5%
-non-zero, so treat the reason it works as unresolved.
+non-zero, so treat the reason it works as unresolved. Two of the seven changes are Apple's, not the loader's:
+3.1.1 sets `aupd`'s `+0x08` to 1 and its `+0x24` to `0x10000000` after the first boot of a fresh image, measured
+2026-12-03 in [write and recovery](write-and-recovery-path.md#apples-original-layout-and-the-aupd-move), which
+also found that the running firmware never writes the bytes after a stock `aupd`.
 
 ## Version-identity signals actually available in a dump
 

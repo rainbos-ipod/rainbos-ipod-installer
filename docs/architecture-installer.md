@@ -192,12 +192,15 @@ these is needed waits on how large the core turns out, which
 The firmware format implements that rule, as built in
 [ticket 0032](../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md). It starts from the
 area read off the player and takes both directory entries from the stock binary, with `osos`'s length and byte sum
-recomputed. `aupd` stays where the player has it while `osos` ends before it, moves with its leading block to
+recomputed, except each entry's `id` and last word, which stay as the player has them because 3.1.1 rewrites them
+after a fresh image's first boot, apparently once `aupd` has run. `aupd` stays where the player has it while `osos`
+ends before it, moves with its leading block to
 `0x367800` when `osos` does not, and the build is refused when `osos` would reach even that. Bytes the player's
 directory gave to its images and the new directory does not are zeroed, and every other byte, the header and the
 device-owned tail included, is written back as read. On the development player, stock 3.1.1 with no patches
 therefore changes 50,688 bytes: the Rockbox loader's end of `osos` and the directory sector. `aupd` stays at
-`0x367800`.
+`0x367800`. Both layouts and the move between them were tested on the player the same day: Apple's layout and the
+moved one boot, and the running firmware wrote nothing after `aupd` in either.
 
 ## Where patches come from, and what the user is shown
 

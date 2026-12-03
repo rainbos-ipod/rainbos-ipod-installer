@@ -50,7 +50,9 @@ The layout limit itself still holds. **Zero** address literals sit in the slack 
 ## (b) `load = 0xffffffff`
 
 Field `+0x24` (read as "load") is `0x048D0040` for both images in both stock builds — no hash, no address;
-empty slots hold `0xFFFFFFFF`, which is what the loader left there. The destination is
+empty slots hold `0xFFFFFFFF`, which is what the loader left there. Added 2026-12-03: 3.1.1 itself rewrites this
+word after the first boot of a fresh image, `0xFFFFFFFF` for `osos` and `0x10000000` for `aupd`, with `aupd`'s id
+set to 1. See [write and recovery](write-and-recovery-path.md#apples-original-layout-and-the-aupd-move). The destination is
 `+0x14 = 0x10000000`. RAM relocation is out: absolute linking, no relocation table, both images claim
 `0x10000000`.
 
