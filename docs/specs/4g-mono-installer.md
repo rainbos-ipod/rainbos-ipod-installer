@@ -1,7 +1,7 @@
 # First-target spec: Rainbow iPod Installer on the iPod 4G mono
 
 Assembled 2026-11-27 from the decisions on
-[the map](../../issues/0001-map-patched-stock-ipod-firmware-beyond-the-classic.md). This is the initial spec the
+[the map](../../issues/initial-research/0001-map-patched-stock-ipod-firmware-beyond-the-classic.md). This is the initial spec the
 map's destination asked for. It is deliberately not complete: what it does not answer is listed at the end, and
 naming those gaps honestly is part of the deliverable.
 
@@ -30,7 +30,7 @@ describes the installer that carries both, and it does not depend on which featu
 **Written in Rust with a Tauri interface**, in the shape of the Reprise installer, whose workflow was copied and
 whose code was not. The injector is a crate inside the application, and the development loop is a mock device
 behind the one seam that faces hardware, so the entire application can be built and tested with no player
-attached. Decided in [ticket 0020](../../issues/0020-name-the-4g-patch-set-and-fix-the-repo-layout.md).
+attached. Decided in [ticket 0020](../../issues/initial-research/0020-name-the-4g-patch-set-and-fix-the-repo-layout.md).
 
 ## What identifies the player
 
@@ -44,7 +44,7 @@ drivers for two PortalPlayer chips, so chip family predicts nothing useful here.
 The **model entry** ships inside the application and covers exactly one supported build. It carries what is
 needed to recognise the player, which firmware format its firmware area uses, where that area is, how far an
 image may grow, and the numbers a feature author needs. It carries no feature addresses and no chip family. Rule
-from [ticket 0012](../../issues/0012-target-profile-what-identifies-a-model-and-its-firmware.md).
+from [ticket 0012](../../issues/initial-research/0012-target-profile-what-identifies-a-model-and-its-firmware.md).
 
 The player must already be running the supported build, judged by its `aupd` image being byte-identical to the
 one in the supported stock binary, wherever its directory places it. `aupd` is the only thing that rewrites the boot flash, and what a different
@@ -80,7 +80,7 @@ third-party, which is a reason to stay out of distribution as well as a reason n
 
 The patch definitions come from the firmware repository, each carrying its own name and description, and reach
 the application as files it reads. By default a released patch set; a locally chosen directory overrides that for
-development. Rule from [ticket 0018](../../issues/0018-bundle-format-and-trust-what-a-package-carries-when-the-image-is.md).
+development. Rule from [ticket 0018](../../issues/initial-research/0018-bundle-format-and-trust-what-a-package-carries-when-the-image-is.md).
 
 ## What the person sees
 
@@ -213,15 +213,15 @@ the firmware rather than in someone's library. See
 Handed on, not glossed over.
 
 - **How much heap an extension may claim**, which decides whether the selection screen can show remaining room.
-  Measured in [ticket 0033](../../issues/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md);
+  Measured in [ticket 0033](../../issues/initial-research/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md);
   until then, a core that does not fit is a refusal at build time.
 - **The extension container.** Settled in
-  [ticket 0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md). The core's patch file
-  was settled in [ticket 0032](../../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md)
+  [ticket 0035](../../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md). The core's patch file
+  was settled in [ticket 0032](../../issues/initial-research/0032-installer-core-on-the-command-line-build-write-verify-restore.md)
   and is described in [the installer architecture](../architecture-installer.md): every write states what it
   expects to find as a hash of the stock bytes, and the builder refuses overlapping writes.
 - **Where extensions live on the data volume, and how the installer tells which are installed.** Settled with the
-  loader in [ticket 0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
+  loader in [ticket 0035](../../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
 - **Whether every 4G mono shares the USB identity** `05ac:1203` that the development player reports in disk mode.
 - **Whether a player with a missing or bad directory still answers in disk mode.** The restore promise depends
   on it, and acceptance line 6 is the test.
@@ -233,7 +233,7 @@ Handed on, not glossed over.
 - **Whether the firmware area sits at the same place on other 4G mono capacities, and whether it is ever
   anywhere other than the first partition entry.** Development has been on one player.
 - **The second model.** The mini 2G's seam cost is parked in
-  [ticket 0019](../../issues/0019-mini-2g-as-the-second-profile-what-the-seam-actually-costs.md) and its read-only
-  probe in [ticket 0028](../../issues/0028-probe-the-mini-2g-read-only-and-check-whether-it-shares-this-tr.md).
+  [ticket 0019](../../issues/initial-research/0019-mini-2g-as-the-second-profile-what-the-seam-actually-costs.md) and its read-only
+  probe in [ticket 0028](../../issues/initial-research/0028-probe-the-mini-2g-read-only-and-check-whether-it-shares-this-tr.md).
   The seam is designed for a second model and untested by one, and acceptance line 7 comes before any second
   model starts.

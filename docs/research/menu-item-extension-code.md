@@ -1,12 +1,12 @@
 # Research: how a menu item runs extension code
 
 > **Findings only.** Measured on 2026-12-03 by static disassembly of the stock 3.1.1 image and by running it in
-> `rainbow-emu`, the project's emulator ([ticket 0041](../../issues/0041-emulator-e2-headless-runs-scripted-input-screenshots-gdb-and-probes.md)), with breakpoints, from the Music menu of a
+> `rainbow-emu`, the project's emulator ([ticket 0041](../../issues/initial-research/0041-emulator-e2-headless-runs-scripted-input-screenshots-gdb-and-probes.md)), with breakpoints, from the Music menu of a
 > generated 100-track library. Two experiments wrote a seven-instruction stub into unused RAM; nothing was written to
 > a player. The recommendation at the end is a proposal for [the firmware spec](../specs/rainbos-4g-firmware.md),
 > not a decision.
 
-Answers [ticket 0044](../../issues/0044-how-a-menu-item-runs-extension-code.md). It builds on
+Answers [ticket 0044](../../issues/initial-research/0044-how-a-menu-item-runs-extension-code.md). It builds on
 [the TCmd findings](tcmd-bytecode.md), and corrects one of them: the native function table's index rule.
 Coordinates are as there: image offset `0` is file offset `0x4600`, the code runs from the alias at `0`, and RAM
 is at `0x10000000`. Confidence is **V** (verified in the emulator or by parsing the data), **I** (inferred from

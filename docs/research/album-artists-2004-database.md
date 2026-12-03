@@ -4,7 +4,7 @@
 > Nothing in this file is a design decision. The firmware decisions built on it are in
 > [the RainbOS 4G firmware spec](../../docs/specs/rainbos-4g-firmware.md).
 > Installer decisions live in [architecture-installer.md](../architecture-installer.md).
-Ticket: [Album Artists end to end on a 2004 database](../../issues/0007-album-artists-end-to-end-on-a-2004-database.md).
+Ticket: [Album Artists end to end on a 2004 database](../../issues/initial-research/0007-album-artists-end-to-end-on-a-2004-database.md).
 2026-11-27, read-only. Stock `~/ipod-research/4g-mono/stock/Firmware-4.3.1.1`, byte-identical to the device's
 Apple code; capstone ARMv4; compared against `iPod5.5Firm` and `repriseos`.
 
@@ -99,7 +99,7 @@ Not established: how this generation builds menus, settings and strings, so the 
 unknown; how much memory is free at run time for an index; whether an index should key on sort album artist (29)
 or artist (23), which the two prior implementations answer differently; and whether this feature is what the
 firmware effort should build first, which
-[the firmware story](../../issues/0029-direction-for-the-ipod-4g-firmware-effort.md) has to decide.
+[the firmware story](../../issues/initial-research/0029-direction-for-the-ipod-4g-firmware-effort.md) has to decide.
 
 **Cheapest possible demo, if one is ever wanted:** the host writes the album-artist string into kind 12 and
 stock firmware lists it under Music > Composers with zero firmware bytes — a relabel only. It is a trick, not a

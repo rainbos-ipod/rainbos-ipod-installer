@@ -3,7 +3,7 @@
 > **Findings only.** Measured read-only by static disassembly of the stock 3.1.1 image on 2026-12-02, and true
 > whatever is built on them. The decisions they informed are in
 > [the firmware spec](../specs/rainbos-4g-firmware.md) and
-> [ticket 0029](../../issues/0029-direction-for-the-ipod-4g-firmware-effort.md).
+> [ticket 0029](../../issues/initial-research/0029-direction-for-the-ipod-4g-firmware-effort.md).
 
 Image: `~/ipod-research/4g-mono/stock/Firmware-4.3.1.1`. Coordinates as in
 [the hook-site map](album-artists-hook-sites.md): image offset `0` is file offset `0x4600`, and runtime address is

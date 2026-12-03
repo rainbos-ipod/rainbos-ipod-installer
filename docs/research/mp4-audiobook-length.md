@@ -4,7 +4,7 @@
 > this file is a design decision. The firmware decisions it informs are in
 > [the RainbOS 4G firmware spec](../specs/rainbos-4g-firmware.md).
 
-Answers [ticket 0038](../../issues/0038-look-for-the-64-bit-time-bug-in-the-4g-mp4-reader.md). Image and coordinates
+Answers [ticket 0038](../../issues/initial-research/0038-look-for-the-64-bit-time-bug-in-the-4g-mp4-reader.md). Image and coordinates
 as in [the run-time findings](osos-runtime-capabilities.md): image offset `0` is file offset `0x4600`, runtime
 address is `0x10000000` plus image offset. Confidence is marked **V** (verified by disassembly), **I** (inferred) or
 **G** (guess).
@@ -109,7 +109,7 @@ Collected on 2026-12-02 from a chatbot summary about the 5G and the 4G and the t
   rather than at about 27. Test with generated AAC `.m4b` files of about 4, 12, 14, 26 and 28 hours at 44.1 kHz, the
   same lengths at 22.05 kHz, mono and stereo, and one with a version 1 `mdhd`, in the emulator and on the player,
   checking playback past each mark, seeking, and the bookmark after stopping and resuming; the generator in
-  [ticket 0042](../../issues/0042-test-library-generator-fat32-disk-images-with-a-music-database-of-any-size.md) is
+  [ticket 0042](../../issues/initial-research/0042-test-library-generator-fat32-disk-images-with-a-music-database-of-any-size.md) is
   the natural home for them.
 - **Which timescale iTunes wrote** for long audiobooks of the period. A lower audio timescale raises the limit in
   proportion.

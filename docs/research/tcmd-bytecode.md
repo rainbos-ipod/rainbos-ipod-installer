@@ -4,7 +4,7 @@
 > the bytecode loader alone under the Unicorn CPU emulator on the real `TCmd` resource. Nothing in this file is a
 > design decision. The firmware decisions it informs are in [the RainbOS 4G firmware spec](../specs/rainbos-4g-firmware.md).
 
-Answers [ticket 0043](../../issues/0043-the-tcmd-bytecode-interpreter-and-what-the-artists-action-selects.md).
+Answers [ticket 0043](../../issues/initial-research/0043-the-tcmd-bytecode-interpreter-and-what-the-artists-action-selects.md).
 
 **Amended 2026-12-03** by [the menu-item findings](menu-item-extension-code.md) (ticket 0044), which checked the
 native calls in the emulator. The member descriptors start at `0x1e03d4`, and the index rule `m − 0x5b` was wrong,

@@ -54,7 +54,7 @@ boardHwSwInterfaceRev: 0x00050013    HddFirmwareRev: iFlash85    RegionCode: LL(
 
 The dump is byte-for-byte Apple RetailOS 3.1.1 in the layout the research repo documents; stock `osos` has
 `length = 0x356f14` and `entry = 0`. `vers` does discriminate builds: `0x500A` = 3.1, `0x500B` = 3.1.1.
-Full derivation: [Which RetailOS build is on this device](../issues/0004-which-retailos-build-is-on-this-device-and-where-is-the-matching.md).
+Full derivation: [Which RetailOS build is on this device](../issues/initial-research/0004-which-retailos-build-is-on-this-device-and-where-is-the-matching.md).
 
 ## Two images, not three
 
@@ -77,7 +77,7 @@ legal growth over a stock image is **`0x390008 − 0x356F14` = 233,716 bytes, ab
 **180 KiB** on this device, because the loader already spent roughly 49 KiB. There is **no boot-code length test**:
 the comparison sometimes described as one takes both operands from literals in the image, so it is a build-time
 assertion and cannot fire at runtime. Derivation:
-[How far can osos grow on a 4G mono](../issues/0005-how-far-can-osos-grow-on-a-4g-mono-the-boot-code-s-size-test-and.md).
+[How far can osos grow on a 4G mono](../issues/initial-research/0005-how-far-can-osos-grow-on-a-4g-mono-the-boot-code-s-size-test-and.md).
 
 Two consequences worth stating plainly:
 
@@ -88,7 +88,7 @@ Two consequences worth stating plainly:
 - `aupd` is relocatable, and the loader proves it, but moving it still leaves it far short of a maximal osos, so
   keeping `aupd` whole caps growth tightly. Dropping its directory entry buys the full budget and gives up the
   vendor updater, which is a
-  [Backup, refusal and restore promise](../issues/0016-backup-refusal-and-restore-promise-for-a-disk-mode-device.md) trade.
+  [Backup, refusal and restore promise](../issues/initial-research/0016-backup-refusal-and-restore-promise-for-a-disk-mode-device.md) trade.
 
 ## The 34.7 MiB tail is spoken for
 
@@ -108,7 +108,7 @@ reproduces exactly, which for a loader-modified image means the previous writer 
 documented replace-image procedure (write image, zero the remainder, set new length and new byte sum). There is
 no signature on this generation, so nothing rejects a bad image at boot: the only guard is the boot loader's
 byte-sum test, and a wrong length or sum is a non-booting iPod that must be recovered by rewriting. See
-[Write and recovery](../issues/0006-write-and-recovery-how-a-patched-image-gets-onto-a-4g-mono-and-h.md).
+[Write and recovery](../issues/initial-research/0006-write-and-recovery-how-a-patched-image-gets-onto-a-4g-mono-and-h.md).
 
 ## The device already carries a Rockbox chain loader
 
@@ -117,7 +117,7 @@ the flesh: `Loading Rockbox...`, `Loading original firmware...`, `Loading Linux.
 `Can't load apple_os.ipod:`, `Can't load rockbox.ipod:`, `Hold switch on!`, `No RetailOS detected`. It matches
 released Rockbox 4.0 loader code byte-for-byte, and it boots Apple's OS **by filename from the FAT volume** —
 which is why installing a patched `osos` underneath it would never run. Details and the resulting policy:
-[Rockbox coexistence on disk-mode models](../issues/0008-rockbox-coexistence-on-disk-mode-models-what-the-loader-owns-and.md).
+[Rockbox coexistence on disk-mode models](../issues/initial-research/0008-rockbox-coexistence-on-disk-mode-models-what-the-loader-owns-and.md).
 
 ## What the firmware cannot do, and what the database already carries
 

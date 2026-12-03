@@ -1,8 +1,8 @@
 # Installer architecture
 
 Decided with the product owner on 2026-11-27 across the grilling of
-[ticket 0012](../issues/0012-target-profile-what-identifies-a-model-and-its-firmware.md) (target profile) and
-[ticket 0016](../issues/0016-backup-refusal-and-restore-promise-for-a-disk-mode-device.md) (backup, refusal and
+[ticket 0012](../issues/initial-research/0012-target-profile-what-identifies-a-model-and-its-firmware.md) (target profile) and
+[ticket 0016](../issues/initial-research/0016-backup-refusal-and-restore-promise-for-a-disk-mode-device.md) (backup, refusal and
 restore). This is the shape the injector contract, the shell workflow and the bundle format all have to fit.
 Vocabulary is in [the glossary](../GLOSSARY.md).
 
@@ -14,7 +14,7 @@ where it lands, and the affected tickets carry an amendment.
 ## Stack, repositories and layout
 
 Ruled with the product owner on 2026-11-27 in
-[ticket 0020](../issues/0020-name-the-4g-patch-set-and-fix-the-repo-layout.md).
+[ticket 0020](../issues/initial-research/0020-name-the-4g-patch-set-and-fix-the-repo-layout.md).
 
 The application and the repository are both **Rainbow iPod Installer**. The patched firmware for the first
 target is **RainbOS 4G**, which is the naming basis for later models rather than a name that has to be retired
@@ -37,7 +37,7 @@ Layout is in [the README](../README.md). The parts that matter to the architectu
 format are Rust crates inside `src-tauri/`, model entries are data files compiled in, and patch definitions are owned by
 [`rainbos-4g`](../../rainbos-4g), where the firmware work happens, and reach this application as files it reads
 rather than data baked into the binary. This repository holds no separate catalogue of features, so nothing here
-can disagree with what ships. [Ticket 0018](../issues/0018-bundle-format-and-trust-what-a-package-carries-when-the-image-is.md)
+can disagree with what ships. [Ticket 0018](../issues/initial-research/0018-bundle-format-and-trust-what-a-package-carries-when-the-image-is.md)
 settled that, and left two things open on purpose: how a downloaded patch set is verified, and where a release
 comes from.
 
@@ -98,7 +98,7 @@ byte-moving, and it is not a feature.
 
 A second PortalPlayer-era model is therefore expected to cost a model entry and its own features, with the
 format and the injector unchanged. That is a design position until the second model measures it, which is
-[ticket 0019](../issues/0019-mini-2g-as-the-second-profile-what-the-seam-actually-costs.md).
+[ticket 0019](../issues/initial-research/0019-mini-2g-as-the-second-profile-what-the-seam-actually-costs.md).
 
 The raw disk access on macOS goes through `/usr/libexec/authopen`, which is already proven read-only in
 [`tools/probe_firmware_partition.swift`](../tools/probe_firmware_partition.swift) and needs no root and no
@@ -111,7 +111,7 @@ content hash before doing anything else. Two forms are accepted: the plain firmw
 image with that binary inside it, which the installer opens and reads without asking the person to dig anything
 out. Anything else is refused with an explanation: an updater application, or a binary for another model.
 
-This supersedes the position in [ticket 0013](../issues/0013-the-injector-contract-what-a-model-backend-must-implement-and-wh.md),
+This supersedes the position in [ticket 0013](../issues/initial-research/0013-the-injector-contract-what-a-model-backend-must-implement-and-wh.md),
 which refused a restore image. Making someone unpack an archive on the path where a wrong choice damages a
 player is friction the tool should absorb rather than hand over.
 
@@ -127,7 +127,7 @@ firmware, so there is one build to support and not several.
 ## What the screens say
 
 Ruled with the product owner on 2026-11-27 in
-[ticket 0017](../issues/0017-shell-workflow-the-screens-and-state-machine-for-a-device-that-n.md).
+[ticket 0017](../issues/initial-research/0017-shell-workflow-the-screens-and-state-machine-for-a-device-that-n.md).
 
 **A player we cannot make sense of gets named, not shrugged at.** The screen says what the player reported about
 itself and which model we support, and offers to save what the installer found. A layout we have not seen on the
@@ -190,7 +190,7 @@ these is needed waits on how large the core turns out, which
 [the firmware spec](specs/rainbos-4g-firmware.md) keeps deliberately thin.
 
 The firmware format implements that rule, as built in
-[ticket 0032](../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md). It starts from the
+[ticket 0032](../issues/initial-research/0032-installer-core-on-the-command-line-build-write-verify-restore.md). It starts from the
 area read off the player and takes both directory entries from the stock binary, with `osos`'s length and byte sum
 recomputed, except each entry's `id` and last word, which stay as the player has them because 3.1.1 rewrites them
 after a fresh image's first boot, apparently once `aupd` has run. `aupd` stays where the player has it while `osos`
@@ -204,7 +204,7 @@ moved one boot, and the running firmware wrote nothing after `aupd` in either.
 
 ## Where patches come from, and what the user is shown
 
-Rules from [ticket 0018](../issues/0018-bundle-format-and-trust-what-a-package-carries-when-the-image-is.md).
+Rules from [ticket 0018](../issues/initial-research/0018-bundle-format-and-trust-what-a-package-carries-when-the-image-is.md).
 
 A patch is defined in [the firmware repository](../../rainbos-4g), where the work that finds it happens, and it
 carries its own name and description. This application holds no separate catalogue of features, so there is
@@ -221,7 +221,7 @@ can are the ones who wrote it. What actually went in is recorded afterwards in t
 fault gets placed.
 
 **A patch set is a core and extensions.** Decided 2026-12-02 in
-[ticket 0029](../issues/0029-direction-for-the-ipod-4g-firmware-effort.md) and specified in
+[ticket 0029](../issues/initial-research/0029-direction-for-the-ipod-4g-firmware-effort.md) and specified in
 [the firmware spec](specs/rainbos-4g-firmware.md). The core is flashed into the image and always written whole:
 every bug fix, the extension loader, the hook framework and the safe-boot check. Bug fixes are therefore not
 selectable, and the selection screen shows the core as included rather than as a choice. Everything else is an
@@ -243,10 +243,10 @@ overlap check is what keeps an undeclared one from producing a corrupt image. Ad
 **Every write states what it expects to find**, after RepriseOS: a core patch is checked at build time, an
 extension's hook when the loader applies it, so a write aimed at the wrong bytes is refused rather than landing.
 How a hook records it is settled with the extension container in
-[ticket 0035](../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
+[ticket 0035](../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
 
 **The core arrives as a patch file**, settled 2026-12-03 in
-[ticket 0032](../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md). It is JSON that
+[ticket 0032](../issues/initial-research/0032-installer-core-on-the-command-line-build-write-verify-restore.md). It is JSON that
 `rainbos-4g`'s build emits, with a format version, a name, a description, the SHA-256 of the stock binary it was
 written against, and a list of writes. Each write names the image (`osos` only), an image offset, and its data in
 hex. It states what it expects either as `expect_sha256`, the SHA-256 of the stock bytes it replaces, or as
@@ -278,7 +278,7 @@ trusted, and where a patch set release comes from and how it is made.
 A Rockbox chain loader in the area we are about to overwrite. We know exactly what is there and what removing
 it costs, so the screen says so and asks, rather than refusing. v1 refuses to write until that consent is
 given, which is the position reached in
-[ticket 0008](../issues/0008-rockbox-coexistence-on-disk-mode-models-what-the-loader-owns-and.md).
+[ticket 0008](../issues/initial-research/0008-rockbox-coexistence-on-disk-mode-models-what-the-loader-owns-and.md).
 
 ## Warnings only
 
@@ -311,7 +311,7 @@ people asking for help is not part of this initiative.
 ## The injector
 
 Settled with the product owner on 2026-11-27 in
-[ticket 0013](../issues/0013-the-injector-contract-what-a-model-backend-must-implement-and-wh.md). The
+[ticket 0013](../issues/initial-research/0013-the-injector-contract-what-a-model-backend-must-implement-and-wh.md). The
 injector is linked into the app, and the app picks which injector to call. It receives a complete intended
 image of the firmware area, built and patched by the installer, diffs it against the read, writes the differing
 ranges, and reads back to confirm. It performs no patching, so the bytes about to land are one artifact the
@@ -352,4 +352,4 @@ the injector.
 - Whether `aupd` moves, which now depends only on how large the core grows, since extensions live in the heap
   rather than in the image. See [the firmware spec](specs/rainbos-4g-firmware.md).
 - The extension container, settled in ticket
-  [0035](../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
+  [0035](../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md).

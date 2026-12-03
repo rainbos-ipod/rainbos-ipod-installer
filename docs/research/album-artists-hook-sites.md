@@ -5,7 +5,7 @@
 > [the RainbOS 4G firmware spec](../../docs/specs/rainbos-4g-firmware.md).
 > Installer decisions live in [architecture-installer.md](../architecture-installer.md).
 Answers
-[Map every hook site Album Artists needs in RetailOS 3.1.1](../../issues/0025-map-every-hook-site-album-artists-needs-in-retailos-3-1-1.md).
+[Map every hook site Album Artists needs in RetailOS 3.1.1](../../issues/initial-research/0025-map-every-hook-site-album-artists-needs-in-retailos-3-1-1.md).
 
 Image: `~/ipod-research/4g-mono/stock/Firmware-4.3.1.1` (byte-matched stock, READ-ONLY analysis).
 Compare image: `~/ipod-research/4g-mono/stock/Firmware-4.3.1`. Device dump:

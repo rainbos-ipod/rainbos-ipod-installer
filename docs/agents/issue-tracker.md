@@ -4,9 +4,12 @@ This repo uses a local Markdown tracker.
 
 ## Layout
 
-- `issues/NNNN-slug.md`: one issue per file, numbered sequentially.
-- The map is the issue labelled `wayfinder:map`.
-- Tickets are child issues with `parent: NNNN` in frontmatter.
+- `issues/<group>/NNNN-slug.md`: one issue per file, numbered sequentially across all groups, so an id is unique
+  wherever the file lives.
+- Groups are directories: `initial-research/` holds the installer decisions, the firmware direction and the
+  RainbOS 4G map with its tickets; `features/` holds research for features after Album Artists.
+- A map is an issue labelled `wayfinder:map`. Its children list is kept by hand.
+- Tickets are child issues with `parent: NNNN` in frontmatter; a ticket outside any map leaves `parent` empty.
 
 ## Frontmatter
 
@@ -30,7 +33,7 @@ Wayfinder issues carry exactly one `wayfinder:` label:
 
 ## Wayfinding operations
 
-- **Map**: the open issue with `wayfinder:map`.
+- **Map**: an open issue with `wayfinder:map`.
 - **Frontier**: open child issues with every `blocked_by` id closed and
   `assignee` empty.
 - **Claim**: set `assignee` before working.

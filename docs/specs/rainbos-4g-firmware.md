@@ -1,9 +1,9 @@
 # Firmware spec: RainbOS 4G
 
 Assembled 2026-12-02 from the grilling of
-[ticket 0029](../../issues/0029-direction-for-the-ipod-4g-firmware-effort.md). It is the firmware counterpart to
+[ticket 0029](../../issues/initial-research/0029-direction-for-the-ipod-4g-firmware-effort.md). It is the firmware counterpart to
 [the installer spec](4g-mono-installer.md), and like that one it lists at the end what it does not answer. The
-work it describes is on [the RainbOS 4G map](../../issues/0030-map-rainbos-4g-from-first-boot-to-first-feature.md),
+work it describes is on [the RainbOS 4G map](../../issues/initial-research/0030-map-rainbos-4g-from-first-boot-to-first-feature.md),
 and the code lives in [`rainbos-4g`](../../../rainbos-4g).
 
 ## What RainbOS is
@@ -75,7 +75,7 @@ see [the TCmd findings](../research/tcmd-bytecode.md#side-finding-initialised-da
 - **The file.** Built as ELF, then packed into a small container holding code, data, a short relocation list, the
   API version it was built for and the hooks it declares, so the loader applies a handful of relocations rather
   than parsing ELF on the player. The container layout and the folder it lives in are settled when the loader is
-  built, in [ticket 0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
+  built, in [ticket 0035](../../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
 - **Menu items run extension functions.** An extension gives a menu item behaviour in one way only: it registers
   a C function, the core assigns it a global ID from a block above Apple's last (`0x9e7`), and the item's action
   word names that ID. The core builds a function object for each registered function, and one core hook at the
@@ -83,7 +83,7 @@ see [the TCmd findings](../research/tcmd-bytecode.md#side-finding-initialised-da
   argument. From there the function can call Apple's script functions by ID, which is how it opens Apple's
   screens. An extension function can stand anywhere Apple accepts a function, not only as a menu action.
   Extensions add functions, not classes: bytecode can't call members on an extension's objects. Chosen in
-  [ticket 0044](../../issues/0044-how-a-menu-item-runs-extension-code.md) over five alternatives, measured in
+  [ticket 0044](../../issues/initial-research/0044-how-a-menu-item-runs-extension-code.md) over five alternatives, measured in
   [the menu-item findings](../research/menu-item-extension-code.md).
 - **Safe boot.** Holding a key combination at boot skips every extension. It is a requirement before any
   extension ships, and the combination must not collide with the reset or disk-mode combinations.
@@ -141,12 +141,12 @@ durations, about 27 hours at 44.1 kHz, and chapter lists stop at 127. See
 
 | | Milestone | Proves | Ticket |
 |---|---|---|---|
-| M0 | Stock 3.1.1 runs in our emulator as the development player, scriptably | The everyday loop exists | [0039](../../issues/0039-emulator-e0-cpu-memory-map-and-simulated-boot-to-apple-s-logo.md), [0040](../../issues/0040-emulator-e1-disk-lcd-click-wheel-to-the-main-menu-as-the-development-player.md), [0041](../../issues/0041-emulator-e2-headless-runs-scripted-input-screenshots-gdb-and-probes.md) |
-| — | Disk images with music databases of any size | Memory can be measured per track | [0042](../../issues/0042-test-library-generator-fat32-disk-images-with-a-music-database-of-any-size.md) |
-| — | The installer's image building and writing work from the command line | A build reaches a player and comes back off it | [0032](../../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md) |
-| M1 | The smallest core: safe-boot check, one file read, a heap report | The build, the write and the recovery, end to end, and the first measurements | [0033](../../issues/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md) |
-| M2 | The extension loader, hooks, and one trivial extension | That a file on disk can change what the player does | [0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md) |
-| M3 | Album Artists as an extension, and the first memory fix in the core | The first feature, and the first fix | [0036](../../issues/0036-album-artists-as-an-extension.md), [0037](../../issues/0037-the-first-memory-fix-chosen-from-the-heap-report.md) |
+| M0 | Stock 3.1.1 runs in our emulator as the development player, scriptably | The everyday loop exists | [0039](../../issues/initial-research/0039-emulator-e0-cpu-memory-map-and-simulated-boot-to-apple-s-logo.md), [0040](../../issues/initial-research/0040-emulator-e1-disk-lcd-click-wheel-to-the-main-menu-as-the-development-player.md), [0041](../../issues/initial-research/0041-emulator-e2-headless-runs-scripted-input-screenshots-gdb-and-probes.md) |
+| — | Disk images with music databases of any size | Memory can be measured per track | [0042](../../issues/initial-research/0042-test-library-generator-fat32-disk-images-with-a-music-database-of-any-size.md) |
+| — | The installer's image building and writing work from the command line | A build reaches a player and comes back off it | [0032](../../issues/initial-research/0032-installer-core-on-the-command-line-build-write-verify-restore.md) |
+| M1 | The smallest core: safe-boot check, one file read, a heap report | The build, the write and the recovery, end to end, and the first measurements | [0033](../../issues/initial-research/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md) |
+| M2 | The extension loader, hooks, and one trivial extension | That a file on disk can change what the player does | [0035](../../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md) |
+| M3 | Album Artists as an extension, and the first memory fix in the core | The first feature, and the first fix | [0036](../../issues/initial-research/0036-album-artists-as-an-extension.md), [0037](../../issues/initial-research/0037-the-first-memory-fix-chosen-from-the-heap-report.md) |
 
 Album Artists stays the first feature a person sees, for the reason it was chosen: the player's database already
 carries album artist on every track and the firmware discards it.
@@ -154,8 +154,8 @@ carries album artist on every track and the firmware discards it.
 ## What this spec does not answer
 
 - **When the loader runs, and how it hooks code that is already running.** Settled while building it, in
-  [ticket 0035](../../issues/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
-- **How much heap is free, and what fills it.** [Ticket 0033](../../issues/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md)
+  [ticket 0035](../../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
+- **How much heap is free, and what fills it.** [Ticket 0033](../../issues/initial-research/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md)
   measures it.
 - **Licence.** Deferred until something has flashed a player.
 - **Whether a boot choice between Apple's firmware, RainbOS and Rockbox belongs anywhere.** Carried forward from

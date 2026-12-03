@@ -4,7 +4,7 @@
 > this file is a design decision. The firmware decisions it informs are in
 > [the RainbOS 4G firmware spec](../specs/rainbos-4g-firmware.md).
 
-Answers [ticket 0034](../../issues/0034-menus-strings-and-settings-in-retailos-3-1-1.md). Image and coordinates as
+Answers [ticket 0034](../../issues/initial-research/0034-menus-strings-and-settings-in-retailos-3-1-1.md). Image and coordinates as
 in [the run-time findings](osos-runtime-capabilities.md): image offset `0` is file offset `0x4600`, runtime address
 is `0x10000000` plus image offset. Confidence is marked **V** (verified by disassembly or by parsing the data),
 **I** (inferred) or **G** (guess).

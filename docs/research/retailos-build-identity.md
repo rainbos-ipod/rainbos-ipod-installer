@@ -4,7 +4,7 @@
 > Nothing in this file is a design decision. The firmware decisions built on it are in
 > [the RainbOS 4G firmware spec](../../docs/specs/rainbos-4g-firmware.md).
 > Installer decisions live in [architecture-installer.md](../architecture-installer.md).
-Ticket: [0004](../../issues/0004-which-retailos-build-is-on-this-device-and-where-is-the-matching.md).
+Ticket: [0004](../../issues/initial-research/0004-which-retailos-build-is-on-this-device-and-where-is-the-matching.md).
 Evidence session, 2026-11-26. Device dump `~/ipod-research/4g-mono/firmware_partition.bin`
 (41,094,144 bytes). Stock reference `~/ipod-research/4g-mono/stock/Firmware-4.3.1.1` — **outside the
 repo**, it is Apple's firmware.

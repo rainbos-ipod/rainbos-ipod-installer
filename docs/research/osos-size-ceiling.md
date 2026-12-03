@@ -4,7 +4,7 @@
 > Nothing in this file is a design decision. The firmware decisions built on it are in
 > [the RainbOS 4G firmware spec](../../docs/specs/rainbos-4g-firmware.md).
 > Installer decisions live in [architecture-installer.md](../architecture-installer.md).
-Ticket: [0005](../../issues/0005-how-far-can-osos-grow-on-a-4g-mono-the-boot-code-s-size-test-and.md).
+Ticket: [0005](../../issues/initial-research/0005-how-far-can-osos-grow-on-a-4g-mono-the-boot-code-s-size-test-and.md).
 Session 2026-11-27, read-only; device dump vs stock `Firmware-4.3.1.1`/`-4.3.1`; capstone ARMv4 + literal scans.
 
 ## Answer
@@ -67,7 +67,7 @@ block starts, and its data follows at `devOffset + 0x200`; the byte sum covers t
 occupies `0x4600 … 0x35B514` and `aupd`'s leading block starts at `0x35B600`, so a stock image has `0xEC` =
 **236 bytes** of slack. On this device `osos` data occupies `0x4600 … 0x367730` and `aupd`'s block sits at
 `0x367800`, leaving `0xD0` = **208 bytes**. Corrected on 2026-12-03 in
-[ticket 0032](../../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md): this paragraph
+[ticket 0032](../../issues/initial-research/0032-installer-core-on-the-command-line-build-write-verify-restore.md): this paragraph
 first gave 748 and 720 bytes, measuring to `aupd`'s data and so counting its leading block as free. That block
 belongs to `aupd`: the Rockbox loader moved it along with `aupd`, byte for byte. Growing `osos` to its ceiling puts
 its end at `0x394608`, and `aupd` with its block is 1,087,048 bytes, so an intact `aupd` would run from `0x394800`

@@ -4,7 +4,7 @@
 > Nothing in this file is a design decision. The firmware decisions built on it are in
 > [the RainbOS 4G firmware spec](../../docs/specs/rainbos-4g-firmware.md).
 > Installer decisions live in [architecture-installer.md](../architecture-installer.md).
-Ticket: [0008](../../issues/0008-rockbox-coexistence-on-disk-mode-models-what-the-loader-owns-and.md).
+Ticket: [0008](../../issues/initial-research/0008-rockbox-coexistence-on-disk-mode-models-what-the-loader-owns-and.md).
 Read-only. Evidence: the dump; `ipodpatcher.c`; `download.rockbox.org/bootloader/ipod/`;
 `iPod5.5Firm`.
 
@@ -57,7 +57,7 @@ v1 preserves nothing and refuses nobody. Detect (`entry != 0`), report the loade
 backup), refuse to **write** until one-touch consent to remove it — after a verified whole-partition backup,
 which already holds Rockbox and reverses the removal (0006). *This removes your Rockbox boot loader; reinstall
 it with Rockbox Utility or restore the backup.* Read, backup, verify and restore keep working on loader'd
-devices. Ruled in [ticket 0008](../../issues/0008-rockbox-coexistence-on-disk-mode-models-what-the-loader-owns-and.md)
+devices. Ruled in [ticket 0008](../../issues/initial-research/0008-rockbox-coexistence-on-disk-mode-models-what-the-loader-owns-and.md)
 and carried into [architecture-installer.md](../architecture-installer.md); everything below this heading is
 mechanism detail, and beyond the consent gate nothing there is adopted.
 

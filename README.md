@@ -8,11 +8,11 @@ copied and whose code we did not fork. See [docs/architecture-installer.md](docs
 
 - **Installer spec, first target:** [docs/specs/4g-mono-installer.md](docs/specs/4g-mono-installer.md)
 - **Firmware spec, RainbOS 4G:** [docs/specs/rainbos-4g-firmware.md](docs/specs/rainbos-4g-firmware.md)
-- **Open work:** [the RainbOS 4G map](issues/0030-map-rainbos-4g-from-first-boot-to-first-feature.md), from an
+- **Open work:** [the RainbOS 4G map](issues/initial-research/0030-map-rainbos-4g-from-first-boot-to-first-feature.md), from an
   emulator boot to Album Artists as an extension
 - **Installer architecture, decided:** [docs/architecture-installer.md](docs/architecture-installer.md)
-- **Earlier maps:** [issues/0001](issues/0001-map-patched-stock-ipod-firmware-beyond-the-classic.md), the installer
-  decisions, closed 2026-11-27; [issues/0029](issues/0029-direction-for-the-ipod-4g-firmware-effort.md), the
+- **Earlier maps:** [issues/0001](issues/initial-research/0001-map-patched-stock-ipod-firmware-beyond-the-classic.md), the installer
+  decisions, closed 2026-11-27; [issues/0029](issues/initial-research/0029-direction-for-the-ipod-4g-firmware-effort.md), the
   firmware direction, closed 2026-12-02
 - **Domain terms:** [GLOSSARY.md](GLOSSARY.md)
 - **Tracker convention:** [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)
@@ -27,7 +27,7 @@ Paths marked *planned* do not exist yet; they are where the named work goes when
 
 | Path | What lives there |
 |---|---|
-| `issues/` | The map and its tickets. Convention in `docs/agents/issue-tracker.md`. |
+| `issues/` | Maps and tickets, grouped by directory: `initial-research/` and `features/`. Convention in `docs/agents/issue-tracker.md`. |
 | `GLOSSARY.md` | Domain vocabulary. |
 | `docs/architecture-installer.md` | The living overview of decided installer architecture. |
 | `docs/research/` | Measurements from the device and the firmware. Findings, not design. |

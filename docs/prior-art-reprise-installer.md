@@ -4,11 +4,11 @@
 > because anything here is built on it. Nobody chose it as a foundation: its addresses belong to other
 > firmware builds for other models, and its author states they will not add models. Where a line below says
 > something *transfers*, that is a suggestion for the record, not a decision. Firmware direction belongs to
-> [the firmware story](../issues/0029-direction-for-the-ipod-4g-firmware-effort.md); installer decisions are in
+> [the firmware story](../issues/initial-research/0029-direction-for-the-ipod-4g-firmware-effort.md); installer decisions are in
 > [architecture-installer.md](architecture-installer.md).
 Audited 2026-11-26 against `RepriseOS/installer` at `v0.3.1` (commit `23c429c`, GPL-3.0, Tauri 2 +
 React 19, cloned at `/tmp/rpi`) and `RepriseOS/repriseos` at `53985e2` (GPL-3.0, local at
-`../repriseos`). Recorded for ticket [0002](../issues/0002-modularise-fork-or-rebuild-the-installer.md).
+`../repriseos`). Recorded for ticket [0002](../issues/initial-research/0002-modularise-fork-or-rebuild-the-installer.md).
 
 ## What the installer actually is
 

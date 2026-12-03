@@ -72,7 +72,7 @@ One track record, elements in file order, kinds resetting at each record boundar
 
 ## What this settles
 
-- [Album Artists end to end on a 2004 database](../issues/0007-album-artists-end-to-end-on-a-2004-database.md)
+- [Album Artists end to end on a 2004 database](../issues/initial-research/0007-album-artists-end-to-end-on-a-2004-database.md)
   is a **go**, as a firmware patch only.
 - Host-side database writing stays out of scope, and stays cheap: the tag is already written by the sync tool
   the user already runs.

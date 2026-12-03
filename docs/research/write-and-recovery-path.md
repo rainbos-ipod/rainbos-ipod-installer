@@ -4,7 +4,7 @@
 > Nothing in this file is a design decision. The firmware decisions built on it are in
 > [the RainbOS 4G firmware spec](../../docs/specs/rainbos-4g-firmware.md).
 > Installer decisions live in [architecture-installer.md](../architecture-installer.md).
-Ticket: [0006](../../issues/0006-write-and-recovery-how-a-patched-image-gets-onto-a-4g-mono-and-h.md).
+Ticket: [0006](../../issues/initial-research/0006-write-and-recovery-how-a-patched-image-gets-onto-a-4g-mono-and-h.md).
 Read-only. Evidence: `iPod5.5Firm`, Rockbox `ipodpatcher`, the dump.
 
 **No `aupd` needed.** A raw osos write plus recomputed directory `len` and `chksum` suffices: Rockbox's loader
@@ -62,7 +62,7 @@ mistake.
 
 ## Measured on the development player, 2026-12-03
 
-[Ticket 0032](../../issues/0032-installer-core-on-the-command-line-build-write-verify-restore.md) ran backup, a write
+[Ticket 0032](../../issues/initial-research/0032-installer-core-on-the-command-line-build-write-verify-restore.md) ran backup, a write
 of unmodified stock 3.1.1, and a restore through the installer's command line, and the player booted after each.
 
 - **USB identity** in disk mode: `05ac:1203`, product name `iPod`.
