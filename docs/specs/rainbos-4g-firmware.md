@@ -129,8 +129,10 @@ see [the TCmd findings](../research/tcmd-bytecode.md#side-finding-initialised-da
 - **Extension lists.** An extension shows a list through Apple's list screen `0x2610`, Artists', with its own
   title, rows and choose callback, from inside one of its extension functions. The core hooks two lookup methods
   of the browse object, `0x3300`, and answers the screen's title and row text from the extension while its list is
-  open; otherwise it passes them to Apple. Album Artists uses the same two hooks in its own mode, and the core
-  dispatches by mode. One extension list is on screen at a time. Chosen in
+  open; otherwise it passes them to Apple. One extension list is on screen at a time. The core does not have this
+  yet. Album Artists does not need it: it shows Apple's own Artists list over a table of its own, through hooks
+  of its own, as [ticket 0036](../../issues/initial-research/0036-album-artists-as-an-extension.md) describes.
+  Chosen in
   [ticket 0045](../../issues/initial-research/0045-apple-s-list-screens-how-rows-are-filled-and-how-an-extension-supplies-a-list.md),
   measured in [the list-screen findings](../research/apple-list-screens.md).
 - **Safe boot.** Holding a key combination at boot skips every extension. It is a requirement before any

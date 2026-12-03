@@ -138,6 +138,11 @@ so all 26 are **verified at the byte level**; the confidence column marks where 
 Artists level, A1 to A5, of which A1, A2, A3 and A5 are hook points and A4 is a data write. S9 and S10 are not on
 the Artists row path, and S16 stays a reference site for the albums level, so Album Artists counts 26 rows here
 plus those five.
+**Amended again 2026-12-03:** [ticket 0036](../../issues/initial-research/0036-album-artists-as-an-extension.md)
+built the feature on S2 and S18's first instruction, plus five sites outside this map: the resource lookup's exit
+`0x755d8`, A2 `0x6e60c`, the count read `0x71598`, A5's bounds check `0xc55b0`, and `0x4e0c8` in the browse keep
+test `0x4e028`, which is the filter that picks a chosen artist's albums. S1, S6, S7, S9 to S14, S17 and S19 to S23
+were not needed.
 
 ## The browse filter descriptor (shared by S12 and S13)
 

@@ -170,6 +170,14 @@ Two shapes fit. If album-artist names live in the artist pool `db+0xdc`, a table
 makes A2, A3 and A5 work unchanged, and only A1 and the compare in S12 need the album-artist field. If they live in
 a side structure, A3 answers rows from it, A4 sets the count, and A5 must be hooked to pass a name to the filter.
 
+**Amended 2026-12-03 by [ticket 0036](../../issues/initial-research/0036-album-artists-as-an-extension.md).** The
+feature took a third shape. It keeps album-artist names in the artist pool, as the first shape does, but leaves
+A1 and `db+0xa8c` alone and points Apple's reads of the table at a table of its own, at A2 (`0x6e60c`), the count
+in `0x7157c` (`0x71598`) and A5's bounds check (`0xc55b0`). The filter that picks the albums is not S12 but the
+browse keep test `0x4e028`, which compares the name in `manager+0x270` with each track's artist from `0x78604`,
+and the feature changes that one read, at `0x4e0c8`. The table and `+0x270` belong to the database manager, whose
+`+0xa70` is the database; this note's `db+0xa8c` and `db+0x270` mean the manager's.
+
 ## A list from an extension
 
 ### The stub (V)
