@@ -135,6 +135,8 @@ see [the TCmd findings](../research/tcmd-bytecode.md#side-finding-initialised-da
   measured in [the list-screen findings](../research/apple-list-screens.md).
 - **Safe boot.** Holding a key combination at boot skips every extension. It is a requirement before any
   extension ships, and the combination must not collide with the reset or disk-mode combinations.
+  The combination is Menu+Play, pressed a split second before the Apple logo shows and held until the menu
+  appears; pressed later, the player misses it. The user docs must give that timing.
 
 ## Building
 
