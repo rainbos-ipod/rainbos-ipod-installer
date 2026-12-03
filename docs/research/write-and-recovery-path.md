@@ -81,8 +81,10 @@ of unmodified stock 3.1.1, and a restore through the installer's command line, a
   the write had changed.
 - **Sector 0 of this disk** begins with an `MSDOS5.0` boot sector and still carries the partition table and the
   `55 aa` signature.
-- **Sector 0 does not always read in disk mode.** On some disk-mode entries macOS listed `disk5` with no
-  partitions, Finder offered to restore the iPod, and one read of sector 0 failed with `EIO`. A retry seconds later
+- **Current macOS treats a 4G in disk mode as needing a restore.** On some connections it listed the disk with no
+  partitions and Finder offered to restore the iPod. That is macOS's handling of the old disk mode, not a fault in
+  the player, and the installer does not depend on it: it reads the partition table itself. One read of sector 0
+  failed with `EIO` during such a connection, possibly while macOS was probing the disk, and a retry seconds later
   read the whole area cleanly. Never accept Finder's restore offer: it erases the disk.
 
 ### Apple's original layout, and the `aupd` move
