@@ -72,15 +72,51 @@ see [the TCmd findings](../research/tcmd-bytecode.md#side-finding-initialised-da
   The only thing that can break an extension is RainbOS changing, which is what the API version governs.
 - **Named hook sites.** Extensions attach to sites by name. Each site carries the instruction it expects, and the
   loader checks it before patching.
-- **The file.** Built as ELF, then packed into a small container holding code, data, a short relocation list, the
-  API version it was built for and the hooks it declares, so the loader applies a handful of relocations rather
-  than parsing ELF on the player. The container layout and the folder it lives in are settled when the loader is
-  built, in [ticket 0035](../../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
+- **The folder.** Extensions are `.rbx` files in `RainbOS\ext\` on the data volume. The loader loads every one
+  it finds there, in the order the directory lists them, and writes what it loaded or refused, and anything an
+  extension logs, to `RainbOS\load.txt`, on battery only, as the heap report is written.
+- **The file.** Built as ELF, then packed by `core/build_ext.py` into a container: a 48-byte header (magic
+  `RBX1`, API major and minor, image and `.bss` sizes, the offset of `rainbos_init`, hook and relocation counts,
+  the name), 36 bytes per hook (site name, address, the instruction expected there, handler offset), one word per
+  relocation, then the image. The builder finds relocations by linking twice at different bases and refuses any
+  word that moves other than as an address, and it compiles with long calls so that calls to Apple's fixed
+  addresses need none. It reads each site's expected instruction from the stock binary and refuses one that
+  depends on where it runs. The loader applies a handful of relocations rather than parsing ELF. A container holds
+  one Apple instruction per hook, so containers are built locally and never committed or published.
+- **When the loader runs.** At the database parse driver's hook, `0xd31b8`: the volume is mounted, it runs in the
+  interface task, the only task where Apple's file layer works, and it comes before the menus are drawn, so hooks
+  are in place before their sites first run. The safe-boot check is read there first, and when it is held the
+  loader loads nothing.
+- **Loading.** A container built for another API major, or a newer minor, is refused, and so is one where any
+  hook's site does not hold the instruction it expects, which also refuses a second extension hooking a site the
+  first already took. A refused extension changes nothing. Otherwise the loader puts the image, its `.bss` and one
+  trampoline per hook in a single heap block, relocates it, calls the extension's `rainbos_init` with the API
+  table, and then points each site at its trampoline.
+- **Patching code that is already running.** Each site is one aligned word, replaced by `b trampoline` in one
+  store after the trampoline is complete, so a task reaching the site runs either Apple's instruction or the
+  branch, and both run Apple's instruction. The trampoline saves the registers and flags, calls the handler with
+  a pointer to them, restores them, runs the site's instruction and returns after the site. Extensions are not
+  unloaded.
+- **Cache maintenance.** The core writes code and sites through the window at `0x10000000`, and code runs from
+  the alias at 0. Apple's flush at `0x6696c` sets the operation bit Rockbox uses to commit the cache, and Rockbox
+  does not rely on that to drop a stale line, so after writing, the core commits and then discards the cache as
+  Rockbox's `commit_discard_idcache` does on the PP502x: it marks every line's status valid at an unused address,
+  with interrupts off. The ARM7TDMI has one bus, so the cache is unified and there is no separate instruction
+  cache to invalidate. The emulator does not model the cache; the player proves it.
+- **The first API, 1.0.** `rainbos_init` gets a table holding the version, `log`, `register_function` and
+  `patch_word`; see [`sdk/rainbos.h`](../../../rainbos-4g/sdk/rainbos.h). `patch_word` replaces a word in Apple's
+  image only if it holds what the caller expects, the run-time form of the rule that every write states what it
+  expects. The symbol file is [`sdk/apple.ld`](../../../rainbos-4g/sdk/apple.ld), a linker script of names and
+  addresses: Apple's file, directory, memory and script-engine functions, and the named hook sites, the first
+  being `site_about_version`. Settled in
+  [ticket 0035](../../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
 - **Menu items run extension functions.** An extension gives a menu item behaviour in one way only: it registers
   a C function, the core assigns it a global ID from a block above Apple's last (`0x9e7`), and the item's action
-  word names that ID. One core hook at the script engine's global lookup builds a function object for a registered
-  ID each time it is looked up, as Apple does for its own functions, so Apple's own path calls the function with
-  the event as its argument. From there the function can call Apple's script functions by ID, which is how it
+  word names that ID. One core hook at the script engine's global lookup, `0x94b7c`, builds a function object for
+  a registered ID each time it is looked up, with `0x12e894`, the constructor Apple's lookup uses for its own
+  native functions, so Apple's own path calls the function with the event as its argument and releases the object
+  as it releases its own; the emulator showed no heap growth over 400 selections. A function's return value only
+  tells the engine whether the call failed, and a menu action ignores the difference. From there the function can call Apple's script functions by ID, which is how it
   opens Apple's screens. An extension function can stand anywhere Apple accepts a function, not only as a menu action.
   Extensions add functions, not classes: bytecode can't call members on an extension's objects. Chosen in
   [ticket 0044](../../issues/initial-research/0044-how-a-menu-item-runs-extension-code.md) over five alternatives, measured in
@@ -159,8 +195,9 @@ carries album artist on every track and the firmware discards it.
 
 ## What this spec does not answer
 
-- **When the loader runs, and how it hooks code that is already running.** Settled while building it, in
-  [ticket 0035](../../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
+- **Whether the cache maintenance is enough on the player.** The loader commits and discards the cache after
+  writing code, and works in the emulator, which has no cache. The player run of
+  [ticket 0035](../../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md) proves it.
 - **How much heap is free, and what fills it.** Measured in the emulator by
   [ticket 0033](../../issues/initial-research/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md), in
   [where the heap goes](../research/heap-at-run-time.md): the music read-ahead cache takes all but about 2 MiB after

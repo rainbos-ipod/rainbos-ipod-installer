@@ -11,6 +11,12 @@ not-found hook. Apple builds a new function object on every global lookup, so a 
 too, and a native global's C pointer at `+0x2c` has bit 0 set. The rows of the Artists list are answered by the
 browse object, not built along the on-select chain. Those passages are corrected below.
 
+**Amended again 2026-12-03** by ticket 0035, which ran the path through the core's loader
+([`research/0035-menu-function`](../../../rainbos-4g/research/0035-menu-function/)). An object from `0x12e948` alone
+can't be called; Apple's lookup builds its native functions with `0x12e894`, and the core does too. Those
+objects are released like Apple's, and a callback's return value only marks the call failed or not. Corrected in
+[Building native objects](#building-native-objects-i) and [the recommendation](#recommendation).
+
 Answers [ticket 0044](../../issues/initial-research/0044-how-a-menu-item-runs-extension-code.md). It builds on
 [the TCmd findings](tcmd-bytecode.md), and corrects one of them: the native function table's index rule.
 Coordinates are as there: image offset `0` is file offset `0x4600`, the code runs from the alias at `0`, and RAM
@@ -199,8 +205,15 @@ Apple's path reported success, the remaining handlers ran, and the player stayed
 `0x12e948(class record, …)` is Apple's constructor. It allocates `0x54` bytes for the function class, the size of
 the function object above, and `0x30` for other classes, then initialises the object through `0x12ae1c`, which
 finds the prototype by the class's tagged ID in the record's first halfword. `0x949d0` builds each native class
-object this way on first use, from the records at `0x1e10ec`. Not exercised: the experiments changed an existing
-function object.
+object this way on first use, from the records at `0x1e10ec`.
+
+**Amended 2026-12-03 (V):** ticket 0035 built a function object with `0x12e948(0x10393d60, 0, 0)` and set `+0x38`,
+`+0x44` and `+0x48`. It was never called: `+0x2c` and `+0x34` stay 0, and `0x9cf04` calls the function at `+0x2c`
+through `0x95778`, which reads `+0x34`. Apple's constructor for C functions is
+`0x12e894(parent, entry, nargs, flags, scope, tagged ID)`, which takes the same 0x54-byte block from the script
+engine's pool (`0x960e4`) and runs `0x12acd0`; with no parent that sets `+0x34` to the object and `+0x2c` to the
+object with bit 0 set. The native member lookup `0x94978` builds one per lookup this way, and so does the core's
+hook.
 
 A native class's members are not a table the object owns. The dispatcher finds them from the fixed descriptor
 base and the two fixed function tables, so an extension can't add a class with members without hooking the
@@ -279,6 +292,13 @@ option 6's activate hook and pending flag.
 
 **Before the core relies on it** (ticket 0035): check what a callback's zero return does, and whether the object
 the hook builds is released like Apple's. Ticket 0045 ran the hook and built objects from a template.
+
+**Amended 2026-12-03 (V):** ticket 0035 checked both in the emulator, with the hook building objects through
+`0x12e894`. Each selection of a menu item naming an extension function built its object in the same block, which
+was back on the engine's free list afterwards, and free heap stayed at 1,872,488 bytes over 400 selections. A
+callback's return value is the call's success: `0x12e168` returns it, `0x95778` reduces it to 0 or 1, and `0x9cf04`
+turns a failed call and a nil result alike into status 0. A zero return from a menu action therefore changed
+nothing. A zero return to bytecode was not checked.
 
 ## Corrections to earlier findings
 
