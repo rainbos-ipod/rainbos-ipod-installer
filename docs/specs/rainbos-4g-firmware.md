@@ -177,13 +177,14 @@ because measuring memory per track needs it whether or not the emulator works.
 
 ## Memory and library size
 
-Measured before anything is fixed. The firmware counts tracks in a word on the import path, and bounds a single
-database record at 256 KiB rather than the library at 65,536 tracks, so the practical limit is the heap, and
-nothing yet says what fills it. The first core work reports free heap after boot, after the library loads and
-during playback, and the cost per track. The leading candidate fix is the one RepriseOS made on the Classic in
-[pull request 101](https://github.com/RepriseOS/repriseos/pull/101), sizing the disk block cache by drive type,
-which matters here because the development player runs flash, but it is chosen only if the numbers point at the
-cache. The audiobook bug fixed in [pull request 62](https://github.com/RepriseOS/repriseos/pull/62) is not in
+The firmware counts tracks in a word on the import path, and bounds a single database record at 256 KiB rather
+than the library at 65,536 tracks, so the practical limit is the heap. The music read-ahead cache takes all of it
+but about 2 MiB ([where the heap goes](../research/heap-at-run-time.md)). The core sizes that cache by disk type, as
+RepriseOS does on the Classic in [pull request 101](https://github.com/RepriseOS/repriseos/pull/101): 8 MiB on
+flash, Apple's request on a hard disk, where the cache lets the drive spin down
+([ticket 0037](../../issues/initial-research/0037-the-first-memory-fix-chosen-from-the-heap-report.md)). The Now
+Playing list of the whole library, about 74 bytes a track, is the next limit, on hard disks above all
+([ticket 0056](../../issues/initial-research/0056-where-the-now-playing-list-s-bytes-go.md)). The audiobook bug fixed in [pull request 62](https://github.com/RepriseOS/repriseos/pull/62) is not in
 3.1.1, which never reads edit lists; audiobook length here is bounded instead by a media header limited to 32-bit
 durations, about 27 hours at 44.1 kHz, and chapter lists stop at 127. See
 [the audiobook findings](../research/mp4-audiobook-length.md).
