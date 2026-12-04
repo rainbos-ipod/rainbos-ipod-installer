@@ -169,7 +169,9 @@ Play from reset changes nothing else about the boot (V).
   before the parse driver runs, but the ATA device object at `*0x1041fb90` keeps the model at `+0x13` and the
   firmware revision at `+0x3b` (V). [Ticket 0037](../../issues/initial-research/0037-the-first-memory-fix-chosen-from-the-heap-report.md)
   asks for 32 blocks on flash: on 100 tracks the menus then have 18.4 MB free, and Shuffle Songs plays on 30,000
-  tracks with 5.6 MB left (V, in the emulator). On the development player, whose library is mostly ALAC, the same
-  32 blocks made most tracks skip without playing (V), so the core keeps Apple's request.
-  [Ticket 0057](../../issues/initial-research/0057-why-playback-fails-with-a-smaller-read-ahead-cache.md) asks why.
+  tracks with 5.6 MB left (V, in the emulator). On the development player the library plays with 32 blocks, but two
+  AAC files over 8 MiB restarted it, on battery and on external power, and play with Apple's cache (V). Its battery
+  shuts it down on spikes in draw, so the core keeps Apple's request until
+  [ticket 0057](../../issues/initial-research/0057-why-the-player-restarts-on-some-tracks-with-a-smaller-read-ahead-cache.md)
+  is tested on a sound battery.
   Seeking past the cached part of a large file returns the emulator to the main menu, on stock too.
