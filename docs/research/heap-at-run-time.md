@@ -162,13 +162,14 @@ Play from reset changes nothing else about the boot (V).
 - **How the cache behaves with real music.** The test files are one second long, so each block holds a whole
   file and the cache holds dozens of open files; real tracks of several megabytes span many blocks.
 - **What fails when Shuffle Songs runs out**, and whether playing from Songs fails the same way.
-- **Settled (2026-12-04): the cache's request on flash storage.** The request is `mov r2, #0x80` at `0x31cc8`,
+- **The cache's request on flash storage (2026-12-04).** The request is `mov r2, #0x80` at `0x31cc8`,
   and `0x49d40` stores the blocks it got at `+0xc` in the cache object, the first word of the parse driver's
   argument plus `0xb64` (V). Read-ahead takes `min(file remaining, cache capacity)` at `0x319a0`, with the capacity
   summed from the cache's free list by `0x6dab8`, so nothing assumes a block count (V). The IDENTIFY reply is freed
   before the parse driver runs, but the ATA device object at `*0x1041fb90` keeps the model at `+0x13` and the
   firmware revision at `+0x3b` (V). [Ticket 0037](../../issues/initial-research/0037-the-first-memory-fix-chosen-from-the-heap-report.md)
   asks for 32 blocks on flash: on 100 tracks the menus then have 18.4 MB free, and Shuffle Songs plays on 30,000
-  tracks with 5.6 MB left (V, in the emulator). Seeking past the cached part of a large file returns the emulator
-  to the main menu, on stock too, so a smaller cache makes that path more common; the player has to show whether
-  it is the emulator's.
+  tracks with 5.6 MB left (V, in the emulator). On the development player, whose library is mostly ALAC, the same
+  32 blocks made most tracks skip without playing (V), so the core keeps Apple's request.
+  [Ticket 0057](../../issues/initial-research/0057-why-playback-fails-with-a-smaller-read-ahead-cache.md) asks why.
+  Seeking past the cached part of a large file returns the emulator to the main menu, on stock too.

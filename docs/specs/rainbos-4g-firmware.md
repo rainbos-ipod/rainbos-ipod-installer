@@ -179,9 +179,11 @@ because measuring memory per track needs it whether or not the emulator works.
 
 The firmware counts tracks in a word on the import path, and bounds a single database record at 256 KiB rather
 than the library at 65,536 tracks, so the practical limit is the heap. The music read-ahead cache takes all of it
-but about 2 MiB ([where the heap goes](../research/heap-at-run-time.md)). The core sizes that cache by disk type, as
-RepriseOS does on the Classic in [pull request 101](https://github.com/RepriseOS/repriseos/pull/101): 8 MiB on
-flash, Apple's request on a hard disk, where the cache lets the drive spin down
+but about 2 MiB ([where the heap goes](../research/heap-at-run-time.md)). The plan is to size that cache by disk type, as
+RepriseOS does on the Classic in [pull request 101](https://github.com/RepriseOS/repriseos/pull/101), with Apple's
+request kept on a hard disk, where the cache lets the drive spin down. The core tells the two apart, but an 8 MiB
+cache on flash made the development player skip most of its ALAC tracks, so every disk keeps Apple's request until
+[ticket 0057](../../issues/initial-research/0057-why-playback-fails-with-a-smaller-read-ahead-cache.md) finds why
 ([ticket 0037](../../issues/initial-research/0037-the-first-memory-fix-chosen-from-the-heap-report.md)). The Now
 Playing list of the whole library, about 74 bytes a track, is the next limit, on hard disks above all
 ([ticket 0056](../../issues/initial-research/0056-where-the-now-playing-list-s-bytes-go.md)). The audiobook bug fixed in [pull request 62](https://github.com/RepriseOS/repriseos/pull/62) is not in
