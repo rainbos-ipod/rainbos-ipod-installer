@@ -26,3 +26,15 @@ max_osos_len = 0x390000
 [usb]
 vendor = 0x05ac
 product = 0x1203
+
+# Apple still serves both restore images; each holds that same binary. Checked 2026-12-05, see
+# docs/research/retailos-build-identity.md.
+[[stock_downloads]]
+label = "iPod 4th generation (mono)"
+url = "https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2691.20060912.ipDcw/iPod_4.3.1.1.ipsw"
+sha256 = "576e05def7800e28cfd9a28ec36518964ab7a356f3b035e3fc223b0816be9ed9"
+
+[[stock_downloads]]
+label = "iPod 4th generation (mono), Rev A"
+url = "https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2692.20060912.pODcW/iPod_10.3.1.1.ipsw"
+sha256 = "b526ccf1c99406ee5863e2aba47d9a550699bfcab72c32cc97ec70137310070f"

@@ -16,7 +16,7 @@ enum StockError {
 
 fn explain(e: StockError, model: &Model) -> String {
     let want = format!("the {} firmware binary for the {}, or the restore image that holds it", model.build, model.name);
-    match e {
+    let reason = match e {
         StockError::Unreadable(why) => format!("the firmware file could not be read: {why}"),
         StockError::RestoreImageWithoutFirmware => {
             format!("this restore image holds no firmware binary; expected {want}")
@@ -28,7 +28,12 @@ fn explain(e: StockError, model: &Model) -> String {
         StockError::OtherBuild { version: None } => {
             format!("this is iPod firmware, but not the supported build; expected {want}")
         }
+    };
+    if model.stock_downloads.is_empty() {
+        return reason;
     }
+    let links: Vec<String> = model.stock_downloads.iter().map(|d| format!("{} ({})", d.url, d.label)).collect();
+    format!("{reason}. Apple still serves it: {}", links.join(" or "))
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {

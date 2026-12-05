@@ -75,8 +75,10 @@ image with that binary inside it, which the application opens itself. Anything e
 explanation. The content hash is checked before anything else happens, and a hash that is not the supported build
 is a refusal, not a warning.
 
-The application never fetches firmware. Apple stopped serving these images years ago and what circulates is
-third-party, which is a reason to stay out of distribution as well as a reason never to commit an image anywhere.
+For a person without a copy, the application shows Apple's own download links for the supported build, which
+Apple still serves, and repeats them when it refuses a file. The person downloads the image and chooses it; the
+application doesn't download it itself or keep a copy, and nothing from Apple is committed anywhere. The links
+live in the model entry, so each model brings its own.
 
 The patch definitions come from the firmware repository, each carrying its own name and description, and reach
 the application as files it reads. By default a released patch set; a locally chosen directory overrides that for

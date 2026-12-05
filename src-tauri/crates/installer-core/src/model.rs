@@ -10,6 +10,15 @@ pub struct Usb {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct StockDownload {
+    /// Which players Apple published this file for, as a person would recognise them.
+    pub label: String,
+    pub url: String,
+    /// SHA-256 of the downloaded file itself, not of the firmware binary inside it.
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct Model {
     pub name: String,
     pub build: String,
@@ -17,6 +26,8 @@ pub struct Model {
     pub format: String,
     pub directory_version: u32,
     pub stock_sha256: String,
+    /// Apple's own downloads of a restore image holding the stock binary, for people who don't have one.
+    pub stock_downloads: Vec<StockDownload>,
     pub firmware_partition: usize,
     pub moved_aupd_offset: u32,
     pub max_osos_len: u32,

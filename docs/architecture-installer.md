@@ -115,10 +115,14 @@ This supersedes the position in [ticket 0013](../issues/initial-research/0013-th
 which refused a restore image. Making someone unpack an archive on the path where a wrong choice damages a
 player is friction the tool should absorb rather than hand over.
 
-The installer never fetches firmware itself. It uses a file the person chose. Apple stopped serving these images
-years ago and the copies that circulate are third-party, which is a reason to keep the tool out of the
-distribution business as well as a reason never to commit an image to a repository. See
-[build identity](research/retailos-build-identity.md).
+The installer doesn't distribute firmware or store it, but it tells a person who has no copy where to get one.
+Apple still serves the restore images for these players at fixed links (checked 2026-12-05, see
+[build identity](research/retailos-build-identity.md#obtaining-stock-images-b)). Each model entry lists them under
+`stock_downloads`, with a label naming the players each image is for and the SHA-256 of the image itself. The
+screen that asks for the stock firmware shows those links, and a refusal of the wrong file repeats them. The person
+downloads the image from Apple and chooses it. The installer then checks the firmware inside it against
+`stock_sha256` as for any other file, so a link that someday serves something else is refused like any wrong
+file. Nothing from Apple goes into a repository.
 
 For the 4G mono the supported build is RetailOS 3.1.1, the last one Apple released, `BuildID 0x03118000`, and
 the 4G mono's own update releases reached capacities through different updater files while shipping identical

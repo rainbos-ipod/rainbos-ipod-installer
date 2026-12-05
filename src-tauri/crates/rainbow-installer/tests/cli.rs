@@ -167,6 +167,13 @@ fn build_refuses_a_file_that_is_not_the_supported_firmware() {
     let r = cli(&dir, &["build", "--stock", s(&other), "--base", s(&backup), "--out", s(&dir.join("i.bin"))]);
     assert!(!r.ok);
     assert!(r.out.contains("this is not iPod firmware; expected the RetailOS 3.1.1 firmware binary"), "{}", r.out);
+    assert!(
+        r.out.contains(
+            "Apple still serves it: https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2691.20060912.ipDcw/iPod_4.3.1.1.ipsw"
+        ),
+        "{}",
+        r.out
+    );
 
     std::fs::write(&other, synthetic::stock()).unwrap();
     let r = cli(&dir, &["build", "--stock", s(&other), "--base", s(&backup), "--out", s(&dir.join("i.bin"))]);
