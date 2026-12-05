@@ -31,7 +31,8 @@ free there because the function pops `pc`.
    the core serving its string (V). A setting's label does, through the label view `0xcf744`, the row case at
    `0x7321c` and `0x77750` (V, traced on Shuffle). A setting's value text does, but its ID is chosen by code: the
    handler at `0x732d0` picks `0x27b6` for Off or `0x27b7` for Songs and looks it up from `0x73ddc` (V). A new
-   setting's values therefore need code that picks an ID; the provider can serve the strings. A list's row text
+   setting's values therefore need code that picks an ID; the provider can serve the strings. The core's API 1.2
+   does this with a value function ([Settings items](settings-items.md)). A list's row text
    does not resolve through it: rows are asked through the commander's `+0x68`
    ([apple-list-screens.md](apple-list-screens.md)).
 4. **The `+0x50` hook.** An extension list's title needs no `+0x50` hook: name a registered string in `0x1b848`

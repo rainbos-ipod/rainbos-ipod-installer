@@ -149,7 +149,7 @@ rewritten at 0xb3c bytes on save. What each offset means beyond the defaults abo
 | Add a Music menu item | **Yes for the item and its label**, by serving a replacement `Menu` `0x25ee`. Its action is a `TCmd` function ID; an existing ID gives a copy of an existing item. |
 | Make that item do something new | **Yes, with work.** No category operand exists to change. New bytecode patched into the loaded program, a repointed unused native member slot, or both; costs in [the TCmd findings](tcmd-bytecode.md#how-an-extension-gives-a-menu-item-behaviour). |
 | Add a setting | **Yes, in its own file**, through the file layer in [the run-time findings](osos-runtime-capabilities.md). Not by growing Apple's Preferences file. |
-| Show a setting in Settings | Same as a menu item: the item can be served, and its action needs bytecode or a native member. |
+| Show a setting in Settings | Same as a menu item: the item can be served, and its action needs bytecode or a native member. The core now adds Settings items whose value it answers; see [Settings items](settings-items.md). |
 
 ## Not settled
 
