@@ -60,6 +60,11 @@ $B write    --disk disk4 --image image.bin --backup backup.bin
 $B restore  --disk disk4 --backup backup.bin
 ```
 
+`iPod_4.3.1.1.ipsw` is Apple's stock 3.1.1 for the 4G mono, still downloadable from
+[Apple](https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2691.20060912.ipDcw/iPod_4.3.1.1.ipsw)
+(SHA-256 `576e05def7800e28cfd9a28ec36518964ab7a356f3b035e3fc223b0816be9ed9`). The Rev A link and the
+fallback mirror are in [RetailOS build identity](docs/research/retailos-build-identity.md#obtaining-stock-images-b).
+
 `cargo test` runs everything that needs no Apple files. Set `RAINBOW_STOCK` to `Firmware-4.3.1.1` and
 `RAINBOW_AREA` to a captured firmware area to add the test that builds from them and rehearses a write and a
 restore on a copy.

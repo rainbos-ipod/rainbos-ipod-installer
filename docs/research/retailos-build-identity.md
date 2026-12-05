@@ -178,15 +178,26 @@ the whole investigation: one 4.6 MB download and three Python passes.
 
 ## Obtaining stock images (b)
 
-* **Apple: no.** `updates1.apple.com` / `firmware-mlbb004.updates1.apple.com` still resolve but answer
-  nothing; `appldnld.apple.com` and `downloads.apple.com` path guesses all fail. The archive's own
-  README records the reason — IPSWs "were only available online during their life cycle, with no
-  ability to retroactively download older IPSW's."
+* **Apple: yes, at exact paths (corrected 2026-12-05).** Apple still serves the IPSWs, but only at
+  bundle paths with a random suffix that can't be guessed; this note's first pass guessed paths on
+  `appldnld.apple.com` and `downloads.apple.com` and found nothing. ipod-enhanced and Pixo Plus publish
+  the paths ([other PortalPlayer projects](other-portalplayer-projects.md#stock-firmware-from-apple)).
+  On 2026-12-05 all four answered 200, and `iPod_4.3.1.1.ipsw` downloaded from Apple hashed the same as
+  our archive copy. The SHA-256 values below match the archive copies too:
+
+  | IPSW | Model | Bytes | SHA-256 |
+  | --- | --- | ---: | --- |
+  | [`iPod_4.3.1.1.ipsw`](https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2691.20060912.ipDcw/iPod_4.3.1.1.ipsw) | 4G mono, 3.1.1 | 2,952,848 | `576e05def7800e28cfd9a28ec36518964ab7a356f3b035e3fc223b0816be9ed9` |
+  | [`iPod_10.3.1.1.ipsw`](https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2692.20060912.pODcW/iPod_10.3.1.1.ipsw) | 4G mono Rev A, 3.1.1 | 2,952,859 | `b526ccf1c99406ee5863e2aba47d9a550699bfcab72c32cc97ec70137310070f` |
+
+  `updates1.apple.com` and `firmware-mlbb004.updates1.apple.com` still resolve but answer nothing. The
+  archive's README says IPSWs "were only available online during their life cycle", which these links
+  show is not true of every one.
 * **ipsw.me: no.** `api.ipsw.me/v4/devices` carries only iPod *touch* identifiers (`iPod1,1` …
   `iPod9,1`); its legacy `v3/firmwares.json` (9.6 MB) contains zero `iPod_<fid>.<ver>.ipsw` or
   `Firmware-*` entries. `ipsw.dev` catalogues only iPhone/iPad/Mac/AppleTV/Vision/HomePod.
   `ipsw.guide` does not resolve from here. None of the modern IPSW mirrors index PortalPlayer RetailOS.
-* **Working mirror — Internet Archive item [`ipoddities_firmware_archive`](https://archive.org/details/ipoddities_firmware_archive)**,
+* **Fallback mirror — Internet Archive item [`ipoddities_firmware_archive`](https://archive.org/details/ipoddities_firmware_archive)**,
   "the official iPoddities firmware archive", 172 files, live and verified this session:
 
   ```

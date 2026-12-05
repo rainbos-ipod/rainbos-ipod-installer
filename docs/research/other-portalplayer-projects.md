@@ -15,6 +15,22 @@ Marks: **V** we checked it against our image, code or notes; **R** reported by t
 by us. Every address is an osos offset unless the text says otherwise. Pixo Plus addresses are for the mini and are
 given only to show what to look for.
 
+## Stock firmware from Apple
+
+Both projects link Apple's own downloads, which still work (V: all four answered 200 on 2026-12-05, and
+`iPod_4.3.1.1.ipsw` from Apple hashed the same as our archive.org copy). The paths have random suffixes, which is
+why our guesses at them failed ([RetailOS build identity](retailos-build-identity.md#obtaining-stock-images-b)).
+
+| IPSW | Model | SHA-256 |
+| --- | --- | --- |
+| [`iPod_4.3.1.1.ipsw`](https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2691.20060912.ipDcw/iPod_4.3.1.1.ipsw) | 4G mono, 3.1.1 | `576e05def7800e28cfd9a28ec36518964ab7a356f3b035e3fc223b0816be9ed9` (V) |
+| [`iPod_10.3.1.1.ipsw`](https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2692.20060912.pODcW/iPod_10.3.1.1.ipsw) | 4G mono Rev A, 3.1.1 | `b526ccf1c99406ee5863e2aba47d9a550699bfcab72c32cc97ec70137310070f` (V) |
+| [`iPod_25.1.3.ipsw`](https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2967.20080313.Cnvkg/iPod_25.1.3.ipsw) | 5.5G, 1.3 | `840b2480ad5b692c098cb772c3d2bf8f58bf37557788782b596ac01c27ecdc32` (R) |
+| [`iPod_7.1.4.1.ipsw`](https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2690.20060912.PdMin/iPod_7.1.4.1.ipsw) | mini 2G, 1.4.1 | `8811a6c77cd478c1051c1a3de0aef26b2f341abdd76ae040a046c49d6a949ae9` (R) |
+
+This lets the installer fetch the stock image itself and check it by hash, so users don't have to find one, and the
+same works for each model it adds.
+
 ## How they build, and how it compares to ours
 
 - **Code goes after osos, like ours (V).** ipod-enhanced links its gapless code at `0x356f10`, with `.bss` at
@@ -152,3 +168,4 @@ restarts, but it marks the read-ahead path as one to watch.
 4. Take Apple's LCD mutex in any core or extension code that draws outside Apple's task.
 5. Weigh an IPSW output in the installer next to the direct partition write, and a Rev A model entry that reuses the
    4G payload.
+6. Let the installer download the stock IPSW from Apple and check its SHA-256, instead of asking the user for one.
