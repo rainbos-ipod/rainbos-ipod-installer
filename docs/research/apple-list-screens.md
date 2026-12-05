@@ -235,8 +235,8 @@ could otherwise supply rows in three ways, each worse: serve new `View` resource
 to its own commander (needs the resource chain at boot, and a change to `View` `0x250d`); write its own commander
 into a built screen (changing Apple's objects); or rebuild a `Menu`, which is built at boot. The count needs no
 hook because the browse commander reads it from `browse+0x150c`. A title of its own needs `+0x50`, or a string
-provider in the resource chain answering `'Str '` for commander `0x80`, which [ticket 0034's findings](menus-strings-settings.md)
-describe but nobody has built.
+provider answering `'Str '`, which [ticket 0034's findings](menus-strings-settings.md) describe. The core now has
+one ([strings and menu items](strings-and-menu-items.md)), so a title needs no hook.
 
 ## Proposal
 

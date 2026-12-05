@@ -23,11 +23,13 @@ What that means for an extension:
 
 - **A string** is a new `Str ` resource. An extension adds one by answering lookups for its own IDs, either by
   hooking `0x75584` or by linking its own resource file into the chain. Translations are more resources with the
-  same ID. No code change is needed to display it.
+  same ID. No code change is needed to display it. The core now does this for every extension at the lookup's
+  exit; see [the strings and menu items findings](strings-and-menu-items.md).
 - **A menu entry** is a new item in a `Menu` resource, served the same way: for Album Artists, a replacement for
   Music menu `0x25ee` with a ninth item. Its action is a `TCmd` function ID. Artists and Composers differ by which
   native member their bytecode calls, not by an operand, so a new item needs new bytecode, a native hook, or both;
-  see [the TCmd findings](tcmd-bytecode.md).
+  see [the TCmd findings](tcmd-bytecode.md). The core now builds such copies from extensions' item edits, and an
+  extension function can be the action ([ticket 0035](../../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md)).
 - **A setting** belongs in the extension's own file. Apple's Preferences file has a fixed layout, is read up to
   0xb3c bytes and written back at exactly 0xb3c bytes, so anything appended is dropped on the next save.
 
