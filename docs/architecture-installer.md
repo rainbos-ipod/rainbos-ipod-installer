@@ -133,6 +133,12 @@ firmware, so there is one build to support and not several.
 Ruled with the product owner on 2026-11-27 in
 [ticket 0017](../issues/initial-research/0017-shell-workflow-the-screens-and-state-machine-for-a-device-that-n.md).
 
+**How it looks was chosen by prototype on 2026-12-05.** A large 4G sits in the middle of a dark window, and its own
+screen shows each step, a preview of each feature's menu item, and the progress of the write. Step dashes sit in
+the header and features are a compact checklist beside the iPod. The product owner chose it over a wizard, a
+one-page checklist and a conversation; the prototype is on branch `prototype/installer-ui`, and
+[ticket 0058](../issues/installer-app/0058-the-app-shell-with-the-chosen-design-on-a-mock-player.md) describes it.
+
 **A player we cannot make sense of gets named, not shrugged at.** The screen says what the player reported about
 itself and which model we support, and offers to save what the installer found. A layout we have not seen on the
 one player we have measured is the only way the second model ever gets supported, and the person holding the
