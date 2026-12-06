@@ -33,6 +33,18 @@ spike. Firmware build work, patch tooling and analysis scripts go there; the ins
 glossary and the measurements from the device stay here. Neither repository ever holds Apple firmware, a dump of
 a player, or an image built from one, which is why dumps and stock images live in `~/ipod-research/`.
 
+**The seam, as built.** Added 2026-12-06 in
+[ticket 0058](../issues/installer-app/0058-the-app-shell-with-the-chosen-design-on-a-mock-player.md). The screens call
+the back end only through the `Backend` interface in `src/backend/seam.ts`, one typed function per command:
+`supportedModel`, `watchPlayer`, `findStock`, `chooseStockFile`, `checkStock`, `openLink`, `readRelease`,
+`readInstalled`, `install`, `findUnfinished` and `restoreBackup`. Each is a Tauri command of the same name in snake
+case in the `app` crate, and `watchPlayer`, `install` and `restoreBackup` stream over a Tauri channel. The flow in
+`src/flow/installer.ts` holds no React and is tested through the seam with the mock's scenarios. Development builds
+put the mock in `src/dev/` behind every command, and inside the Tauri window a "real commands where built" choice
+uses the Rust command for each one listed in `BUILT` in `src/backend/tauri.ts` and the mock for the rest. That list
+is how a ticket swaps one command from mock to real. A release build calls only the Rust commands, and holds neither
+the mock nor its switch, which `npm run check-release` checks.
+
 Layout is in [the README](../README.md). The parts that matter to the architecture: the injector and the firmware
 format are Rust crates inside `src-tauri/`, model entries are data files compiled in, and patch definitions are owned by
 [`rainbos-4g`](../../rainbos-4g), where the firmware work happens, and reach this application as files it reads

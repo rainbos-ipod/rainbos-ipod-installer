@@ -34,8 +34,8 @@ Paths marked *planned* do not exist yet; they are where the named work goes when
 | `docs/specs/` | Output of the spec-assembly ticket, one file per target. |
 | `tools/` | The device probe and other one-off analysis. |
 | `docs/adr/` | *Planned.* Starts when a decision must be dated and immutable rather than edited in place. |
-| `src/` | *Planned.* Tauri interface. |
-| `src-tauri/` | Rust workspace. `firmware-format` parses and assembles firmware areas, `injector` moves bytes (files, and raw disks through `authopen`), `installer-core` holds model entries, input checks, patch files, the build, backups and the intent record, `album-art` converts the pictures embedded in a player's music into the album-art extension's `covers.bin`, and `rainbow-installer` is the command line. Model entries are data files compiled in. |
+| `src/` | The app's screens, in React and TypeScript. `backend/seam.ts` is the one seam of named commands they call, `flow/` moves the window from step to step, `ui/` draws it, and `dev/` holds the mock player and its scenario switch, which only development builds include. `package.json`, `vite.config.ts` and `index.html` at the top level build it. |
+| `src-tauri/` | Rust workspace. `firmware-format` parses and assembles firmware areas, `injector` moves bytes (files, and raw disks through `authopen`), `installer-core` holds model entries, input checks, patch files, the build, backups and the intent record, `album-art` converts the pictures embedded in a player's music into the album-art extension's `covers.bin`, `rainbow-installer` is the command line, and `app` is the Tauri app, whose commands answer the seam in `src/backend/seam.ts`. Model entries are data files compiled in. |
 
 Patch definitions are not kept here. They belong to [../rainbos-4g](../rainbos-4g), which owns the firmware
 work, and reach the installer as files it reads, so this repository holds no catalogue that could disagree with
@@ -43,9 +43,24 @@ what ships. Firmware build work for the 4G mono lives there too. Captured firmwa
 images live outside both repositories, in `~/ipod-research/`, because they are Apple's copyrighted work and
 contain one person's device data.
 
+## The app
+
+The app is being built in [installer-app tickets](issues/installer-app/), starting from
+[0058](issues/installer-app/0058-the-app-shell-with-the-chosen-design-on-a-mock-player.md): every screen of the chosen
+design, driven by a mock player until each command turns real.
+
+```sh
+npm install
+npm run dev            # the Tauri window, with the mock player and its scenario switch
+npm run web            # the same in a browser, at http://localhost:1420/?scenario=fresh-found
+npm test               # the flow, driven through the seam by the mock's scenarios
+npm run check-release  # builds the release front end and fails if the mock is in it
+npx tauri build        # the release app, which calls only the real commands
+```
+
 ## The command line
 
-Until the interface exists, `rainbow-installer` backs up, builds, writes and restores a firmware area, against a
+Until the app can install, `rainbow-installer` backs up, builds, writes and restores a firmware area, against a
 player in disk mode (`--disk diskN`) or a file that holds a firmware area (`--file area.bin`). Run it with no
 arguments for usage. When a 4G connects in disk mode, Finder says it needs to be restored: dismiss that dialog
 without restoring before running a command, because the disk does not read reliably while it is open.
