@@ -37,8 +37,10 @@ a player, or an image built from one, which is why dumps and stock images live i
 [ticket 0058](../issues/installer-app/0058-the-app-shell-with-the-chosen-design-on-a-mock-player.md). The screens call
 the back end only through the `Backend` interface in `src/backend/seam.ts`, one typed function per command:
 `supportedModel`, `watchPlayer`, `findStock`, `chooseStockFile`, `checkStock`, `openLink`, `readRelease`,
-`readInstalled`, `install`, `findUnfinished` and `restoreBackup`. Each is a Tauri command of the same name in snake
-case in the `app` crate, and `watchPlayer`, `install` and `restoreBackup` stream over a Tauri channel. The flow in
+`readInstalled`, `install`, `findUnfinished`, `restoreBackup` and `watchDrops`. Each is a Tauri command of the same
+name in snake case in the `app` crate, and `watchPlayer`, `install` and `restoreBackup` stream over a Tauri channel.
+`watchDrops`, added in [ticket 0060](../issues/installer-app/0060-get-apple-s-software.md), is the exception: it
+listens to Tauri's own drop event, the only place a dropped file's path is known. The flow in
 `src/flow/installer.ts` holds no React and is tested through the seam with the mock's scenarios. Development builds
 put the mock in `src/dev/` behind every command, and inside the Tauri window a "real commands where built" choice
 uses the Rust command for each one listed in `BUILT` in `src/backend/tauri.ts` and the mock for the rest. That list
@@ -135,6 +137,15 @@ screen that asks for the stock firmware shows those links, and a refusal of the 
 downloads the image from Apple and chooses it. The installer then checks the firmware inside it against
 `stock_sha256` as for any other file, so a link that someday serves something else is refused like any wrong
 file. Nothing from Apple goes into a repository.
+
+**The app asks for as little as it can.** Added 2026-12-06 in
+[ticket 0060](../issues/installer-app/0060-get-apple-s-software.md). It looks in Downloads for a file named as one
+of the model entry's restore images, allowing for the " (1)" a browser adds, and offers the first that passes the
+check with one button. Otherwise it offers to open Apple's link, a file dialog, and dropping the file on the window.
+A refusal names the file, says what it was, and names the restore images to look for. The app remembers only the
+accepted file's path, in `stock.json` in its configuration folder, and checks the file again on every run; a moved
+or changed file is asked for again. A file over 64 MiB is refused without being read, and the app opens only the
+model entry's own links.
 
 For the 4G mono the supported build is RetailOS 3.1.1, the last one Apple released, `BuildID 0x03118000`, and
 the 4G mono's own update releases reached capacities through different updater files while shipping identical
