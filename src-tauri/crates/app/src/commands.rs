@@ -5,7 +5,9 @@ use installer_core::attached::{MacDisk, MacOs};
 use installer_core::install::{self, Installed};
 use installer_core::intent;
 use installer_core::model::Model;
+use installer_core::recover::{self, Restored};
 use installer_core::release::{self, Release};
+use installer_core::store;
 use installer_core::watch::{Report, UsbDisk, Watcher};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -272,15 +274,18 @@ pub async fn install(request: InstallRequest, on_progress: Channel<Progress>, wa
         .map_err(|e| e.to_string())
 }
 
+/// The attached player's report and disk, when it is the player `id` names.
+fn attached(shared: &Mutex<Subscribers>, id: &str) -> Result<(Report, UsbDisk), String> {
+    let s = shared.lock().expect("the watchers' lock");
+    match (s.current.clone().filter(|r| r.player.id == id), s.disk.clone()) {
+        (Some(report), Some(disk)) => Ok((report, disk)),
+        _ => Err("Your iPod isn't connected any more. Nothing was written to it.".into()),
+    }
+}
+
 fn install_now(request: &InstallRequest, on_progress: &Channel<Progress>, shared: &Mutex<Subscribers>) -> Result<(), String> {
     let model = Model::ipod_4g_mono();
-    let (report, disk) = {
-        let s = shared.lock().expect("the watchers' lock");
-        (s.current.clone(), s.disk.clone())
-    };
-    let (Some(report), Some(disk)) = (report.filter(|r| r.player.id == request.player_id), disk) else {
-        return Err("Your iPod isn't connected any more. Nothing was written to it.".into());
-    };
+    let (report, disk) = attached(shared, &request.player_id)?;
     let stock = stock::load(Path::new(&request.stock_path), &model)?;
     let release = release::read(&release_dir()?).map_err(|e| e.to_string())?;
     let req = install::Request {
@@ -300,6 +305,62 @@ fn install_now(request: &InstallRequest, on_progress: &Channel<Progress>, shared
         eprintln!("album art was not made: {why}");
     }
     shared.lock().expect("the watchers' lock").publish(Some(after_install(report, &done)));
+    Ok(())
+}
+
+/// The seam's `Unfinished`.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnfinishedView {
+    /// When the write began, in ISO 8601.
+    pub started_at: String,
+}
+
+/// The intent record's unfinished install for this player, or none. Another player's unfinished install is never
+/// offered here, since its backup is not this player's software.
+#[tauri::command]
+pub async fn find_unfinished(player_id: String) -> Option<UnfinishedView> {
+    recover::unfinished(&intent::state_dir(), &player_id).map(|u| UnfinishedView { started_at: store::iso8601(u.started_at_unix) })
+}
+
+/// The player as it is after a restore: as the backup has it, judged as the watcher judges a player.
+fn after_restore(mut report: Report, done: &Restored) -> Report {
+    match &done.firmware {
+        Ok(f) => {
+            report.player.rockbox = f.rockbox;
+            report.player.rainbos =
+                (!f.stock_osos && !f.rockbox).then(|| done.version.clone().unwrap_or_else(|| "unknown".into()));
+            report.refusal = None;
+        }
+        Err(r) => report.refusal = Some(r.clone()),
+    }
+    report.reading = false;
+    report
+}
+
+/// Writes the attached player's saved backup back, the one its unfinished install started from, streaming progress,
+/// then reports the player as it is now to every window that watches. The write asks macOS for permission first.
+#[tauri::command]
+pub async fn restore_backup(player_id: String, on_progress: Channel<Progress>, watchers: State<'_, Watchers>) -> Result<Outcome, String> {
+    let shared = Arc::clone(&watchers.0);
+    tauri::async_runtime::spawn_blocking(move || Outcome::from(restore_now(&player_id, &on_progress, &shared)))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn restore_now(player_id: &str, on_progress: &Channel<Progress>, shared: &Mutex<Subscribers>) -> Result<(), String> {
+    let model = Model::ipod_4g_mono();
+    let (report, disk) = attached(shared, player_id)?;
+    let steps: Vec<String> = recover::STEPS.iter().map(|s| s.to_string()).collect();
+    let mut progress = |done| {
+        let _ = on_progress.send(Progress { steps: steps.clone(), done });
+    };
+    let mut mac = MacDisk::new(&disk.bsd, model.clone());
+    let done = recover::run(&mut mac, &model, &intent::state_dir(), player_id, &mut progress)?;
+    if let Some(why) = &done.tidy_problem {
+        eprintln!("the music volume's temporary files were not deleted: {why}");
+    }
+    shared.lock().expect("the watchers' lock").publish(Some(after_restore(report, &done)));
     Ok(())
 }
 
@@ -395,5 +456,38 @@ mod tests {
         let after = after_install(before.clone(), &done);
         assert_eq!((after.player.rainbos.as_deref(), after.player.rockbox), (Some("0.2"), false));
         assert_eq!(after.player.name, before.player.name);
+    }
+
+    #[test]
+    fn a_restore_reports_the_player_as_its_backup_has_it() {
+        let half_written = Report {
+            player: installer_core::watch::Player {
+                id: "ipod-0a1b".into(),
+                name: "Kim's iPod".into(),
+                model: "iPod".into(),
+                capacity: "20 GB".into(),
+                software: "3.1.1".into(),
+                rainbos: None,
+                rockbox: false,
+            },
+            refusal: Some(installer_core::recognise::Refusal::UnexpectedLayout { detail: "no directory".into() }),
+            reading: false,
+        };
+        let firmware = |rockbox, stock_osos| Ok(installer_core::recognise::Firmware { rockbox, stock_osos });
+        let restored = |firmware, version: Option<&str>| Restored {
+            backup: PathBuf::from("b.bin"),
+            firmware,
+            version: version.map(String::from),
+            tidy_problem: None,
+        };
+
+        let rockbox = after_restore(half_written.clone(), &restored(firmware(true, false), Some("0.2")));
+        assert_eq!((rockbox.refusal, rockbox.player.rockbox, rockbox.player.rainbos), (None, true, None));
+        let rainbos = after_restore(half_written.clone(), &restored(firmware(false, false), Some("0.2")));
+        assert_eq!(rainbos.player.rainbos.as_deref(), Some("0.2"));
+        assert_eq!(
+            serde_json::to_value(UnfinishedView { started_at: store::iso8601(0) }).unwrap(),
+            json!({"startedAt": "1970-01-01T00:00:00Z"})
+        );
     }
 }

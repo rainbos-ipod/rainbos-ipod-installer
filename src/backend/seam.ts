@@ -39,8 +39,11 @@ export type Refusal =
  */
 export type PlayerReport = { player: Player; refusal: Refusal | null; reading?: boolean };
 
-/** An unfinished install that the intent record remembers for this player. */
-export type Unfinished = { startedAt: string };
+/** An unfinished install or restore that the intent record remembers for this player. */
+export type Unfinished = {
+  /** When the write began, in ISO 8601. */
+  startedAt: string;
+};
 
 export type StockFile = {
   path: string;
@@ -114,9 +117,13 @@ export interface Backend {
    * resolves ok, `watchPlayer` reports the player again with RainbOS at the release's version.
    */
   install(request: InstallRequest, onProgress: (p: Progress) => void): Promise<Outcome>;
-  /** The intent record's unfinished install for this player, or null. Ticket 0063. */
+  /** The intent record's unfinished install for this player, or null; another player's is never offered. Ticket 0063. */
   findUnfinished(playerId: string): Promise<Unfinished | null>;
-  /** Writes this player's saved backup back, asking for write access first. Ticket 0063. */
+  /**
+   * Writes back the backup this player's unfinished install started from, asking for write access first, and
+   * deletes the temporary files an interrupted copy left on the music volume. Ticket 0063. Before it resolves ok,
+   * `watchPlayer` reports the player again as the backup has it.
+   */
   restoreBackup(playerId: string, onProgress: (p: Progress) => void): Promise<Outcome>;
 }
 

@@ -1,6 +1,6 @@
 // The installer's flow: which step the window is on and what it knows, moved along by the person's choices and
 // by what the back end reports. It talks to the back end only through the seam, and knows nothing of React.
-import type { Backend, Player, PlayerReport, Progress, Refusal, Release, StockFile, SupportedModel } from "../backend/seam";
+import type { Backend, Player, PlayerReport, Progress, Refusal, Release, StockFile, SupportedModel, Unfinished } from "../backend/seam";
 
 export type Phase =
   | "waiting" // nothing plugged in
@@ -44,6 +44,10 @@ export type State = {
   /** Extensions the player should have after the install. */
   chosen: string[];
   progress: Progress | null;
+  /** The unfinished install the intent record remembers for this player. */
+  unfinished: Unfinished | null;
+  /** The person chose to put the saved copy back and is asked to confirm. */
+  confirmingRestore: boolean;
   restoring: boolean;
   /** True when the last thing done was putting a saved copy back. */
   restored: boolean;
@@ -60,6 +64,8 @@ const initial: State = {
   installed: [],
   chosen: [],
   progress: null,
+  unfinished: null,
+  confirmingRestore: false,
   restoring: false,
   restored: false,
   problem: null,
@@ -85,12 +91,16 @@ export function createInstaller(backend: Backend) {
     const { player, refusal } = report;
     const fresh = { ...initial, model: state.model };
     if (report.reading) return set({ ...fresh, phase: "reading", player });
+    // A half-written firmware area can read as a refusal, so an unfinished install is looked for first. Only a
+    // model we don't support, or a player that couldn't be read, is refused without asking.
+    if (refusal?.kind === "unsupported-model" || refusal?.kind === "unreadable")
+      return set({ ...fresh, phase: "refused", player, refusal });
+    const unfinished = await backend.findUnfinished(player.id);
+    if (gen !== generation) return;
+    if (unfinished) return set({ ...fresh, phase: "interrupted", player, unfinished });
     if (refusal) return set({ ...fresh, phase: "refused", player, refusal });
     if (player.rockbox && !replaceRockbox) return set({ ...fresh, phase: "rockbox", player });
     set({ ...fresh, player });
-    const unfinished = await backend.findUnfinished(player.id);
-    if (gen !== generation) return;
-    if (unfinished) return set({ phase: "interrupted" });
     const [stock, release, installed] = await Promise.all([
       backend.findStock(),
       backend.readRelease(),
@@ -139,8 +149,8 @@ export function createInstaller(backend: Backend) {
   async function run(work: (onProgress: (p: Progress) => void) => Promise<{ ok: true } | { ok: false; message: string }>, done: Partial<State>) {
     try {
       const outcome = await work((progress) => set({ progress }));
-      if (outcome.ok) set({ phase: "done", restoring: false, ...done });
-      else set({ phase: "failed", problem: outcome.message, restoring: false });
+      if (outcome.ok) set({ phase: "done", restoring: false, confirmingRestore: false, ...done });
+      else set({ phase: "failed", problem: outcome.message, restoring: false, confirmingRestore: false });
     } catch (e) {
       fail(e);
     }
@@ -187,7 +197,8 @@ export function createInstaller(backend: Backend) {
       if (state.phase === "firmware" && state.stock.kind === "ok") set({ phase: "features" });
     },
     back() {
-      if (state.phase === "features") set({ phase: "firmware" });
+      if (state.phase === "interrupted" && !state.restoring) set({ confirmingRestore: false });
+      else if (state.phase === "features") set({ phase: "firmware" });
       else if (state.phase === "confirm") set({ phase: "features" });
     },
     toggle(id: string) {
@@ -213,9 +224,14 @@ export function createInstaller(backend: Backend) {
       const request = { playerId: player.id, stockPath: stock.file.path, extensions: chosen, removeRockbox: player.rockbox };
       void run((p) => backend.install(request, p), { restored: false });
     },
+    /** From the Unfinished screen: ask the person to confirm putting the saved copy back. */
+    askRestore() {
+      if (state.phase === "interrupted") set({ confirmingRestore: true });
+    },
+    /** Once confirmed: write the saved copy back. */
     restore() {
       const { player, phase } = state;
-      if (phase !== "interrupted" || !player || state.restoring) return;
+      if (phase !== "interrupted" || !player || !state.confirmingRestore || state.restoring) return;
       set({ restoring: true, progress: null });
       void run((p) => backend.restoreBackup(player.id, p), { restored: true });
     },

@@ -396,6 +396,19 @@ the backup with the same injector, the same ordering and the same reread as any 
 at the matching backup. This is the same recovery every iPod with broken firmware has always used, so the
 project does not test it by interrupting writes on purpose.
 
+**How the app recovers**, built in
+[ticket 0063](../issues/installer-app/0063-recover-an-interrupted-install.md). `installer-core`'s `recover` module
+does it. `findUnfinished` answers only when the intent record's target is the attached player's device id, so
+another player is never offered that backup; when the write began is the record's modification time. Because a
+half-written firmware area can read as an earlier build or an unexpected layout, the flow asks `findUnfinished`
+before showing any refusal other than an unsupported model or an unreadable disk, and before the Rockbox question.
+The Unfinished screen's button asks for confirmation, and `restoreBackup` then writes back the backup the intent
+record names, which is the one taken just before the write began, after checking it against its sidecar and the
+hash in the intent record. The write goes through `ops::restore` with the intent record set, so a restore that
+stops part way is offered again. It then mounts the music volume and deletes the `.tmp` files under `RainbOS/`, as
+RepriseOS v0.5.0 cleans up abandoned uploads; the extensions are left alone, since the install copies them only
+after the firmware write. The player is then reported as the backup has it.
+
 Apple's restore through iTunes or Finder is the last resort. It wipes the disk and the music with it, and
 [write and recovery](research/write-and-recovery-path.md) records that it may need a period Mac or legacy iTunes.
 The confirmation screen says both before the first write. The product owner's position is that nobody patches

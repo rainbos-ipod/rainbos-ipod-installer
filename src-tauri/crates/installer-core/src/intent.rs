@@ -48,6 +48,12 @@ pub fn pending(state_dir: &Path) -> Option<String> {
     })
 }
 
+/// The intent record, or `None` when there is none or it can't be read.
+pub fn read(state_dir: &Path) -> Option<Intent> {
+    let text = std::fs::read_to_string(path(state_dir)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
 pub fn begin(state_dir: &Path, intent: &Intent) -> Result<(), String> {
     let path = path(state_dir);
     std::fs::create_dir_all(state_dir).map_err(|e| format!("{}: {e}", state_dir.display()))?;

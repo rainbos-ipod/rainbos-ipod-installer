@@ -95,6 +95,16 @@ describe("what the iPod and caption say about the player", () => {
     );
   });
 
+  it("says when the unfinished install started, asks before putting it back, and says it is back as it was", () => {
+    const unfinished = { startedAt: "2026-12-05T12:00:00Z" };
+    const offer = screenFor(at({ phase: "interrupted", unfinished }), null);
+    expect(offer.title).toBe("Unfinished");
+    expect(offer.caption).toMatch(/5 December.*stopped part way/);
+    const confirm = screenFor(at({ phase: "interrupted", unfinished, confirmingRestore: true }), null);
+    expect(confirm.caption).toMatch(/music stays.*password/i);
+    expect(screenFor(at({ phase: "done", restored: true }), null).caption).toMatch(/^Back as it was/);
+  });
+
   it("says what replacing Rockbox's loader costs", () => {
     expect(screenFor(at({ phase: "rockbox", player: { ...player, rockbox: true } }), null).caption).toMatch(/Rockbox/);
   });
