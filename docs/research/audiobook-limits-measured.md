@@ -197,6 +197,21 @@ be how the buffered file handles the last part of a file, which also touches
 [ticket 0057](../../issues/initial-research/0057-why-the-player-restarts-on-some-tracks-with-a-smaller-read-ahead-cache.md),
 or something in testlib's files; an emulator artifact is not ruled out (G).
 
+**Amended 2026-12-06.** Both are one bug in 3.1.1's cached file read `0x57adc`, which `apple_read` reaches through
+`0xb8dc8`. They are not rainbow-emu's: both still show with rainbow-emu `e03179f`. A request is copied from the cache
+if the segment holding the position is filled past its end, read from the disk if it ends before the end of the
+file, and otherwise, whenever it reaches the end, copied from the cache whether the cache holds those bytes or not
+(`0x57ba8`; V, M). Book 11 does not fit the cache, so no segment holds its last block. `0x57c7c` reads through a
+null pointer, the copy finds nothing, and the read returns -7 (`0x57d58`), which `0x1418c8` reports as end of file.
+Book 17 fits whole, but its last block is read about 1 s after Select, while the cache is filled only to
+`0x7ffe0`. The read copies 1,993 bytes of unfilled buffer. The decoder fails 17 frames in a row, and `0x3516bc`
+ends the stream. Books with longer tails also copied unfilled cache (book 9's was filled to `0x601f0` of
+`0xdd2588`) but their frames did not fail 17 times in a row. The core fixes it at `0x57b98` (rainbos-4g `9500968`):
+such a request comes from the disk unless the cache is filled to the end. Real books can hit it. Apple's writer
+(`afconvert -f m4bf`) puts `moov` before `mdat`, so the audio runs to the end of the file. At audiobook bitrates
+the last 32 KiB block holds only 4 to 8 s, so a player would lose at most those seconds, and only when the cache
+has not filled yet. Details in ticket 0071's resolution.
+
 ## Bookmarks and restarts (M, V)
 
 The importer copies the database bookmark, `mhit+0x6c` in milliseconds, to the track record at `+0x68`
@@ -225,7 +240,8 @@ hanging the drive. A track chosen after a book has played, a second book or a so
 
 ## Not settled
 
-- The cause of the stops near the end of a file, and whether a real player shows them.
+- Whether a real player shows the near-end failures, which depends on how fast its cache fills (see the amendment
+  above).
 - Why a track chosen after a book has played never starts in the emulator, which a switch between books within one
   session needs. (The Play Counts write and a book after songs are settled; see the amendment above.)
 - Where the player's final copy of the chapter list lives, for the chapter fix.
