@@ -1,9 +1,10 @@
 //! The intent record: written before the first byte of a write lands and cleared once the reread matches, so a
 //! write that stopped part way is recognisable afterwards, along with the backup that undoes it. There is one
-//! record per Mac, under the installer's state directory, so no other backup path or later run can miss it.
+//! record per Mac, in the installer's state directory, so no other backup path or later run can miss it. Each
+//! function is given that directory, so a test can use its own.
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Intent {
@@ -24,14 +25,14 @@ pub fn state_dir() -> PathBuf {
     }
 }
 
-pub fn path() -> PathBuf {
-    state_dir().join("intent.json")
+pub fn path(state_dir: &Path) -> PathBuf {
+    state_dir.join("intent.json")
 }
 
 /// An unfinished write, described for the person, or `None`. A record that exists but cannot be read still
 /// counts as unfinished.
-pub fn pending() -> Option<String> {
-    let path = path();
+pub fn pending(state_dir: &Path) -> Option<String> {
+    let path = path(state_dir);
     let text = std::fs::read_to_string(&path).ok()?;
     Some(match serde_json::from_str::<Intent>(&text) {
         Ok(i) => format!(
@@ -47,14 +48,14 @@ pub fn pending() -> Option<String> {
     })
 }
 
-pub fn begin(intent: &Intent) -> Result<(), String> {
-    let path = path();
-    std::fs::create_dir_all(state_dir()).map_err(|e| format!("{}: {e}", state_dir().display()))?;
+pub fn begin(state_dir: &Path, intent: &Intent) -> Result<(), String> {
+    let path = path(state_dir);
+    std::fs::create_dir_all(state_dir).map_err(|e| format!("{}: {e}", state_dir.display()))?;
     let json = serde_json::to_string_pretty(intent).expect("an intent serialises");
     std::fs::write(&path, json + "\n").map_err(|e| format!("{}: {e}", path.display()))
 }
 
-pub fn clear() -> Result<(), String> {
-    let path = path();
+pub fn clear(state_dir: &Path) -> Result<(), String> {
+    let path = path(state_dir);
     std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))
 }

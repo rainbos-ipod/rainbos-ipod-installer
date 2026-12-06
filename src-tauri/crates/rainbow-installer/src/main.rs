@@ -5,7 +5,7 @@ use injector::disk::{self, Partition};
 use injector::{BlockDevice, FileDevice, WriteReport};
 use installer_core::model::Model;
 use installer_core::patch::Patch;
-use installer_core::{backup, build, checks, ops, recognise, stock, usb};
+use installer_core::{backup, build, checks, intent, ops, recognise, stock, usb};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -240,7 +240,7 @@ fn run_write(a: &Args, model: &Model) -> Result<(), String> {
     let mut t = open_target(a, model, true)?;
     let name = t.name.clone();
     println!("writing {} to {name}. From the first byte until the reread, the player will not boot", image_path.display());
-    let r = ops::write_image(t.dev(), model, backup, &image, a.remove_rockbox, &name)?;
+    let r = ops::write_image(&intent::state_dir(), t.dev(), model, backup, &image, a.remove_rockbox, &name)?;
     report("written", &r);
     Ok(())
 }
@@ -249,7 +249,7 @@ fn run_restore(a: &Args, model: &Model) -> Result<(), String> {
     let backup = need(&a.backup, "--backup")?;
     let mut t = open_target(a, model, true)?;
     let name = t.name.clone();
-    let r = ops::restore(t.dev(), backup, &name)?;
+    let r = ops::restore(&intent::state_dir(), t.dev(), backup, &name)?;
     report("restored", &r);
     Ok(())
 }
@@ -259,7 +259,7 @@ fn run_backup(a: &Args, model: &Model) -> Result<(), String> {
     let mut t = open_target(a, model, false)?;
     let name = t.name.clone();
     let sector0 = t.sector0.clone();
-    let r = ops::take_backup(t.dev(), out, &name, sector0.as_deref())?;
+    let r = ops::take_backup(&intent::state_dir(), t.dev(), out, &name, sector0.as_deref())?;
     println!("backed up {} bytes from {name} to {}, read twice and matched", r.size, out.display());
     println!("sha256 {}", r.sha256);
     Ok(())

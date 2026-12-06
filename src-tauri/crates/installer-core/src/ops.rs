@@ -11,13 +11,14 @@ use std::path::Path;
 
 /// Reads the firmware area twice, refusing one whose reads disagree, and saves it as a backup.
 pub fn take_backup(
+    state_dir: &Path,
     dev: &mut dyn BlockDevice,
     out: &Path,
     source: &str,
     sector0: Option<&[u8]>,
 ) -> Result<Record, String> {
     // A backup of a half-written area cannot undo the write that left it so.
-    if let Some(p) = intent::pending() {
+    if let Some(p) = intent::pending(state_dir) {
         return Err(p);
     }
     let area = injector::read_verified(dev).map_err(|e| e.to_string())?;
@@ -26,6 +27,7 @@ pub fn take_backup(
 
 /// Writes `intended` over a player whose firmware area must still be exactly the backup at `backup_path`.
 pub fn write_image(
+    state_dir: &Path,
     dev: &mut dyn BlockDevice,
     model: &Model,
     backup_path: &Path,
@@ -33,7 +35,7 @@ pub fn write_image(
     remove_rockbox: bool,
     target: &str,
 ) -> Result<WriteReport, String> {
-    if let Some(p) = intent::pending() {
+    if let Some(p) = intent::pending(state_dir) {
         return Err(p);
     }
     let (saved, record) = backup::load(backup_path)?;
@@ -57,15 +59,20 @@ pub fn write_image(
         );
     }
     let intent = Intent::new("write", target, backup_path, &record);
-    run(dev, &intent, &current, intended, dir.sector())
+    run(state_dir, dev, &intent, &current, intended, dir.sector())
 }
 
 /// Writes a saved backup back over the player, whatever its firmware area holds now.
-pub fn restore(dev: &mut dyn BlockDevice, backup_path: &Path, target: &str) -> Result<WriteReport, String> {
+pub fn restore(
+    state_dir: &Path,
+    dev: &mut dyn BlockDevice,
+    backup_path: &Path,
+    target: &str,
+) -> Result<WriteReport, String> {
     let (saved, record) = backup::load(backup_path)?;
     let current = injector::read_area(dev).map_err(|e| e.to_string())?;
     let last = parse(&saved).map(|d| d.sector()).unwrap_or(0..0);
-    run(dev, &Intent::new("restore", target, backup_path, &record), &current, &saved, last)
+    run(state_dir, dev, &Intent::new("restore", target, backup_path, &record), &current, &saved, last)
 }
 
 impl Intent {
@@ -80,6 +87,7 @@ impl Intent {
 }
 
 fn run(
+    state_dir: &Path,
     dev: &mut dyn BlockDevice,
     intent: &Intent,
     current: &[u8],
@@ -93,9 +101,12 @@ fn run(
             intended.len()
         ));
     }
-    intent::begin(intent)?;
-    let report = injector::write(dev, current, intended, last)
-        .map_err(|e| format!("{e}. The intent record stays at {}; restore the backup to recover", intent::path().display()))?;
-    intent::clear().map_err(|e| format!("the {} completed and read back correctly, but {e}; delete it by hand", intent.operation))?;
+    intent::begin(state_dir, intent)?;
+    let report = injector::write(dev, current, intended, last).map_err(|e| {
+        format!("{e}. The intent record stays at {}; restore the backup to recover", intent::path(state_dir).display())
+    })?;
+    intent::clear(state_dir).map_err(|e| {
+        format!("the {} completed and read back correctly, but {e}; delete it by hand", intent.operation)
+    })?;
     Ok(report)
 }
