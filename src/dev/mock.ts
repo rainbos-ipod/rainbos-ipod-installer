@@ -20,7 +20,7 @@ const MODEL = {
 
 const RELEASE: Release = {
   version: "0.4",
-  core: { name: "RainbOS", description: "Safe start, and what every feature below needs." },
+  core: { name: "RainbOS", description: "Safe start, EQ fixes, long audiobook fixes, memory fixes, and what every feature below needs." },
   extensions: [
     {
       id: "album-artists",
