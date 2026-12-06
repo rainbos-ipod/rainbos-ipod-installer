@@ -8,17 +8,18 @@ export type IpodLook = {
   /** The display and the frame around it: from the body's top, and its size, in the display's proportions. */
   screen: { top: number; width: number; height: number; frame: number; lcd: string; ink: string; fontSize: number };
   /** The click wheel and its centre button, the wheel's distance from the body's bottom, and its printed labels. */
-  wheel: { size: number; centre: number; bottom: number; face: string; edge: string; labels: string };
+  wheel: { size: number; centre: number; bottom: number; face: string; edge: string; labels: string; button: string };
 };
 
 /**
  * The iPod 4th generation with the black-and-white screen: a white polycarbonate front, a 2-inch 160 by 128
- * display high on the body, and a white click wheel with MENU and the skip and play marks printed in grey.
+ * display high on the body, and a light grey click wheel with MENU and the skip and play marks printed on it, around a
+ * white centre button.
  */
 export const FOURTH_GEN_MONO: IpodLook = {
-  body: { from: "#ffffff", to: "#e9e9ec", edge: "#d4d4d8" },
+  body: { from: "#ffffff", to: "#f7f7f8", edge: "#d4d4d8" },
   screen: { top: 22, width: 130, height: 104, frame: 4, lcd: "#c9d3c1", ink: "#18181b", fontSize: 9 },
-  wheel: { size: 132, centre: 46, bottom: 30, face: "#ffffff", edge: "#d4d4d8", labels: "#9ca3af" },
+  wheel: { size: 132, centre: 46, bottom: 30, face: "#d6d7da", edge: "#c4c5c9", labels: "#6b6e75", button: "#ffffff" },
 };
 
 const LOOKS: Record<string, IpodLook> = {

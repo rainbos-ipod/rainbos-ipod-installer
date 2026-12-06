@@ -94,7 +94,7 @@ function Wheel({ look, px }: { look: IpodLook["wheel"]; px: (n: number) => numbe
       </span>
       <div
         className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full"
-        style={{ width: px(look.centre), height: px(look.centre), background: look.face, boxShadow: `inset 0 0 0 1px ${look.edge}, 0 1px 2px rgba(0,0,0,0.08)` }}
+        style={{ width: px(look.centre), height: px(look.centre), background: look.button, boxShadow: `inset 0 0 0 1px ${look.edge}, 0 1px 2px rgba(0,0,0,0.08)` }}
       />
     </div>
   );
