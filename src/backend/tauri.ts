@@ -15,6 +15,8 @@ export const BUILT: readonly Command[] = [
   "watchDrops",
   "readRelease",
   "install",
+  "findUnfinished",
+  "restoreBackup",
 ];
 
 export const tauriBackend: Backend = {

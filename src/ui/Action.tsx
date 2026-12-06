@@ -1,9 +1,10 @@
-// The one main button at the bottom, with Back beside it on the features and review steps.
+// The one main button at the bottom, with Back beside it on the features and review steps and when a restore is confirmed.
 import type { Installer, State } from "../flow/installer";
 
 const pill = "rounded-full px-[1.6rem] py-[0.6rem] text-lg font-semibold shadow-lg disabled:opacity-60";
 const quiet = `${pill} bg-white/10 hover:bg-white/15`;
 const main = `${pill} bg-indigo-500 hover:bg-indigo-400`;
+const restore = `${pill} bg-amber-500 text-zinc-900`;
 
 export default function Action({ state, installer }: { state: State; installer: Installer }) {
   switch (state.phase) {
@@ -29,9 +30,26 @@ export default function Action({ state, installer }: { state: State; installer: 
         </button>
       );
     case "interrupted":
+      if (state.restoring)
+        return (
+          <button className={restore} disabled>
+            Putting it back…
+          </button>
+        );
+      if (state.confirmingRestore)
+        return (
+          <div className="flex gap-3">
+            <button className={quiet} onClick={installer.back}>
+              Back
+            </button>
+            <button className={restore} onClick={installer.restore}>
+              Write it back
+            </button>
+          </div>
+        );
       return (
-        <button className={`${pill} bg-amber-500 text-zinc-900`} onClick={installer.restore} disabled={state.restoring}>
-          {state.restoring ? "Putting it back…" : "Put it back as it was"}
+        <button className={restore} onClick={installer.askRestore}>
+          Put it back as it was
         </button>
       );
     case "firmware": {

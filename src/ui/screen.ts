@@ -53,6 +53,15 @@ export function onScreen(rows: Row[], fit = SCREEN_ROWS): Row[] {
 const list = (names: string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
+function unfinishedCaption(s: State): string {
+  const at = s.unfinished && new Date(s.unfinished.startedAt);
+  const when =
+    at && !isNaN(at.getTime())
+      ? ` on ${at.toLocaleDateString("en-GB", { day: "numeric", month: "long" })} at ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`
+      : "";
+  return `The install started${when} stopped part way. We saved your iPod's software before it started, and can put it back as it was.`;
+}
+
 function refusalCaption(s: State): string {
   const r = s.refusal!;
   switch (r.kind) {
@@ -109,9 +118,15 @@ export function screenFor(s: State, peek: string | null): Screen {
         caption: "Rockbox's loader is on this iPod. Installing RainbOS replaces it, so Rockbox won't start until you install its loader again. Your music stays.",
       };
     case "interrupted":
-      return s.restoring
-        ? { title: "Do not disconnect", rows: [], caption: stepLabel(s) }
-        : { title: "Unfinished", rows: [], caption: "The last install stopped part way. We saved your iPod's software before it started." };
+      if (s.restoring) return { title: "Do not disconnect", rows: [], caption: stepLabel(s) };
+      if (s.confirmingRestore)
+        return {
+          title: "Unfinished",
+          rows: [],
+          caption:
+            "This writes the saved copy back over your iPod's software and checks it. Your music stays. macOS asks for your password first; keep the iPod connected until it's done.",
+        };
+      return { title: "Unfinished", rows: [], caption: unfinishedCaption(s) };
     case "firmware":
       return {
         title: "iPod",
