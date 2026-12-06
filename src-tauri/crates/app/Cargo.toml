@@ -11,7 +11,14 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 installer-core = { path = "../installer-core" }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+
+[dev-dependencies]
+firmware-format = { path = "../firmware-format" }
+zip = { version = "2", default-features = false }
 
 [features]
 # Tauri's CLI turns this on for a release build, to serve the built front end from inside the app.
