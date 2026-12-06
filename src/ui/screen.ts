@@ -1,6 +1,6 @@
 // What the big iPod's own screen shows, and the caption under it, for each moment of the flow.
 import type { Art, Extension } from "../backend/seam";
-import { reviewSummary, type State } from "../flow/installer";
+import { changeOf, reviewSummary, type State } from "../flow/installer";
 
 /** A line on the iPod's screen; `plain` for a line that leads nowhere, which has no arrow. */
 export type Row = { label: string; highlight?: boolean; isNew?: boolean; plain?: boolean };
@@ -78,12 +78,22 @@ function refusalCaption(s: State): string {
 }
 
 function reviewCaption(s: State): string {
-  const { adding, removing } = reviewSummary(s);
+  const { adding, removing, software, artAgain } = reviewSummary(s);
   const version = s.release ? `RainbOS ${s.release.version}` : "RainbOS";
-  if (!s.player?.rainbos) return adding.length ? `Installs ${version} with ${list(adding)}.` : `Installs ${version}.`;
-  const parts = [s.coreCurrent ? "Your iPod's software stays as it is; only its features change." : `Updates to ${version}.`];
+  if (software === "install") return adding.length ? `Installs ${version} with ${list(adding)}.` : `Installs ${version}.`;
+  if (software === "same" && !adding.length && !removing.length)
+    return artAgain
+      ? "Your iPod's software and features stay as they are. Its album art is made again from the music on it now."
+      : `Nothing changes: your iPod already has ${version} with these features.`;
+  const parts = [
+    software === "checking"
+      ? "Checking whether your iPod's software changes."
+      : software === "same"
+        ? "Your iPod's software stays as it is; only its features change."
+        : `Updates to ${version}.`,
+  ];
   if (adding.length) parts.push(`Adds ${list(adding)}.`);
-  if (removing.length) parts.push(`Removes ${list(removing)}.`);
+  if (removing.length) parts.push(`Removes ${list(removing)}, keeping ${removing.length === 1 ? "its" : "their"} settings.`);
   return parts.join(" ");
 }
 
@@ -159,15 +169,19 @@ export function screenFor(s: State, peek: string | null): Screen {
     case "confirm": {
       const f = extensions.find((e) => e.id === peek);
       if (f && !f.ready) return { title: "Soon", rows: [], caption: `${f.name} isn't ready yet.` };
-      const shown = f && !chosen.includes(f) ? [...chosen, f] : chosen;
+      const removed = f && changeOf(s, f.id) === "remove";
+      // A feature pointed at shows its item, unless it is to be removed: the preview shows the iPod as it will be.
+      const shown = f && !chosen.includes(f) && !removed ? [...chosen, f] : chosen;
       // The menu the pointed-at feature adds to, or Music.
       const title = f?.menuItem && MENUS[f.menuItem.menu] ? f.menuItem.menu : "Music";
       const refused = f && s.notes.find((n) => n.id === f.id)?.refused;
-      const caption = f
-        ? `${f.description} (${f.where})${refused ? ` It didn't load when your iPod last started: ${refused}.` : ""}`
-        : s.phase === "confirm"
-          ? reviewCaption(s)
-          : "Point at a feature to see what it does and where it shows up.";
+      const caption = removed
+        ? `${f.name} will be removed from your iPod. Its settings are kept.`
+        : f
+          ? `${f.description} (${f.where})${refused ? ` It didn't load when your iPod last started: ${refused}.` : ""}`
+          : s.phase === "confirm"
+            ? reviewCaption(s)
+            : "Point at a feature to see what it does and where it shows up.";
       return { title, rows: onScreen(menu(title, shown, peek)), caption };
     }
     case "installing":

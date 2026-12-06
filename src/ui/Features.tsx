@@ -1,9 +1,23 @@
 // "Add to your iPod": the RainbOS card, always included, then the extensions, ready ones first. On an update, each
 // extension shows what the player wrote about it at its last start, its memory or that it didn't load, and the
-// player's crash reports follow the list.
-import type { Installer, State } from "../flow/installer";
+// player's crash reports follow the list. On an update, each extension is also marked by what the update does to
+// it: kept ("Installed"), removed, or added.
+import { changeOf, type Change, type Installer, type State } from "../flow/installer";
 
 const kb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1000))} KB`;
+
+const TAGS: Record<Exclude<Change, null>, { label: string; className: string }> = {
+  installed: { label: "Installed", className: "bg-white/10 text-zinc-300" },
+  remove: { label: "Remove", className: "bg-rose-500/20 text-rose-200 ring-1 ring-rose-400/50" },
+  add: { label: "Add", className: "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/50" },
+};
+
+/** What an update does to an extension, as a small tag at the end of its row. */
+export function ChangeTag({ change }: { change: Change }) {
+  if (!change) return null;
+  const tag = TAGS[change];
+  return <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${tag.className}`}>{tag.label}</span>;
+}
 
 type Props = { state: State; installer: Installer; onPeek: (id: string | null) => void };
 
@@ -27,6 +41,7 @@ export default function Features({ state, installer, onPeek }: Props) {
           const blocked = installer.blockedReason(e.id);
           const off = !e.ready || !!blocked;
           const note = state.notes.find((n) => n.id === e.id);
+          const change = changeOf(state, e.id);
           const aside = !e.ready
             ? "Soon"
             : note?.refused
@@ -44,7 +59,11 @@ export default function Features({ state, installer, onPeek }: Props) {
                 onClick={() => installer.toggle(e.id)}
                 aria-disabled={off}
                 aria-pressed={on}
-                title={blocked ?? (note?.refused ? `Didn't load when your iPod last started: ${note.refused}` : e.description)}
+                title={
+                  change === "remove"
+                    ? `${e.name} will be removed from your iPod. Its settings are kept.`
+                    : (blocked ?? (note?.refused ? `Didn't load when your iPod last started: ${note.refused}` : e.description))
+                }
                 className={`flex w-full items-center gap-3 px-4 py-2 text-left ${off ? "cursor-default text-zinc-500" : "hover:bg-white/10"}`}
               >
                 <span
@@ -52,13 +71,14 @@ export default function Features({ state, installer, onPeek }: Props) {
                 >
                   {on ? "✓" : ""}
                 </span>
-                <span className="flex-1">{e.name}</span>
+                <span className={`flex-1 ${change === "remove" ? "text-zinc-500 line-through decoration-rose-400/70" : ""}`}>{e.name}</span>
                 <span
                   className={`text-xs ${note?.refused ? "text-amber-300" : "text-zinc-500"}`}
                   title={note?.memory && !note.refused ? "Memory it took when your iPod last started" : undefined}
                 >
                   {aside}
                 </span>
+                <ChangeTag change={change} />
               </button>
             </li>
           );

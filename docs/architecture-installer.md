@@ -287,6 +287,14 @@ offer record, each extension's refusal from `RainbOS/load.txt` and its memory fr
 formats from tickets 0100 and 0098), and the newest crash reports in `RainbOS/crashes/`. The features step shows
 them, so a person can see why an extension didn't load.
 
+Every change an update makes is shown where the person makes it and again before they confirm (ticket 0120). On
+the features step an installed extension is tagged Installed, an unticked one Remove with its name struck through,
+and a newly ticked one Add, and one to be removed leaves the preview's menus. The review step lists the iPod's
+software (installed, updated, or staying as it is), then what is added, removed and kept. The main button says
+Install on a first install, Update when anything changes, names what it removes when removing is all it does, and
+is disabled with "No changes" when nothing would change. Kept Album Art counts as a change, since its art is made
+again from the music on the player. Removing keeps an extension's settings, and the screens say so.
+
 ## Where patches come from, and what the user is shown
 
 Rules from [ticket 0018](../issues/initial-research/0018-bundle-format-and-trust-what-a-package-carries-when-the-image-is.md).

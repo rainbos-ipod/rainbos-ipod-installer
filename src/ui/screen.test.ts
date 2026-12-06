@@ -99,9 +99,11 @@ describe("what the iPod and caption say about the player", () => {
     const release = { version: "0.2", core: { name: "RainbOS", description: "" }, extensions: [ext("album-artists", "Album Artists", "Artists"), ext("up-next", "Up Next", "Audiobooks")] };
     const update = at({ phase: "confirm", player: { ...player, rainbos: "0.2" }, release, installed: ["album-artists"], chosen: ["up-next"] });
     expect(screenFor({ ...update, coreCurrent: true }, null).caption).toBe(
-      "Your iPod's software stays as it is; only its features change. Adds Up Next. Removes Album Artists.",
+      "Your iPod's software stays as it is; only its features change. Adds Up Next. Removes Album Artists, keeping its settings.",
     );
-    expect(screenFor(update, null).caption).toBe("Updates to RainbOS 0.2. Adds Up Next. Removes Album Artists.");
+    expect(screenFor({ ...update, coreCurrent: false }, null).caption).toBe(
+      "Updates to RainbOS 0.2. Adds Up Next. Removes Album Artists, keeping its settings.",
+    );
   });
 
   it("shows the album art's count on the iPod and in the caption while it is made", () => {

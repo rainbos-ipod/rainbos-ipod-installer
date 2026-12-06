@@ -7,6 +7,7 @@ import Action from "./Action";
 import { CornerStripes, Steps, Wordmark } from "./Chrome";
 import Features from "./Features";
 import Ipod from "./Ipod";
+import Review from "./Review";
 import { screenFor } from "./screen";
 
 export default function App({ backend }: { backend: Backend }) {
@@ -15,7 +16,6 @@ export default function App({ backend }: { backend: Backend }) {
   const state = useSyncExternalStore(installer.subscribe, installer.getState);
   const [peek, setPeek] = useState<string | null>(null);
   const screen = screenFor(state, peek);
-  const choosing = state.phase === "features" || state.phase === "confirm";
 
   return (
     <div className="relative flex min-h-full flex-col overflow-hidden bg-gradient-to-br from-zinc-900 via-zinc-800 to-indigo-950 pb-12 text-zinc-100 select-none">
@@ -33,7 +33,8 @@ export default function App({ backend }: { backend: Backend }) {
             {screen.caption}
           </p>
         </div>
-        {choosing && <Features state={state} installer={installer} onPeek={setPeek} />}
+        {state.phase === "features" && <Features state={state} installer={installer} onPeek={setPeek} />}
+        {state.phase === "confirm" && <Review state={state} />}
       </main>
 
       <footer className="flex justify-center px-8 pt-4">

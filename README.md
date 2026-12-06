@@ -75,7 +75,8 @@ says what happened. The steps to try it on the development player are in
 [ticket 0062](issues/installer-app/0062-install-for-real.md#resolution).
 
 Updating is real. A player that already has RainbOS opens on Features with its extensions ticked, and those new
-in the release; one the person removed stays off. Each shows the memory it took at the player's last start or why
+in the release; one the person removed stays off. Unticking an installed one marks it Remove and drops it from the
+preview, the review lists what is added, removed and kept, and the button says Update, or No changes. Each shows the memory it took at the player's last start or why
 it didn't load, and the player's crash reports follow the list. When only extensions change, the firmware area is
 left alone: no backup, no write prompt, only `RainbOS/ext` and its records. The steps to try it are in
 [ticket 0064](issues/installer-app/0064-update-a-player-that-already-has-rainbos.md#resolution).

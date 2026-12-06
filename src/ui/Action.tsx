@@ -1,5 +1,5 @@
 // The one main button at the bottom, with Back beside it on the features and review steps and when a restore is confirmed.
-import type { Installer, State } from "../flow/installer";
+import { installButton, type Installer, type State } from "../flow/installer";
 
 const pill = "rounded-full px-[1.6rem] py-[0.6rem] text-lg font-semibold shadow-lg disabled:opacity-60";
 const quiet = `${pill} bg-white/10 hover:bg-white/15`;
@@ -92,22 +92,30 @@ export default function Action({ state, installer }: { state: State; installer: 
           </button>
         </div>
       );
-    case "confirm":
+    case "confirm": {
+      const button = installButton(state);
       return (
         <div className="flex items-center gap-4">
           <button className={quiet} onClick={installer.back}>
             Back
           </button>
           <span className="max-w-xs text-sm text-zinc-400">
-            {state.coreCurrent
-              ? "Music stays put. Only RainbOS's folder on your iPod changes."
-              : "Music stays put. We keep a copy of your iPod's software first."}
+            {!button.enabled
+              ? ""
+              : state.coreCurrent
+                ? "Music stays put. Only RainbOS's folder on your iPod changes."
+                : "Music stays put. We keep a copy of your iPod's software first."}
           </span>
-          <button className={`${pill} bg-emerald-500 text-zinc-900 hover:bg-emerald-400`} onClick={installer.install}>
-            Install on {state.player?.name}
+          <button
+            className={`${pill} bg-emerald-500 text-zinc-900 enabled:hover:bg-emerald-400 disabled:bg-white/10 disabled:text-zinc-400`}
+            onClick={installer.install}
+            disabled={!button.enabled}
+          >
+            {button.label}
           </button>
         </div>
       );
+    }
     case "installing": {
       const p = state.progress;
       // A step that counts moves the bar through its own share as it goes.
