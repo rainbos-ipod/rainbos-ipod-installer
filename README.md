@@ -82,7 +82,8 @@ fallback mirror are in [RetailOS build identity](docs/research/retailos-build-id
 
 `cargo test` runs everything that needs no Apple files. Set `RAINBOW_STOCK` to `Firmware-4.3.1.1` and
 `RAINBOW_AREA` to a captured firmware area to add the test that builds from them and rehearses a write and a
-restore on a copy.
+restore on a copy. `RAINBOW_STOCK` alone, set to `Firmware-4.3.1.1` or `iPod_4.3.1.1.ipsw`, adds the app's test
+that finds Apple's file in a Downloads folder and accepts it.
 
 ## Two rules
 

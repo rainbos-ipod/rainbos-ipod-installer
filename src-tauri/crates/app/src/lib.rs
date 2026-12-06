@@ -3,10 +3,19 @@
 //! and development builds put the mock behind the rest.
 
 mod commands;
+pub mod stock;
 
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![commands::supported_model])
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::supported_model,
+            commands::find_stock,
+            commands::choose_stock_file,
+            commands::check_stock,
+            commands::open_link,
+        ])
         .run(tauri::generate_context!())
         .expect("the installer's window opens");
 }

@@ -46,6 +46,7 @@ export default function Action({ state, installer }: { state: State; installer: 
               Choose file…
             </button>
           </div>
+          <span className="text-sm text-zinc-400">Or drop the file on this window.</span>
         </div>
       );
     }

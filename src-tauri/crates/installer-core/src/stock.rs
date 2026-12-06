@@ -7,12 +7,18 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::Path;
 
-enum StockError {
+/// Why a file is not the model's stock firmware.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StockError {
     Unreadable(String),
     RestoreImageWithoutFirmware,
     NotFirmware,
     OtherBuild { version: Option<u32> },
 }
+
+/// Larger than any iPod restore image or firmware binary, so a file past it is refused unread: someone choosing
+/// a multi-gigabyte iPhone restore image shouldn't have it read into memory.
+const MAX_STOCK_FILE: u64 = 64 << 20;
 
 fn explain(e: StockError, model: &Model) -> String {
     let want = format!("the {} firmware binary for the {}, or the restore image that holds it", model.build, model.name);
@@ -43,10 +49,15 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// Reads the firmware the person chose and returns the stock binary, refusing anything whose SHA-256 is not the
 /// model's.
 pub fn load(path: &Path, model: &Model) -> Result<Vec<u8>, String> {
-    read_stock(path, model).map_err(|e| explain(e, model))
+    check(path, model).map_err(|e| explain(e, model))
 }
 
-fn read_stock(path: &Path, model: &Model) -> Result<Vec<u8>, StockError> {
+/// As `load`, with the reason for a refusal left for the caller to put into words.
+pub fn check(path: &Path, model: &Model) -> Result<Vec<u8>, StockError> {
+    let len = std::fs::metadata(path).map_err(|e| StockError::Unreadable(e.to_string()))?.len();
+    if len > MAX_STOCK_FILE {
+        return Err(StockError::NotFirmware);
+    }
     let bytes = std::fs::read(path).map_err(|e| StockError::Unreadable(e.to_string()))?;
     let binary = if bytes.starts_with(b"PK\x03\x04") { from_restore_image(&bytes)? } else { bytes };
     if sha256_hex(&binary) == model.stock_sha256 {
