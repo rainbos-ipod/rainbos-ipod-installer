@@ -311,7 +311,8 @@ never holds a finished slot (V for the split).
 
 ## What this means for gapless
 
-For [ticket 0049](../../issues/features/0049-what-stands-between-two-tracks.md):
+For [ticket 0049](../../issues/features/0049-what-stands-between-two-tracks.md), whose findings are in
+[what stands between two tracks](gapless-between-tracks.md):
 
 - The ring holds at most 8 slots, about 209 ms of MP3 or 186 ms of AAC, which bounds what can play while the next
   track opens unless the cap at `0x14a960` is raised, as ipod-enhanced does (V for the cap).
