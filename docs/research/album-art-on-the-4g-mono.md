@@ -227,6 +227,29 @@ A version 1 file therefore keeps working until the installer writes the file aga
 [the extension's README](../../../rainbos-4g/extensions/album-art/README.md). Entries grow by one per album without
 art, 12 bytes each.
 
+## Amended 2026-12-06: decoding on the player, on demand
+
+[Ticket 0089](../../issues/features/0089-update-album-art-on-the-player.md) added Update Album Art, a Settings item
+that makes the art for albums missing from `covers.bin` on the player while the person waits, alongside the
+installer's conversion rather than instead of it. It decodes only baseline JPEG and only the luminance, at the
+smallest of 1/2, 1/4 and 1/8 scale that keeps the square at least 48 pixels, averaging into 48 x 48 sums as it goes,
+so nothing holds the image. Measured in `rainbow-emu` (V) on covers made by `testlib jpeg` with grain, so the files
+are about the size of the photographs above:
+
+| Cover | File | Work | Instructions, about |
+|---|---:|---:|---:|
+| 300 x 300 at 1/4 | 40 KB | 106 ms | 8.5 million, half of TJpgDec's 17 million |
+| 1,400 x 1,400 at 1/8 | 453 KB | 1,021 ms | 82 million, half of TJpgDec's 161 million |
+
+Most of what is left is reading the Huffman codes, which every coefficient needs whatever the scale. The player is
+likely 1.5 to 3 times slower (ticket 0048), so 1.5 to 3 s of work for a 1,400-pixel cover. The work runs in slices
+of about 100 ms from the interface task's event loop, so the screen and Menu stay live; a 1,400-pixel cover took
+1.8 s on the emulator's clock. Progressive JPEG and PNG are skipped and left to the installer or ticket 0090. The
+picture differs from the converter's by a few greys of 255 in the means of 8 x 8 blocks: Rec. 601 luminance and
+averaging against Rec. 709 and Lanczos. Apple's file layer has no rename, so the player writes the whole new file to
+`covers.new`, copies it over `covers.bin` and finishes an interrupted copy at the next boot. The extension's own
+README has the details.
+
 ## The free-heap margin
 
 Measured on 100 tracks with stock, sampling the free word at `0x103ca088` every 100 µs (V): Now Playing has
