@@ -1,12 +1,12 @@
 //! `rainbow-installer`: back up, build, write and restore a firmware area from the command line, against a player
 //! in disk mode or a file that holds a firmware area, and write the album art file to a player's volume.
 
-use injector::disk::{self, Partition};
+use injector::disk;
 use injector::{BlockDevice, FileDevice, WriteReport};
 use installer_core::model::Model;
 use installer_core::patch::Patch;
-use installer_core::{backup, build, checks, intent, ops, recognise, stock, usb};
-use std::fs::{File, OpenOptions};
+use installer_core::{attached, backup, build, checks, intent, ops, recognise, stock, usb};
+use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -123,41 +123,14 @@ fn open_disk(disk: &str, model: &Model, write: bool) -> Result<Target, String> {
         }
     }
     let raw = format!("/dev/r{disk}");
-    // macOS refuses to open a disk for writing while one of its volumes is mounted, so unmount first and remount
-    // if the open fails, which leaves a cancelled prompt with the volume mounted as it was.
-    if write {
-        disk::diskutil("unmountDisk", disk).map_err(|e| e.to_string())?;
-    }
     println!("asking macOS for {} access to {raw}", if write { "write" } else { "read" });
-    let opened = disk::authopen(&raw, write).map_err(|e| e.to_string()).and_then(|file| {
-        let sector0 = disk::read_sector0(&file).map_err(|e| format!("{raw}: {e}"))?;
-        Ok((file, sector0))
-    });
-    let (file, sector0): (File, Vec<u8>) = match opened {
-        Ok(v) => v,
-        Err(e) => {
-            if write {
-                let _ = disk::diskutil("mountDisk", disk);
-            }
-            return Err(e);
-        }
-    };
-    let target = |dev| Target {
+    let (dev, sector0) = attached::open_firmware(disk, model, write)?;
+    Ok(Target {
         dev: Some(dev),
         name: disk.to_string(),
-        sector0: Some(sector0.clone()),
+        sector0: Some(sector0),
         unmounted: write.then(|| disk.to_string()),
-    };
-    let parts = disk::mbr_partitions(&sector0).ok_or_else(|| format!("{raw} has no master boot record"))?;
-    let p: Partition = parts[model.firmware_partition];
-    if p.kind != 0 || p.sectors == 0 {
-        drop(target(disk::partition_device(file, &p)));
-        return Err(format!(
-            "{raw} has no firmware partition in MBR entry {}, where the {} keeps it",
-            model.firmware_partition, model.name
-        ));
-    }
-    Ok(target(disk::partition_device(file, &p)))
+    })
 }
 
 fn report(what: &str, r: &WriteReport) {

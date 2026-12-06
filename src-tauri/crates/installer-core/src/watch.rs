@@ -21,8 +21,8 @@ pub struct Player {
     pub model: String,
     pub capacity: String,
     pub software: String,
-    /// `Some` when `osos` is neither Apple's nor Apple's with Rockbox's loader. The version is not recorded on
-    /// the player yet, so it is `unknown`.
+    /// `Some` when `osos` is neither Apple's nor Apple's with Rockbox's loader: the version the install recorded
+    /// on the data volume, or `unknown` when there is none.
     pub rainbos: Option<String>,
     /// Rockbox's loader is in the firmware area, and an install removes it.
     pub rockbox: bool,
@@ -53,6 +53,8 @@ pub struct Described {
     pub size: u64,
     pub name: Option<String>,
     pub software: Option<String>,
+    /// The RainbOS version an install recorded on the data volume.
+    pub rainbos: Option<String>,
 }
 
 /// The Mac, as far as watching for a player needs it. `attached::MacOs` is the real one.
@@ -129,10 +131,11 @@ impl<M: Mac> Watcher<M> {
         if let Some(software) = later.software.or(facts.software) {
             player.software = software;
         }
+        let version = later.rainbos.or(facts.rainbos);
         match judged {
             Ok(f) => {
                 player.rockbox = f.rockbox;
-                player.rainbos = (!f.stock_osos && !f.rockbox).then(|| "unknown".into());
+                player.rainbos = (!f.stock_osos && !f.rockbox).then(|| version.unwrap_or_else(|| "unknown".into()));
                 if player.software == "unknown" {
                     player.software = self.model.build.rsplit(' ').next().unwrap_or_default().into();
                 }
@@ -281,7 +284,12 @@ mod tests {
         let mac = FakeMac::default();
         *mac.bytes.borrow_mut() = disk(&area);
         *mac.described.borrow_mut() =
-            Described { size: 20_003_880_960, name: Some("Kim's iPod".into()), software: Some("3.1.1".into()) };
+            Described {
+            size: 20_003_880_960,
+            name: Some("Kim's iPod".into()),
+            software: Some("3.1.1".into()),
+            rainbos: None,
+        };
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../target/test-watch-{name}"));
         (mac.clone(), Watcher::new(mac, model(), dir))
     }
@@ -357,6 +365,20 @@ mod tests {
     }
 
     #[test]
+    fn reports_the_rainbos_version_an_install_recorded_on_the_volume() {
+        let (mac, mut w) = setup("rainbos-version", synthetic::area(0x1400, 0x6000));
+        mac.described.borrow_mut().rainbos = Some("0.2".into());
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        assert_eq!(last(&poll(&mut w)).player.rainbos.as_deref(), Some("0.2"));
+
+        // A version left on the volume says nothing when the firmware is Apple's again.
+        let (mac, mut w) = setup("rainbos-restored", synthetic::stock());
+        mac.described.borrow_mut().rainbos = Some("0.2".into());
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        assert_eq!(last(&poll(&mut w)).player.rainbos, None);
+    }
+
+    #[test]
     fn refuses_an_earlier_build_and_an_unexpected_layout() {
         let mut earlier = synthetic::stock();
         earlier[0x4200 + 32..0x4200 + 36].copy_from_slice(&0x500au32.to_le_bytes());
@@ -381,8 +403,8 @@ mod tests {
     #[test]
     fn names_a_player_whose_volume_mounted_while_it_was_read() {
         let (mac, mut w) = setup("late", synthetic::stock());
-        *mac.described.borrow_mut() = Described { size: 20_003_880_960, name: None, software: None };
-        *mac.later.borrow_mut() = Some(Described { size: 20_003_880_960, name: Some("Kim's iPod".into()), software: None });
+        *mac.described.borrow_mut() = Described { size: 20_003_880_960, ..Described::default() };
+        *mac.later.borrow_mut() = Some(Described { size: 20_003_880_960, name: Some("Kim's iPod".into()), ..Described::default() });
         mac.attached.borrow_mut().push(ipod(0x1203));
         let reports = poll(&mut w);
         assert_eq!(reports[0].as_ref().unwrap().player.name, "iPod");
