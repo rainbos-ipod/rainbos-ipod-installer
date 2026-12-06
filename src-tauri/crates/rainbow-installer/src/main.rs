@@ -7,6 +7,7 @@ use installer_core::model::Model;
 use installer_core::patch::Patch;
 use installer_core::{attached, backup, build, checks, intent, ops, recognise, stock, usb};
 use std::fs::OpenOptions;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -240,7 +241,21 @@ fn run_backup(a: &Args, model: &Model) -> Result<(), String> {
 
 fn run_covers(a: &Args) -> Result<(), String> {
     let volume = need(&a.volume, "--volume")?;
-    let s = album_art::write(volume)?;
+    // The same count the app shows: rewritten in place on a terminal, otherwise a line at every tenth and the last.
+    let terminal = std::io::stderr().is_terminal();
+    let mut shown = None;
+    let s = album_art::write(volume, &mut |read, of| {
+        let tenth = if of == 0 { 10 } else { read * 10 / of };
+        if terminal {
+            eprint!("\rmaking album art: {read} of {of} albums read");
+            if read == of {
+                eprintln!();
+            }
+        } else if shown != Some(tenth) {
+            shown = Some(tenth);
+            eprintln!("making album art: {read} of {of} albums read");
+        }
+    })?;
     for (file, why) in &s.problems {
         println!("no art from {}: {why}", file.display());
     }

@@ -49,8 +49,31 @@ pub struct Installed {
     pub version: String,
     /// Rockbox's loader is still in the firmware area.
     pub rockbox: bool,
-    /// Why the album art couldn't be made, when Album Art was chosen and it couldn't. The install still counts.
-    pub art_problem: Option<String>,
+    /// The album art, when Album Art was chosen.
+    pub art: Option<Art>,
+}
+
+/// What making the album art came to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Art {
+    /// Albums, album and artist pairs, with a picture in their music files, and those without one.
+    Made { with_art: usize, without_art: usize },
+    /// Why it couldn't be made. The install still counts, and the extension shows its placeholder.
+    Failed(String),
+}
+
+/// How far `run` has got: `done` of `steps(req)` finished and, while a step that counts is under way, how many of
+/// its items, such as the albums the album art has read, are done of how many.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Progress {
+    pub done: usize,
+    pub count: Option<(usize, usize)>,
+}
+
+impl Progress {
+    fn step(done: usize) -> Progress {
+        Progress { done, count: None }
+    }
 }
 
 /// The extension whose data the install makes.
@@ -63,7 +86,7 @@ pub const WRITING: &str = "Writing RainbOS to your iPod and checking it";
 /// The first step of an update that leaves the firmware area alone, done as soon as it starts.
 pub const UNCHANGED: &str = "Your iPod's software already has this RainbOS, so it stays as it is";
 pub const ADDING: &str = "Adding features to your iPod";
-pub const ART: &str = "Making album art for your music";
+pub const ART: &str = "Making album art";
 
 /// The steps `run` reports, in order.
 pub fn steps(model: &Model, req: &Request) -> Vec<&'static str> {
@@ -92,14 +115,16 @@ fn saved(path: &Path) -> String {
     format!("A copy of its software is saved on this Mac at {}.", path.display())
 }
 
-/// Installs `req` on `disk`. `progress` is told how many of `steps(req)` are done, from 0.
+/// Installs `req` on `disk`. `progress` is told how many of `steps(req)` are done, from 0, and while the album art
+/// is made, how many albums it has read.
 pub fn run(
     disk: &mut dyn Disk,
     model: &Model,
     state_dir: &Path,
     req: &Request,
-    progress: &mut dyn FnMut(usize),
+    on_progress: &mut dyn FnMut(Progress),
 ) -> Result<Installed, String> {
+    let progress = &mut |done| on_progress(Progress::step(done));
     let chosen = chosen(req)?;
     if let Some(p) = intent::pending(state_dir) {
         return Err(format!("Nothing was installed: {p}."));
@@ -109,8 +134,8 @@ pub fn run(
         let volume = disk.volume().map_err(|e| format!("Your iPod's music volume isn't there: {e}. {NOTHING}"))?;
         progress(1);
         let osos_sha256 = req.osos_on_player.unwrap_or_default().to_string();
-        let art_problem = add_features(&volume, req, &chosen, 1, progress)?;
-        return Ok(Installed { backup: None, osos_sha256, version: req.release.version.clone(), rockbox: false, art_problem });
+        let art = add_features(&volume, req, &chosen, 1, on_progress)?;
+        return Ok(Installed { backup: None, osos_sha256, version: req.release.version.clone(), rockbox: false, art });
     }
 
     let (backup_path, rockbox, osos_sha256) = {
@@ -159,20 +184,21 @@ pub fn run(
     let volume = disk.volume().map_err(|e| {
         format!("RainbOS is on your iPod, but its music volume didn't appear: {e}. Install again to add the features.")
     })?;
-    let art_problem = add_features(&volume, req, &chosen, 4, progress)?;
-    Ok(Installed { backup: Some(backup_path), osos_sha256, version: req.release.version.clone(), rockbox, art_problem })
+    let art = add_features(&volume, req, &chosen, 4, on_progress)?;
+    Ok(Installed { backup: Some(backup_path), osos_sha256, version: req.release.version.clone(), rockbox, art })
 }
 
 /// Sets `RainbOS/ext` to the chosen extensions, records the version and what the release offered, and makes the
 /// album art when Album Art is chosen. Each extension's saved settings, the `.set` files beside `ext`, are kept,
-/// so an extension added back finds them. Reports steps from `done` on, and returns why the art wasn't made.
+/// so an extension added back finds them. Reports steps from `done` on, and returns what the album art came to.
+/// Album art that can't be made leaves an earlier `covers.bin` whole, since it is replaced only by a rename.
 fn add_features(
     volume: &Path,
     req: &Request,
     chosen: &[(&str, &Path)],
     done: usize,
-    progress: &mut dyn FnMut(usize),
-) -> Result<Option<String>, String> {
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Option<Art>, String> {
     let features = |e: String| format!("RainbOS is on your iPod, but adding the features stopped: {e}. Install again to add them.");
     volume::sweep(volume).map_err(features)?;
     volume::set_extensions(volume, chosen).map_err(features)?;
@@ -184,14 +210,18 @@ fn add_features(
         }
     }
     volume::put(volume, volume::OFFERED_PATH, (offered.join("\n") + "\n").as_bytes()).map_err(features)?;
-    progress(done + 1);
+    progress(Progress::step(done + 1));
 
     if !req.extensions.iter().any(|e| e == ALBUM_ART) {
         return Ok(None);
     }
-    let made = album_art::build(volume).and_then(|(bytes, _)| volume::put(volume, album_art::COVERS_PATH, &bytes));
-    progress(done + 2);
-    Ok(made.err())
+    let mut albums = |read, of| progress(Progress { done: done + 1, count: Some((read, of)) });
+    let made = album_art::build(volume, &mut albums).and_then(|(bytes, summary)| {
+        volume::put(volume, album_art::COVERS_PATH, &bytes)?;
+        Ok(Art::Made { with_art: summary.entries, without_art: summary.without_art })
+    });
+    progress(Progress::step(done + 2));
+    Ok(Some(made.unwrap_or_else(Art::Failed)))
 }
 
 /// The chosen extensions' ids and containers, refusing one the release lacks or two that conflict.

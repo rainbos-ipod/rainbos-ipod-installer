@@ -7,6 +7,8 @@ import Action from "./Action";
 import { CornerStripes, Steps, Wordmark } from "./Chrome";
 import Features from "./Features";
 import Ipod from "./Ipod";
+import { lookFor } from "./looks";
+import Review from "./Review";
 import { screenFor } from "./screen";
 
 export default function App({ backend }: { backend: Backend }) {
@@ -15,7 +17,6 @@ export default function App({ backend }: { backend: Backend }) {
   const state = useSyncExternalStore(installer.subscribe, installer.getState);
   const [peek, setPeek] = useState<string | null>(null);
   const screen = screenFor(state, peek);
-  const choosing = state.phase === "features" || state.phase === "confirm";
 
   return (
     <div className="relative flex min-h-full flex-col overflow-hidden bg-gradient-to-br from-zinc-900 via-zinc-800 to-indigo-950 pb-12 text-zinc-100 select-none">
@@ -28,12 +29,20 @@ export default function App({ backend }: { backend: Backend }) {
 
       <main className="flex flex-1 items-start justify-center gap-16 px-8">
         <div className="flex flex-col items-center">
-          <Ipod scale={1.3} title={screen.title} rows={screen.rows} dim={state.phase === "waiting"} />
+          <Ipod
+            scale={1.3}
+            look={lookFor(state.player?.model ?? state.model?.name)}
+            title={screen.title}
+            rows={screen.rows}
+            bar={screen.bar}
+            dim={state.phase === "waiting"}
+          />
           <p className="mt-6 min-h-24 max-w-sm text-center text-zinc-300" aria-live="polite">
             {screen.caption}
           </p>
         </div>
-        {choosing && <Features state={state} installer={installer} onPeek={setPeek} />}
+        {state.phase === "features" && <Features state={state} installer={installer} onPeek={setPeek} />}
+        {state.phase === "confirm" && <Review state={state} />}
       </main>
 
       <footer className="flex justify-center px-8 pt-4">

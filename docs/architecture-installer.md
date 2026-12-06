@@ -164,6 +164,9 @@ screen shows each step, a preview of each feature's menu item, and the progress 
 the header and features are a compact checklist beside the iPod. The product owner chose it over a wizard, a
 one-page checklist and a conversation; the prototype is on branch `prototype/installer-ui`, and
 [ticket 0058](../issues/installer-app/0058-the-app-shell-with-the-chosen-design-on-a-mock-player.md) describes it.
+The iPod is drawn in its model's look, from `src/ui/looks.ts` by the model entry's name: the 4G mono's white
+front, 160 by 128 screen and labelled white click wheel is the only look and the default for any other model
+(ticket 0121).
 
 **A player we cannot make sense of gets named, not shrugged at.** The screen says what the player reported about
 itself and which model we support, and offers to save what the installer found. A layout we have not seen on the
@@ -287,6 +290,14 @@ offer record, each extension's refusal from `RainbOS/load.txt` and its memory fr
 formats from tickets 0100 and 0098), and the newest crash reports in `RainbOS/crashes/`. The features step shows
 them, so a person can see why an extension didn't load.
 
+Every change an update makes is shown where the person makes it and again before they confirm (ticket 0120). On
+the features step an installed extension is tagged Installed, an unticked one Remove with its name struck through,
+and a newly ticked one Add, and one to be removed leaves the preview's menus. The review step lists the iPod's
+software (installed, updated, or staying as it is), then what is added, removed and kept. The main button says
+Install on a first install, Update when anything changes, names what it removes when removing is all it does, and
+is disabled with "No changes" when nothing would change. Kept Album Art counts as a change, since its art is made
+again from the music on the player. Removing keeps an extension's settings, and the screens say so.
+
 ## Where patches come from, and what the user is shown
 
 Rules from [ticket 0018](../issues/initial-research/0018-bundle-format-and-trust-what-a-package-carries-when-the-image-is.md).
@@ -323,7 +334,9 @@ artwork, so the installer reads the pictures embedded in the library's music fil
 `RainbOS\art\covers.bin` to the data volume, 48 x 48 pictures already in the screen's format, and the album-art
 extension only reads and blits them. The conversion is the `album-art` crate, run as `rainbow-installer covers`;
 the file follows the library only when the installer runs, so it is rewritten on every run with the extension
-selected. Added 2026-12-05 in
+selected. Reading the music files is most of its time, so the converter reports the albums it has read of how
+many, and the app shows that count on the iPod and in the caption, as the command line prints it; the done step
+says how many albums got art and how many have no picture (ticket 0110). Added 2026-12-05 in
 [ticket 0079](../issues/features/0079-album-artwork-in-the-emulator.md), on the findings of
 [ticket 0050](research/album-art-on-the-4g-mono.md).
 

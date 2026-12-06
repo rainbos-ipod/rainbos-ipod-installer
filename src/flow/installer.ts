@@ -1,10 +1,12 @@
 // The installer's flow: which step the window is on and what it knows, moved along by the person's choices and
 // by what the back end reports. It talks to the back end only through the seam, and knows nothing of React.
 import type {
+  Art,
   Backend,
   CrashReport,
   ExtensionNote,
   OnPlayer,
+  Outcome,
   Player,
   PlayerReport,
   Progress,
@@ -59,9 +61,14 @@ export type State = {
   /** What the player wrote about its extensions at its last start. */
   notes: ExtensionNote[];
   crashes: CrashReport[];
-  /** On review: the player already holds this release's firmware, so only its features change. */
-  coreCurrent: boolean;
+  /**
+   * On review of an update: the player already holds this release's firmware, so only its features change. Null
+   * until the back end answers.
+   */
+  coreCurrent: boolean | null;
   progress: Progress | null;
+  /** What the album art came to, after an install with Album Art. */
+  art: Art | null;
   /** The unfinished install the intent record remembers for this player. */
   unfinished: Unfinished | null;
   /** The person chose to put the saved copy back and is asked to confirm. */
@@ -83,8 +90,9 @@ const initial: State = {
   chosen: [],
   notes: [],
   crashes: [],
-  coreCurrent: false,
+  coreCurrent: null,
   progress: null,
+  art: null,
   unfinished: null,
   confirmingRestore: false,
   restoring: false,
@@ -167,10 +175,10 @@ export function createInstaller(backend: Backend) {
     );
   };
 
-  async function run(work: (onProgress: (p: Progress) => void) => Promise<{ ok: true } | { ok: false; message: string }>, done: Partial<State>) {
+  async function run(work: (onProgress: (p: Progress) => void) => Promise<Outcome>, done: Partial<State>) {
     try {
       const outcome = await work((progress) => set({ progress }));
-      if (outcome.ok) set({ phase: "done", restoring: false, confirmingRestore: false, ...done });
+      if (outcome.ok) set({ phase: "done", restoring: false, confirmingRestore: false, art: outcome.art ?? null, ...done });
       else set({ phase: "failed", problem: outcome.message, restoring: false, confirmingRestore: false });
     } catch (e) {
       fail(e);
@@ -220,7 +228,7 @@ export function createInstaller(backend: Backend) {
     back() {
       if (state.phase === "interrupted" && !state.restoring) set({ confirmingRestore: false });
       else if (state.phase === "features") set({ phase: "firmware" });
-      else if (state.phase === "confirm") set({ phase: "features", coreCurrent: false });
+      else if (state.phase === "confirm") set({ phase: "features", coreCurrent: null });
     },
     toggle(id: string) {
       const ext = state.release?.extensions.find((e) => e.id === id);
@@ -238,17 +246,16 @@ export function createInstaller(backend: Backend) {
     review() {
       const { phase, player, stock } = state;
       if (phase !== "features") return;
-      set({ phase: "confirm", coreCurrent: false });
-      if (!player?.rainbos || stock.kind !== "ok") return;
+      set({ phase: "confirm", coreCurrent: null });
+      if (!player?.rainbos || stock.kind !== "ok") return set({ coreCurrent: false });
       const gen = generation;
-      void backend
-        .coreIsCurrent(player.id, stock.file.path)
-        .then((current) => gen === generation && state.phase === "confirm" && set({ coreCurrent: current }))
-        .catch(() => {});
+      const answer = (current: boolean) => gen === generation && state.phase === "confirm" && set({ coreCurrent: current });
+      // Without an answer, the install decides for itself, so the review says the software may change.
+      void backend.coreIsCurrent(player.id, stock.file.path).then(answer, () => answer(false));
     },
     install() {
       const { player, stock, phase, chosen } = state;
-      if (phase !== "confirm" || !player || stock.kind !== "ok") return;
+      if (phase !== "confirm" || !player || stock.kind !== "ok" || !installButton(state).enabled) return;
       set({ phase: "installing", progress: null });
       const request = { playerId: player.id, stockPath: stock.file.path, extensions: chosen, removeRockbox: player.rockbox };
       void run((p) => backend.install(request, p), { restored: false });
@@ -304,11 +311,61 @@ function choose(release: Release, onPlayer: OnPlayer | null): string[] {
   return chosen;
 }
 
-/** What the review step says will change, in feature names. */
+/** The extension whose data, the album art, is made again on every install that keeps it. */
+const ALBUM_ART = "album-art";
+
+/**
+ * How an update changes an extension: one on the player that stays ("installed"), one on the player that the
+ * person unticked ("remove"), or one the player lacks that is ticked ("add"). Null for one that is neither on the
+ * player nor ticked, and for every extension on a first install, where everything ticked is new.
+ */
+export type Change = "installed" | "remove" | "add" | null;
+
+export function changeOf(state: State, id: string): Change {
+  if (!state.player?.rainbos) return null;
+  const on = state.installed.includes(id);
+  const chosen = state.chosen.includes(id);
+  return on ? (chosen ? "installed" : "remove") : chosen ? "add" : null;
+}
+
+/**
+ * What the review step says will change, in feature names. `software` is what happens to the iPod's software:
+ * RainbOS installed for the first time, updated to this release, left as it is, or not yet known while the back end
+ * is asked. `artAgain` is true when Album Art stays and its art is made again from the music now on the player.
+ */
 export function reviewSummary(state: State) {
   const name = (id: string) => state.release?.extensions.find((e) => e.id === id)?.name ?? id;
+  const software: "install" | "update" | "same" | "checking" = !state.player?.rainbos
+    ? "install"
+    : state.coreCurrent === null
+      ? "checking"
+      : state.coreCurrent
+        ? "same"
+        : "update";
   return {
     adding: state.chosen.filter((id) => !state.installed.includes(id)).map(name),
     removing: state.installed.filter((id) => !state.chosen.includes(id)).map(name),
+    keeping: state.installed.filter((id) => state.chosen.includes(id)).map(name),
+    software,
+    artAgain: state.installed.includes(ALBUM_ART) && state.chosen.includes(ALBUM_ART),
   };
+}
+
+/**
+ * The main button on the review step. A first install says Install. An update says Update when anything changes,
+ * names what it removes when removing is all it does, and is disabled with "No changes" when nothing would.
+ */
+export function installButton(state: State): { label: string; enabled: boolean } {
+  const player = state.player?.name ?? "your iPod";
+  const { adding, removing, software, artAgain } = reviewSummary(state);
+  if (software === "install") return { label: `Install on ${player}`, enabled: true };
+  if (adding.length || software === "update") return { label: `Update ${player}`, enabled: true };
+  if (removing.length) {
+    const what = removing.length === 1 ? removing[0] : `${removing.length} features`;
+    // While the back end is asked, the software may change too, so the button waits for the answer.
+    return software === "checking" ? { label: "Checking your iPod…", enabled: false } : { label: `Remove ${what}`, enabled: true };
+  }
+  if (software === "checking") return { label: "Checking your iPod…", enabled: false };
+  if (artAgain) return { label: "Make album art again", enabled: true };
+  return { label: "No changes", enabled: false };
 }

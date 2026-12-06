@@ -77,10 +77,17 @@ export type Release = {
   extensions: Extension[];
 };
 
-/** Progress through an install or a restore: `done` of `steps.length` steps finished. */
-export type Progress = { steps: string[]; done: number };
+/**
+ * Progress through an install or a restore: `done` of `steps.length` steps finished. A step that counts what it
+ * does, as making album art counts the albums it has read, adds `count` while it is under way.
+ */
+export type Progress = { steps: string[]; done: number; count?: { done: number; total: number; unit: string } };
 
-export type Outcome = { ok: true } | { ok: false; message: string };
+/** What making the album art came to: albums with a picture in their music files and those without, or why not. */
+export type Art = { kind: "made"; withArt: number; withoutArt: number } | { kind: "failed"; problem: string };
+
+/** How an install or restore ended; an install with Album Art says what the art came to. */
+export type Outcome = { ok: true; art?: Art } | { ok: false; message: string };
 
 /** What the player wrote about one extension file at its last start. */
 export type ExtensionNote = {

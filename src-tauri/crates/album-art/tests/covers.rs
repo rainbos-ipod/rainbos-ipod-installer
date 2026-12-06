@@ -189,7 +189,7 @@ fn an_album_with_a_cover_in_its_mp3s_gets_one_entry_and_its_picture() {
         Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: black.clone() },
         Track { album: "Owls", artist: "Birds", file: "B.mp3", bytes: black },
     ]);
-    let summary = album_art::write(&root).unwrap();
+    let summary = album_art::write(&root, &mut |_, _| {}).unwrap();
     assert_eq!((summary.entries, summary.pictures), (1, 1));
     let c = read_covers(&root);
     assert_eq!(c.entries, vec![(OWLS_BIRDS, 0)]);
@@ -206,7 +206,7 @@ fn a_cover_in_an_mp4_file_is_read_and_cropped_to_its_centred_square() {
         }
     }
     let root = library("mp4", &[Track { album: "Night", artist: "Birds", file: "A.m4a", bytes: m4a_with(&jpeg(&img)) }]);
-    album_art::write(&root).unwrap();
+    album_art::write(&root, &mut |_, _| {}).unwrap();
     let c = read_covers(&root);
     assert_eq!(c.entries, vec![(NIGHT_BIRDS, 0)]);
     let black = levels(&c.pictures[0]).iter().flatten().filter(|&&l| l == 3).count();
@@ -224,7 +224,7 @@ fn an_album_without_art_gets_a_no_art_entry_one_without_a_name_none_and_a_shared
         Track { album: "Owls", artist: "Birds", file: "D.mp3", bytes: white.clone() },
         Track { album: "Night", artist: "Birds", file: "E.mp3", bytes: mp3_with(&[(3, solid(64, 0))]) },
     ]);
-    let summary = album_art::write(&root).unwrap();
+    let summary = album_art::write(&root, &mut |_, _| {}).unwrap();
     assert_eq!((summary.tracks, summary.entries, summary.without_art, summary.pictures), (5, 3, 1, 2));
     let c = read_covers(&root);
     let mut expected = vec![(OWLS_MOTHS, 0), (OWLS_BIRDS, 0), (NIGHT_BIRDS, 1), (BARE_MOTHS, NO_ART)];
@@ -239,7 +239,7 @@ fn an_album_takes_the_picture_of_a_later_track_when_its_first_has_none() {
         Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: AUDIO.to_vec() },
         Track { album: "Owls", artist: "Birds", file: "B.mp3", bytes: mp3_with(&[(3, solid(64, 0))]) },
     ]);
-    let summary = album_art::write(&root).unwrap();
+    let summary = album_art::write(&root, &mut |_, _| {}).unwrap();
     assert_eq!((summary.entries, summary.without_art), (1, 0));
     assert_eq!(read_covers(&root).entries, vec![(OWLS_BIRDS, 0)]);
 }
@@ -249,7 +249,7 @@ fn the_front_cover_wins_over_other_pictures_in_the_same_tag() {
     // Type 4 is the back cover, type 3 the front.
     let bytes = mp3_with(&[(4, solid(64, 255)), (3, solid(64, 0))]);
     let root = library("front", &[Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes }]);
-    album_art::write(&root).unwrap();
+    album_art::write(&root, &mut |_, _| {}).unwrap();
     assert_eq!(read_covers(&root).pictures[0], vec![0xff; 576]);
 }
 
@@ -257,7 +257,7 @@ fn the_front_cover_wins_over_other_pictures_in_the_same_tag() {
 fn a_mid_grey_dithers_to_a_mix_of_the_two_middle_shades() {
     // 50% grey sits halfway between light grey (1/3 black) and dark grey (2/3 black).
     let root = library("grey", &[Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: mp3_with(&[(3, solid(96, 128))]) }]);
-    album_art::write(&root).unwrap();
+    album_art::write(&root, &mut |_, _| {}).unwrap();
     let px: Vec<u8> = levels(&read_covers(&root).pictures[0]).into_iter().flatten().collect();
     assert!(px.iter().all(|&l| l == 1 || l == 2), "only the middle shades");
     let dark = px.iter().filter(|&&l| l == 2).count();
@@ -270,7 +270,7 @@ fn a_picture_that_does_not_decode_is_reported_and_the_rest_still_written() {
         Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: mp3_with(&[(3, b"not a picture".to_vec())]) },
         Track { album: "Night", artist: "Birds", file: "B.mp3", bytes: mp3_with(&[(3, solid(64, 0))]) },
     ]);
-    let summary = album_art::write(&root).unwrap();
+    let summary = album_art::write(&root, &mut |_, _| {}).unwrap();
     assert_eq!(summary.problems.len(), 1);
     assert!(summary.problems[0].0.ends_with("A.mp3"));
     // Its album was scanned and has no art a person could see, so it shows as stock rather than as waiting.
@@ -283,7 +283,7 @@ fn a_picture_that_does_not_decode_is_reported_and_the_rest_still_written() {
 fn long_names_key_on_the_first_255_units_as_the_player_keeps_them() {
     let (album, artist) = ("x".repeat(300), "y".repeat(260));
     let root = library("long", &[Track { album: &album, artist: &artist, file: "A.mp3", bytes: mp3_with(&[(3, solid(64, 0))]) }]);
-    album_art::write(&root).unwrap();
+    album_art::write(&root, &mut |_, _| {}).unwrap();
     assert_eq!(read_covers(&root).entries, vec![(0x1c9f945efd784f9c, 0)]);
 }
 
@@ -291,7 +291,24 @@ fn long_names_key_on_the_first_255_units_as_the_player_keeps_them() {
 fn a_volume_without_a_database_is_refused() {
     let root = std::env::temp_dir().join(format!("album-art-{}-empty", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
-    let e = album_art::write(&root).unwrap_err();
+    let e = album_art::write(&root, &mut |_, _| {}).unwrap_err();
     assert!(e.contains("iTunesDB"), "{e}");
     assert!(!root.join("RainbOS/art/covers.bin").exists());
+}
+
+#[test]
+fn progress_counts_albums_read_from_none_to_all_one_at_a_time() {
+    let black = mp3_with(&[(3, solid(64, 0))]);
+    // Tracks of two albums interleaved, as a database lists them, and one with no album, which isn't counted.
+    let root = library("progress", &[
+        Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: AUDIO.to_vec() },
+        Track { album: "Bare", artist: "Moths", file: "B.mp3", bytes: AUDIO.to_vec() },
+        Track { album: "", artist: "Moths", file: "C.mp3", bytes: AUDIO.to_vec() },
+        Track { album: "Owls", artist: "Birds", file: "D.mp3", bytes: black },
+        Track { album: "Bare", artist: "Moths", file: "E.mp3", bytes: AUDIO.to_vec() },
+    ]);
+    let mut seen = Vec::new();
+    let summary = album_art::write(&root, &mut |done, total| seen.push((done, total))).unwrap();
+    assert_eq!(seen, vec![(0, 2), (1, 2), (2, 2)]);
+    assert_eq!((summary.entries, summary.without_art), (1, 1));
 }

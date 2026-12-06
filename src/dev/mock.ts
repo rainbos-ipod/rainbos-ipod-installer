@@ -44,6 +44,14 @@ const RELEASE: Release = {
       ready: true,
       menuItem: { menu: "Settings", after: "Sound Check", label: "Crossfeed" },
     },
+    {
+      id: "album-art",
+      name: "Album Art",
+      description: "Shows each album's cover beside the song on Now Playing.",
+      where: "Now Playing",
+      ready: true,
+      menuItem: { menu: "Settings", after: "Contrast", label: "Update Album Art" },
+    },
     { id: "podcast-chapters", name: "Podcast chapters", description: "Chapter titles and episode notes for podcasts.", where: "Podcasts", ready: false },
   ],
 };
@@ -58,6 +66,10 @@ const INSTALL_STEPS = [
 ];
 
 const UPDATE_STEPS = ["Your iPod's software already has this RainbOS, so it stays as it is", "Adding features to your iPod"];
+
+const ART_STEP = "Making album art";
+/** The pretend library: as many albums as the development player, more of them with art. */
+const ALBUMS = { total: 781, withArt: 412 };
 
 const RESTORE_STEPS = ["Checking the saved copy", "Writing it back to your iPod and checking it", "Tidying up your iPod's music volume"];
 
@@ -100,7 +112,7 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
     scenario === "update"
       ? {
           extensions: ["album-artists"],
-          offered: ["album-artists", "battery-percent", "crossfeed"],
+          offered: ["album-artists", "battery-percent", "crossfeed", "album-art"],
           notes: [{ id: "album-artists", file: "ALBUM-~1.RBX", refused: null, memory: { block: 5740, heapMost: 13448 } }],
           crashes: [{ name: "0001.txt", summary: "RainbOS 0.3 stopped in Album Artists: data abort at 0x11f30000" }],
         }
@@ -122,7 +134,14 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
   async function walk(steps: string[], onProgress: (p: Progress) => void) {
     for (let done = 0; done <= steps.length; done++) {
       onProgress({ steps, done });
-      if (done < steps.length) await wait(stepMs);
+      if (done === steps.length) break;
+      // The album art counts albums as it reads them, taking three steps' time over it.
+      if (steps[done] === ART_STEP)
+        for (let read = 0; read <= ALBUMS.total; read = read === ALBUMS.total ? read + 1 : Math.min(ALBUMS.total, read + 26)) {
+          onProgress({ steps, done, count: { done: read, total: ALBUMS.total, unit: "albums" } });
+          await wait(stepMs / 10);
+        }
+      else await wait(stepMs);
     }
   }
 
@@ -184,12 +203,14 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
     readInstalled: async () => structuredClone(onPlayer),
     coreIsCurrent: async () => report.player.rainbos === RELEASE.version,
     async install(request, onProgress) {
-      await walk(report.player.rainbos === RELEASE.version ? UPDATE_STEPS : INSTALL_STEPS, onProgress);
+      const art = request.extensions.includes("album-art");
+      const steps = report.player.rainbos === RELEASE.version ? UPDATE_STEPS : INSTALL_STEPS;
+      await walk(art ? [...steps, ART_STEP] : steps, onProgress);
       const offered = [...new Set([...onPlayer.offered, ...RELEASE.extensions.map((e) => e.id)])];
       onPlayer = { extensions: [...request.extensions], offered, notes: [], crashes: onPlayer.crashes };
       report = { ...report, player: { ...report.player, rainbos: RELEASE.version } };
       announce();
-      return { ok: true };
+      return art ? { ok: true, art: { kind: "made", withArt: ALBUMS.withArt, withoutArt: ALBUMS.total - ALBUMS.withArt } } : { ok: true };
     },
     findUnfinished: async () => (unfinished ? { startedAt: "2026-12-05T21:14:00Z" } : null),
     async restoreBackup(_playerId, onProgress) {

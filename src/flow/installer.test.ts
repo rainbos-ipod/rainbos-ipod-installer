@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Backend, PlayerReport } from "../backend/seam";
 import { createMockBackend } from "../dev/mock";
 import type { Scenario } from "../dev/scenarios";
-import { createInstaller, reviewSummary, type Installer } from "./installer";
+import { screenFor } from "../ui/screen";
+import { changeOf, createInstaller, installButton, reviewSummary, type Installer } from "./installer";
 
 let installer: Installer;
 let stop: () => void;
@@ -92,6 +93,41 @@ describe("with Apple's file in Downloads", () => {
     expect(state().phase).toBe("features");
     expect(state().player?.rainbos).not.toBeNull();
     expect(state().chosen).toEqual(chosen);
+  });
+});
+
+describe("making album art", () => {
+  it("counts the albums read while the art is made, then says how many got art", async () => {
+    await arrive("fresh-found");
+    installer.useFoundStock();
+    await settle();
+    expect(state().chosen).toContain("album-art");
+    installer.review();
+    installer.install();
+    const counts: number[] = [];
+    const unsubscribe = installer.subscribe(() => {
+      const p = state().progress;
+      if (p?.count && counts[counts.length - 1] !== p.count.done) counts.push(p.count.done);
+    });
+    await settle();
+    unsubscribe();
+    expect(counts[0]).toBe(0);
+    expect(counts[counts.length - 1]).toBe(781);
+    expect(counts).toEqual([...counts].sort((a, b) => a - b));
+    expect(state().phase).toBe("done");
+    expect(state().art).toEqual({ kind: "made", withArt: 412, withoutArt: 369 });
+  });
+
+  it("makes no art and reports none when Album Art isn't chosen", async () => {
+    await arrive("fresh-found");
+    installer.useFoundStock();
+    await settle();
+    installer.toggle("album-art");
+    installer.review();
+    installer.install();
+    await settle();
+    expect(state().progress?.steps).not.toContain("Making album art");
+    expect(state().art).toBeNull();
   });
 });
 
@@ -231,7 +267,7 @@ describe("with RainbOS already installed", () => {
     const install = vi.spyOn(backend, "install");
     installer.toggle("album-artists");
     installer.review();
-    expect(reviewSummary(state())).toEqual({ adding: ["Quick Scroll"], removing: ["Album Artists"] });
+    expect(reviewSummary(state())).toMatchObject({ adding: ["Quick Scroll"], removing: ["Album Artists"] });
     installer.install();
     await settle();
     expect(state().phase).toBe("done");
@@ -253,7 +289,107 @@ describe("with RainbOS already installed", () => {
     await settle();
     expect(state().coreCurrent).toBe(true);
     installer.back();
-    expect(state().coreCurrent).toBe(false);
+    expect(state().coreCurrent).toBeNull();
+  });
+});
+
+describe("what an update removes", () => {
+  const musicMenu = () => screenFor(state(), null).rows.map((r) => r.label);
+
+  it("marks an unticked installed extension as removed and drops it from the preview, and ticking it undoes both", async () => {
+    await arrive("update");
+    expect(changeOf(state(), "album-artists")).toBe("installed");
+    expect(changeOf(state(), "quick-scroll")).toBe("add");
+    expect(changeOf(state(), "crossfeed")).toBeNull();
+    expect(musicMenu()).toContain("Album Artists");
+
+    installer.toggle("album-artists");
+    expect(changeOf(state(), "album-artists")).toBe("remove");
+    expect(musicMenu()).not.toContain("Album Artists");
+    // Pointing at it says so, and the preview still leaves it out.
+    const pointed = screenFor(state(), "album-artists");
+    expect(pointed.caption).toBe("Album Artists will be removed from your iPod. Its settings are kept.");
+    expect(pointed.rows.map((r) => r.label)).not.toContain("Album Artists");
+
+    installer.toggle("album-artists");
+    expect(changeOf(state(), "album-artists")).toBe("installed");
+    expect(musicMenu()).toContain("Album Artists");
+  });
+
+  it("marks nothing on a first install", async () => {
+    await arrive("fresh-found");
+    installer.useFoundStock();
+    await settle();
+    expect(changeOf(state(), "album-artists")).toBeNull();
+    installer.toggle("album-artists");
+    expect(changeOf(state(), "album-artists")).toBeNull();
+  });
+
+  it("lists on review what is added, removed and kept, and whether the iPod's software changes", async () => {
+    await arrive("update");
+    installer.toggle("album-artists");
+    installer.review();
+    expect(reviewSummary(state())).toMatchObject({ software: "checking" });
+    await settle();
+    expect(reviewSummary(state())).toEqual({
+      adding: ["Quick Scroll"],
+      removing: ["Album Artists"],
+      keeping: [],
+      software: "update",
+      artAgain: false,
+    });
+  });
+
+  it("names the main button for what will happen, and won't install when nothing changes", async () => {
+    const backend = await arrive("update");
+    installer.review();
+    await settle();
+    expect(installButton(state())).toEqual({ label: "Update Michael's iPod", enabled: true });
+    installer.install();
+    await settle();
+    installer.startAgain();
+    await settle();
+
+    // Now on 0.4 with Album Artists and Quick Scroll: nothing to do.
+    installer.review();
+    await settle();
+    expect(reviewSummary(state())).toMatchObject({ software: "same", adding: [], removing: [], keeping: ["Album Artists", "Quick Scroll"] });
+    expect(installButton(state())).toEqual({ label: "No changes", enabled: false });
+    expect(screenFor(state(), null).caption).toBe("Nothing changes: your iPod already has RainbOS 0.4 with these features.");
+    const install = vi.spyOn(backend, "install");
+    installer.install();
+    expect(state().phase).toBe("confirm");
+    expect(install).not.toHaveBeenCalled();
+
+    installer.back();
+    installer.toggle("album-artists");
+    installer.review();
+    await settle();
+    expect(installButton(state())).toEqual({ label: "Remove Album Artists", enabled: true });
+    installer.back();
+    installer.toggle("crossfeed");
+    installer.review();
+    await settle();
+    expect(installButton(state())).toEqual({ label: "Update Michael's iPod", enabled: true });
+  });
+
+  it("makes the album art again when it is kept and nothing else changes", async () => {
+    const mock = createMockBackend("update");
+    const onPlayer = await mock.readInstalled("mock-michael");
+    await arrive("update", { ...mock, coreIsCurrent: async () => true, readInstalled: async () => ({ ...onPlayer, extensions: ["album-artists", "album-art"], offered: [] }) });
+    installer.review();
+    await settle();
+    expect(reviewSummary(state())).toMatchObject({ artAgain: true, adding: [], removing: [] });
+    expect(installButton(state())).toEqual({ label: "Make album art again", enabled: true });
+  });
+
+  it("keeps Install on a first install", async () => {
+    await arrive("fresh-found");
+    installer.useFoundStock();
+    await settle();
+    installer.review();
+    expect(reviewSummary(state()).software).toBe("install");
+    expect(installButton(state())).toEqual({ label: "Install on Michael's iPod", enabled: true });
   });
 });
 
