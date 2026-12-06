@@ -49,9 +49,14 @@ fn rbx(name: &str) -> Vec<u8> {
 
 /// A release whose core appends `core_bytes` at osos offset `at`, with Album Artists and Album Art.
 fn release(dir: &Path, at: u32, core_bytes: &str) -> Release {
-    let dir = dir.join("release");
+    versioned(dir, "0.2", at, core_bytes)
+}
+
+/// The same at `version`, in its own folder.
+fn versioned(dir: &Path, version: &str, at: u32, core_bytes: &str) -> Release {
+    let dir = dir.join(format!("release-{version}"));
     fs::create_dir_all(dir.join("extensions")).unwrap();
-    fs::write(dir.join("release.json"), r#"{"format": 1, "version": "0.2", "core": {"name": "RainbOS", "description": "Fixes."}}"#)
+    fs::write(dir.join("release.json"), format!(r#"{{"format": 1, "version": "{version}", "core": {{"name": "RainbOS", "description": "Fixes."}}}}"#))
         .unwrap();
     let core = format!(
         r#"{{"format": 1, "name": "RainbOS core", "description": "Fixes.", "stock_sha256": "{}",
@@ -100,7 +105,7 @@ impl Disk for FakeDisk {
 }
 
 fn request<'a>(release: &'a Release, stock: &'a [u8], extensions: &'a [String], remove_rockbox: bool) -> Request<'a> {
-    Request { player: PLAYER, stock, release, extensions, remove_rockbox }
+    Request { player: PLAYER, stock, release, extensions, remove_rockbox, osos_on_player: None }
 }
 
 fn ids(list: &[&str]) -> Vec<String> {
@@ -156,7 +161,7 @@ fn installs_the_core_and_exactly_the_chosen_extensions_with_a_backup_in_the_stor
 
     let chosen = ids(&["album-artists", "album-art"]);
     let req = request(&rel, &stock, &chosen, false);
-    assert_eq!(install::steps(&req).len(), 6);
+    assert_eq!(install::steps(&model(), &req).len(), 6);
     let mut seen = Vec::new();
     let done = install::run(&mut disk, &model(), &state, &req, &mut |n| seen.push(n)).unwrap();
 
@@ -167,15 +172,23 @@ fn installs_the_core_and_exactly_the_chosen_extensions_with_a_backup_in_the_stor
     assert_eq!(&area[osos][0x1000..], [0xc0, 0xff, 0xee, 0x00]);
     assert!(!state.join("intent.json").exists());
 
-    assert_eq!(backups(&state), [done.backup.clone()]);
-    let (saved, record) = backup::load(&done.backup).unwrap();
+    let backup_path = done.backup.clone().unwrap();
+    assert_eq!(backups(&state), [backup_path.clone()]);
+    let (saved, record) = backup::load(&backup_path).unwrap();
     assert_eq!((saved, record.source.as_str()), (stock, "fake"));
 
     let v = &disk.volume;
     let s = |p: &str| v.join(p).to_string_lossy().into_owned();
     assert_eq!(
         files_under(&v.join("RainbOS")),
-        [s("RainbOS/art/covers.bin"), s("RainbOS/ext/album-art.rbx"), s("RainbOS/ext/album-artists.rbx"), s("RainbOS/notes.txt"), s("RainbOS/version.txt")]
+        [
+            s("RainbOS/art/covers.bin"),
+            s("RainbOS/ext/album-art.rbx"),
+            s("RainbOS/ext/album-artists.rbx"),
+            s("RainbOS/notes.txt"),
+            s("RainbOS/offered.txt"),
+            s("RainbOS/version.txt")
+        ]
     );
     assert_eq!(fs::read(v.join("RainbOS/ext/album-artists.rbx")).unwrap(), rbx("album-artists"));
     assert_eq!(volume::version(v).as_deref(), Some("0.2"));
@@ -257,8 +270,122 @@ fn installs_a_real_release_on_a_copy_of_a_captured_area() {
 
     let done = install::run(&mut disk, &model, &dir.join("state"), &request(&rel, &stock, &chosen, true), &mut |_| {}).unwrap();
 
-    assert_eq!(backup::load(&done.backup).unwrap().0, captured);
+    assert_eq!(backup::load(&done.backup.unwrap()).unwrap().0, captured);
     let written = fs::read(&disk.area).unwrap();
     assert!(installer_core::recognise::firmware(&written, &model).is_ok_and(|f| !f.stock_osos && !f.rockbox));
     assert!(disk.volume.join("RainbOS/ext/album-artists.rbx").exists());
+
+    // Running again with the same release and no features changes only the volume.
+    let osos = osos_sha(&written);
+    let none = ids(&[]);
+    let again = Request { osos_on_player: Some(&osos), ..request(&rel, &stock, &none, false) };
+    assert!(!install::writes_firmware(&model, &again));
+    disk.opened = false;
+    install::run(&mut disk, &model, &dir.join("state"), &again, &mut |_| {}).unwrap();
+    assert!(!disk.opened && fs::read(&disk.area).unwrap() == written);
+    assert!(!disk.volume.join("RainbOS/ext/album-artists.rbx").exists());
+}
+
+/// The SHA-256 of the area's `osos`, as the watcher reads it when the player arrives.
+fn osos_sha(area: &[u8]) -> String {
+    let e = *parse(area).unwrap().find("osos").unwrap();
+    sha256_hex(&area[e.data()])
+}
+
+#[test]
+fn a_newer_release_replaces_an_older_core() {
+    let dir = folder("newer");
+    let (stock, state) = (synthetic::stock(), dir.join("state"));
+    let mut disk = FakeDisk::new(&dir, &stock);
+    let chosen = ids(&["album-artists"]);
+    let old = versioned(&dir, "0.1", 0x1000, "c0ffee00");
+    install::run(&mut disk, &model(), &state, &request(&old, &stock, &chosen, false), &mut |_| {}).unwrap();
+    let before = fs::read(&disk.area).unwrap();
+
+    let new = versioned(&dir, "0.2", 0x1000, "deadbeef0badf00d");
+    let req = Request { osos_on_player: Some(&osos_sha(&before)), ..request(&new, &stock, &chosen, false) };
+    assert!(install::writes_firmware(&model(), &req));
+    let done = install::run(&mut disk, &model(), &state, &req, &mut |_| {}).unwrap();
+
+    let area = fs::read(&disk.area).unwrap();
+    let osos = parse(&area).unwrap().find("osos").unwrap().data();
+    assert_eq!(&area[osos][0x1000..], [0xde, 0xad, 0xbe, 0xef, 0x0b, 0xad, 0xf0, 0x0d]);
+    assert_eq!(done.osos_sha256, osos_sha(&area));
+    assert!(installer_core::recognise::firmware(&area, &model()).is_ok_and(|f| !f.stock_osos && !f.rockbox));
+    // The backup is of the area with the older core, which is what a restore would put back.
+    assert_eq!(backup::load(&done.backup.unwrap()).unwrap().0, before);
+    assert_eq!(volume::version(&disk.volume).as_deref(), Some("0.2"));
+}
+
+#[test]
+fn an_update_that_only_changes_features_leaves_the_firmware_area_alone_and_keeps_settings() {
+    let dir = folder("features-only");
+    let (stock, state) = (synthetic::stock(), dir.join("state"));
+    let rel = release(&dir, 0x1000, "c0ffee00");
+    let mut disk = FakeDisk::new(&dir, &stock);
+    let both = ids(&["album-artists", "album-art"]);
+    install::run(&mut disk, &model(), &state, &request(&rel, &stock, &both, false), &mut |_| {}).unwrap();
+    let area = fs::read(&disk.area).unwrap();
+    fs::write(disk.volume.join("RainbOS/albumart.set"), b"saved").unwrap();
+    disk.opened = false;
+
+    let artists = ids(&["album-artists"]);
+    let osos = osos_sha(&area);
+    let req = Request { osos_on_player: Some(&osos), ..request(&rel, &stock, &artists, false) };
+    assert_eq!(install::steps(&model(), &req), [install::UNCHANGED, install::ADDING]);
+    let mut seen = Vec::new();
+    let done = install::run(&mut disk, &model(), &state, &req, &mut |n| seen.push(n)).unwrap();
+
+    assert_eq!(seen, [0, 1, 2]);
+    assert!(!disk.opened, "the firmware area was opened");
+    assert_eq!((done.backup, done.osos_sha256), (None, osos));
+    assert_eq!(fs::read(&disk.area).unwrap(), area);
+    assert_eq!(backups(&state).len(), 1);
+    assert_eq!(volume::extensions(&disk.volume).unwrap(), artists);
+    assert_eq!(fs::read(disk.volume.join("RainbOS/albumart.set")).unwrap(), b"saved");
+    assert_eq!(volume::offered(&disk.volume), ids(&["album-art", "album-artists"]));
+}
+
+#[test]
+fn a_player_whose_osos_is_not_the_releases_core_gets_the_write() {
+    let dir = folder("other-osos");
+    let stock = synthetic::stock();
+    let rel = release(&dir, 0x1000, "c0ffee00");
+    let chosen = ids(&["album-artists"]);
+    let apple = osos_sha(&stock);
+    assert!(install::writes_firmware(&model(), &Request { osos_on_player: Some(&apple), ..request(&rel, &stock, &chosen, false) }));
+    assert!(install::writes_firmware(&model(), &request(&rel, &stock, &chosen, false)));
+}
+
+/// The extensions-only update on a real FAT32 volume, when `RAINBOW_SCRATCH_VOLUME` names a scratch one, such as a
+/// disk image made with `hdiutil create -fs FAT32`. Never point it at an iPod.
+#[test]
+fn updates_features_on_a_scratch_fat32_volume() {
+    let Ok(scratch) = std::env::var("RAINBOW_SCRATCH_VOLUME") else {
+        eprintln!("skipped: set RAINBOW_SCRATCH_VOLUME");
+        return;
+    };
+    let dir = folder("scratch");
+    let (stock, state) = (synthetic::stock(), dir.join("state"));
+    let rel = release(&dir, 0x1000, "c0ffee00");
+    let mut disk = FakeDisk::new(&dir, &stock);
+    disk.volume = PathBuf::from(scratch);
+    let _ = fs::remove_dir_all(disk.volume.join("RainbOS"));
+    let both = ids(&["album-artists", "album-art"]);
+    install::run(&mut disk, &model(), &state, &request(&rel, &stock, &both, false), &mut |_| {}).unwrap();
+    fs::write(disk.volume.join("RainbOS/albumart.set"), b"saved").unwrap();
+    let area = fs::read(&disk.area).unwrap();
+    disk.opened = false;
+
+    let artists = ids(&["album-artists"]);
+    let osos = osos_sha(&area);
+    let req = Request { osos_on_player: Some(&osos), ..request(&rel, &stock, &artists, false) };
+    install::run(&mut disk, &model(), &state, &req, &mut |_| {}).unwrap();
+
+    assert!(!disk.opened);
+    let read = installer_core::on_player::read(&disk.volume).unwrap();
+    assert_eq!((read.extensions, read.offered), (artists, ids(&["album-art", "album-artists"])));
+    assert_eq!(fs::read(disk.volume.join("RainbOS/albumart.set")).unwrap(), b"saved");
+    let names: Vec<_> = fs::read_dir(disk.volume.join("RainbOS/ext")).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, ["album-artists.rbx"]);
 }

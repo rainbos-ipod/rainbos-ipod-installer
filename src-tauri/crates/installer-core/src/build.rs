@@ -66,6 +66,13 @@ const SHOWN: usize = 32;
 /// hash; `base` is the area read from the player. Every write is checked against the stock bytes it expects, and
 /// no two writes may touch the same byte, whichever patches they come from.
 pub fn build(model: &Model, stock: &[u8], base: &[u8], patches: &[Patch]) -> Result<Vec<u8>, BuildError> {
+    let osos = osos(model, stock, patches)?;
+    Ok(assemble(base, stock, &osos, &model.layout())?)
+}
+
+/// The `osos` image `build` puts in the area: the stock binary's, with the patches' writes. It depends on nothing
+/// read from the player, so it tells whether a player already holds what a build would write.
+pub fn osos(model: &Model, stock: &[u8], patches: &[Patch]) -> Result<Vec<u8>, BuildError> {
     if model.format != firmware_format::NAME {
         return Err(BuildError::UnsupportedFormat(model.format.clone()));
     }
@@ -109,7 +116,7 @@ pub fn build(model: &Model, stock: &[u8], base: &[u8], patches: &[Patch]) -> Res
     for (_, w) in &writes {
         osos[w.offset as usize..w.end()].copy_from_slice(&w.data);
     }
-    Ok(assemble(base, stock, &osos, &model.layout())?)
+    Ok(osos)
 }
 
 fn check_write(patch: &str, w: &Write, stock_osos: &[u8]) -> Result<(), BuildError> {

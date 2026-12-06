@@ -52,6 +52,11 @@ impl Mac for MacOs {
     }
 }
 
+/// Where the disk `bsd`'s music volume is mounted, if it is.
+pub fn mount_point(bsd: &str) -> Option<PathBuf> {
+    list(bsd).and_then(|(_, vs)| vs.into_iter().find_map(|v| v.mount))
+}
+
 /// The disk's size and volumes, from `diskutil list -plist`.
 fn list(bsd: &str) -> Option<(u64, Vec<Volume>)> {
     let out = Command::new("/usr/sbin/diskutil").args(["list", "-plist", bsd]).output().ok()?;
@@ -123,8 +128,7 @@ impl Disk for MacDisk {
         let step = Duration::from_millis(250);
         let mut waited = Duration::ZERO;
         loop {
-            let mounted = list(&self.bsd).and_then(|(_, vs)| vs.into_iter().find_map(|v| v.mount));
-            if let Some(m) = mounted {
+            if let Some(m) = mount_point(&self.bsd) {
                 return Ok(m);
             }
             if waited >= MOUNT_WAIT {

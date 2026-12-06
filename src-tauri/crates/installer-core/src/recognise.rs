@@ -86,12 +86,14 @@ pub fn disk_layout(sector0: &[u8], model: &Model) -> Result<DiskLayout, Refusal>
 }
 
 /// What the firmware area says about a player on the supported build.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Firmware {
     /// A Rockbox chain loader sits in `osos`, which an install removes.
     pub rockbox: bool,
     /// `osos` is Apple's, byte for byte.
     pub stock_osos: bool,
+    /// The SHA-256 of `osos` as the player holds it, which tells an update whether the core must be written.
+    pub osos_sha256: String,
 }
 
 /// Judges a firmware area against the model entry, with no stock binary at hand: the directory's version and
@@ -104,9 +106,11 @@ pub fn firmware(area: &[u8], model: &Model) -> Result<Firmware, Refusal> {
     if osos.version != model.directory_version || sha256_hex(&area[aupd.extent()]) != model.stock_aupd_sha256 {
         return Err(Refusal::EarlierBuild);
     }
+    let osos_sha256 = sha256_hex(&area[osos.data()]);
     Ok(Firmware {
         rockbox: checks::rockbox_loader(area).map_err(layout)?,
-        stock_osos: sha256_hex(&area[osos.data()]) == model.stock_osos_sha256,
+        stock_osos: osos_sha256 == model.stock_osos_sha256,
+        osos_sha256,
     })
 }
 
@@ -239,9 +243,11 @@ mod tests {
     #[test]
     fn knows_apples_own_software_and_a_changed_osos() {
         let m = model();
-        assert_eq!(firmware(&synthetic::stock(), &m), Ok(Firmware { rockbox: false, stock_osos: true }));
+        let judged = |a: &[u8]| firmware(a, &m).map(|f| (f.rockbox, f.stock_osos));
+        let stock = firmware(&synthetic::stock(), &m).unwrap();
+        assert_eq!((stock.rockbox, stock.stock_osos, stock.osos_sha256), (false, true, m.stock_osos_sha256.clone()));
         // Longer osos, aupd moved: the supported build, osos no longer Apple's.
-        assert_eq!(firmware(&synthetic::area(0x1400, 0x6000), &m), Ok(Firmware { rockbox: false, stock_osos: false }));
+        assert_eq!(judged(&synthetic::area(0x1400, 0x6000)), Ok((false, false)));
     }
 
     #[test]
@@ -250,7 +256,7 @@ mod tests {
         a[0x4600 + 0x1100..0x4600 + 0x1100 + 15].copy_from_slice(b"Loading Rockbox");
         let osos_sum = firmware_format::byte_sum(&a[0x4600..0x4600 + 0x1400]);
         synthetic::put_entry(&mut a, 0, b"osos", 0, 0x4400, 0x1400, 0x1000, osos_sum);
-        assert_eq!(firmware(&a, &model()), Ok(Firmware { rockbox: true, stock_osos: false }));
+        assert_eq!(firmware(&a, &model()).map(|f| (f.rockbox, f.stock_osos)), Ok((true, false)));
     }
 
     #[test]

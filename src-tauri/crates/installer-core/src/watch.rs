@@ -26,6 +26,10 @@ pub struct Player {
     pub rainbos: Option<String>,
     /// Rockbox's loader is in the firmware area, and an install removes it.
     pub rockbox: bool,
+    /// The SHA-256 of `osos` as read, or as an install left it, so an update that changes only extensions can
+    /// leave the firmware area alone. Not part of the seam.
+    #[serde(skip)]
+    pub osos_sha256: Option<String>,
 }
 
 /// What the seam's `watchPlayer` reports for an attached player.
@@ -121,6 +125,7 @@ impl<M: Mac> Watcher<M> {
             software: facts.software.clone().unwrap_or_else(|| "unknown".into()),
             rainbos: None,
             rockbox: false,
+            osos_sha256: None,
         };
         if !supported {
             return Report { player, refusal: Some(Refusal::UnsupportedModel), reading: false };
@@ -141,6 +146,7 @@ impl<M: Mac> Watcher<M> {
             Ok(f) => {
                 player.rockbox = f.rockbox;
                 player.rainbos = (!f.stock_osos && !f.rockbox).then(|| version.unwrap_or_else(|| "unknown".into()));
+                player.osos_sha256 = Some(f.osos_sha256);
                 if player.software == "unknown" {
                     player.software = self.model.build.rsplit(' ').next().unwrap_or_default().into();
                 }
@@ -374,7 +380,12 @@ mod tests {
         let (mac, mut w) = setup("rainbos-version", synthetic::area(0x1400, 0x6000));
         mac.described.borrow_mut().rainbos = Some("0.2".into());
         mac.attached.borrow_mut().push(ipod(0x1203));
-        assert_eq!(last(&poll(&mut w)).player.rainbos.as_deref(), Some("0.2"));
+        let p = last(&poll(&mut w)).player;
+        assert_eq!(p.rainbos.as_deref(), Some("0.2"));
+        // The osos read, which tells an update whether the core must be written again.
+        let area = synthetic::area(0x1400, 0x6000);
+        let osos = *firmware_format::parse(&area).unwrap().find("osos").unwrap();
+        assert_eq!(p.osos_sha256, Some(sha256_hex(&area[osos.data()])));
 
         // A version left on the volume says nothing when the firmware is Apple's again.
         let (mac, mut w) = setup("rainbos-restored", synthetic::stock());
@@ -429,6 +440,7 @@ mod tests {
                 software: "3.1.1".into(),
                 rainbos: None,
                 rockbox: true,
+                osos_sha256: Some("ab12".into()),
             },
             refusal: Some(Refusal::UnexpectedLayout { detail: "x".into() }),
             reading: false,
