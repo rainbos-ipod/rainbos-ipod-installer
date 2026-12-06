@@ -1,0 +1,18 @@
+[package]
+name = "rainbow-installer-app"
+description = "The Rainbow iPod Installer's window: a Tauri app whose commands are the seam the screens call."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+installer-core = { path = "../installer-core" }
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", features = [] }
+
+[features]
+# Tauri's CLI turns this on for a release build, to serve the built front end from inside the app.
+custom-protocol = ["tauri/custom-protocol"]
