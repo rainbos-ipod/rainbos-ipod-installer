@@ -186,7 +186,7 @@ the player never reads half a file. All numbers little-endian.
 | Offset | Field |
 |---|---|
 | `+0x00` | magic `RBA1` |
-| `+0x04` | version, 16 bits: 1 |
+| `+0x04` | version, 16 bits: 1; 2 since the amendment below |
 | `+0x06` | side in pixels, 16 bits: 48 |
 | `+0x08` | rowbytes, 16 bits: 12 |
 | `+0x0a` | depth, 16 bits: 2 |
@@ -208,6 +208,24 @@ strings the player shows and needs no track identifier the firmware may not keep
 At 42 entries a 512-byte sector, the extension finds an entry by binary search over sectors with one 512-byte
 buffer, about ten reads for 20,000 entries, then reads one picture. A library of 377 albums makes about 222 KB, one of
 3,000 albums about 1.8 MB.
+
+## Amended 2026-12-06: "no art" entries, version 2
+
+[Ticket 0088](../../issues/features/0088-a-placeholder-for-albums-not-yet-scanned.md) changed the file so Now
+Playing can tell an album without art from one synced since the file was made. The version at `+0x04` is now 2.
+The installer writes an entry for every album and artist pair it scans: with art, the picture's index; without, or
+when no picture of the album decodes, `0xffffffff`, "no art". Nothing else changed. The extension reads both
+versions:
+
+| Entry | Version 2 | Version 1 |
+|---|---|---|
+| A picture index | the picture | the picture |
+| `0xffffffff` | the stock layout | (not written) |
+| None | a built-in placeholder, "art not made yet" | the stock layout |
+
+A version 1 file therefore keeps working until the installer writes the file again. The placeholder's design is in
+[the extension's README](../../../rainbos-4g/extensions/album-art/README.md). Entries grow by one per album without
+art, 12 bytes each.
 
 ## The free-heap margin
 

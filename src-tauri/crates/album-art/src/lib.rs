@@ -1,19 +1,24 @@
 //! Album art for the 4G mono's Now Playing. The 4G mono's database has no artwork, so the installer reads the
 //! pictures embedded in the library's music files and writes `RainbOS/art/covers.bin`, which the album-art
-//! extension reads: one 48 x 48 picture in the screen's own format for each album and artist that has art. The
-//! layout and the reasons are in docs/research/album-art-on-the-4g-mono.md.
+//! extension reads: one 48 x 48 picture in the screen's own format for each album and artist that has art, and a
+//! "no art" entry for each one it scanned and found none for. The layout and the reasons are in
+//! docs/research/album-art-on-the-4g-mono.md.
 //!
 //! The file, all numbers little-endian:
 //!
 //! ```text
 //! 0x00  "RBA1"
-//! 0x04  u16 version 1, u16 side 48, u16 rowbytes 12, u16 depth 2
+//! 0x04  u16 version 2, u16 side 48, u16 rowbytes 12, u16 depth 2
 //! 0x0c  u32 entry count       0x10  u32 entry offset, 32
 //! 0x14  u32 picture count     0x18  u32 picture offset
 //! 0x1c  u32 0
-//! 0x20  entries, 12 bytes each, sorted by key, no two alike: u64 key, u32 picture index
+//! 0x20  entries, 12 bytes each, sorted by key, no two alike: u64 key, u32 picture index or 0xffffffff, no art
 //! then  pictures, 576 bytes each, each distinct picture once
 //! ```
+//!
+//! An album and artist pair with no entry was not in the library when the file was made, so the extension shows a
+//! placeholder that says its art is not made yet. Version 1 had no "no art" entries; a reader of a version 1 file
+//! treats every missing pair as having no art. Versions differ in nothing else.
 //!
 //! The key is FNV-1a, 64-bit, over the bytes of the album's UTF-16LE units, one zero unit, and the artist's units,
 //! each string cut to its first 255 units as the firmware's string pool hands it to Now Playing.
@@ -32,16 +37,22 @@ const HEADER: usize = 32;
 const ENTRY: usize = 12;
 /// The most units of a string the firmware keeps for Now Playing.
 const UNITS: usize = 255;
+/// The version this writes.
+const VERSION: u16 = 2;
+/// The picture index of an entry for an album and artist that was scanned and has no art.
+pub const NO_ART: u32 = 0xffff_ffff;
 
 #[derive(Debug, Default)]
 pub struct Summary {
     /// Tracks in the database.
     pub tracks: usize,
-    /// Album and artist pairs with a picture: entries in the file.
+    /// Album and artist pairs with a picture: entries in the file with a picture index.
     pub entries: usize,
+    /// Album and artist pairs scanned without finding a picture: "no art" entries in the file.
+    pub without_art: usize,
     /// Distinct pictures in the file.
     pub pictures: usize,
-    /// Files whose picture could not be read or decoded, and why. Their albums get no entry from them.
+    /// Files whose picture could not be read or decoded, and why. Their albums get no picture from them.
     pub problems: Vec<(PathBuf, String)>,
 }
 
@@ -63,7 +74,8 @@ pub fn build(volume: &Path) -> Result<(Vec<u8>, Summary), String> {
     let tracks = itunesdb::tracks(&db).map_err(|e| format!("{}: {e}", db_path.display()))?;
     let mut summary = Summary { tracks: tracks.len(), ..Summary::default() };
 
-    let mut entries: BTreeMap<u64, usize> = BTreeMap::new();
+    let mut entries: BTreeMap<u64, u32> = BTreeMap::new();
+    let mut scanned: Vec<u64> = Vec::new();
     let mut pictures: Vec<Vec<u8>> = Vec::new();
     let mut picture_index: HashMap<Vec<u8>, usize> = HashMap::new();
     for t in &tracks {
@@ -71,6 +83,7 @@ pub fn build(volume: &Path) -> Result<(Vec<u8>, Summary), String> {
             continue;
         }
         let k = key(&t.album, &t.artist);
+        scanned.push(k);
         if entries.contains_key(&k) {
             continue;
         }
@@ -82,17 +95,23 @@ pub fn build(volume: &Path) -> Result<(Vec<u8>, Summary), String> {
                     pictures.push(px);
                     pictures.len() - 1
                 });
-                entries.insert(k, index);
+                entries.insert(k, index as u32);
             }
             Ok(None) => {}
             Err(e) => summary.problems.push((file, e)),
         }
     }
 
+    summary.entries = entries.len();
+    for k in scanned {
+        entries.entry(k).or_insert(NO_ART);
+    }
+    summary.without_art = entries.len() - summary.entries;
+
     let picture_at = HEADER + ENTRY * entries.len();
     let mut out = Vec::with_capacity(picture_at + picture::BYTES * pictures.len());
     out.extend_from_slice(b"RBA1");
-    for v in [1u16, picture::SIDE as u16, picture::ROWBYTES as u16, 2] {
+    for v in [VERSION, picture::SIDE as u16, picture::ROWBYTES as u16, 2] {
         out.extend_from_slice(&v.to_le_bytes());
     }
     for v in [entries.len(), HEADER, pictures.len(), picture_at, 0] {
@@ -100,12 +119,11 @@ pub fn build(volume: &Path) -> Result<(Vec<u8>, Summary), String> {
     }
     for (k, i) in &entries {
         out.extend_from_slice(&k.to_le_bytes());
-        out.extend_from_slice(&(*i as u32).to_le_bytes());
+        out.extend_from_slice(&i.to_le_bytes());
     }
     for p in &pictures {
         out.extend_from_slice(p);
     }
-    summary.entries = entries.len();
     summary.pictures = pictures.len();
     Ok((out, summary))
 }

@@ -257,10 +257,11 @@ fn run_covers(a: &Args) -> Result<(), String> {
         println!("no art from {}: {why}", file.display());
     }
     println!(
-        "wrote {}: {} tracks, {} albums with art, {} pictures",
+        "wrote {}: {} tracks, {} albums with art, {} without, {} pictures",
         volume.join(album_art::COVERS_PATH).display(),
         s.tracks,
         s.entries,
+        s.without_art,
         s.pictures
     );
     Ok(())

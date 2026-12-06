@@ -154,7 +154,7 @@ fn u32_at(b: &[u8], at: usize) -> u32 {
 fn read_covers(root: &Path) -> Covers {
     let b = std::fs::read(root.join("RainbOS/art/covers.bin")).unwrap();
     assert_eq!(&b[..4], b"RBA1");
-    assert_eq!((u16_at(&b, 4), u16_at(&b, 6), u16_at(&b, 8), u16_at(&b, 10)), (1, 48, 12, 2));
+    assert_eq!((u16_at(&b, 4), u16_at(&b, 6), u16_at(&b, 8), u16_at(&b, 10)), (2, 48, 12, 2));
     assert_eq!(u32_at(&b, 0x10), 32);
     assert_eq!(u32_at(&b, 0x1c), 0);
     let (n, pics, pic_at) = (u32_at(&b, 0x0c) as usize, u32_at(&b, 0x14) as usize, u32_at(&b, 0x18) as usize);
@@ -176,6 +176,9 @@ fn levels(picture: &[u8]) -> Vec<Vec<u8>> {
 const OWLS_BIRDS: u64 = 0xeace5d64107bf834;
 const NIGHT_BIRDS: u64 = 0xeed8b33aa940904f;
 const OWLS_MOTHS: u64 = 0x5af34604c5da5cef;
+const BARE_MOTHS: u64 = 0xf9a6f43990f0822c;
+/// The picture index of an album that was scanned and has no art.
+const NO_ART: u32 = 0xffff_ffff;
 
 // ---- Tests ----------------------------------------------------------------------------------------------------------
 
@@ -211,7 +214,7 @@ fn a_cover_in_an_mp4_file_is_read_and_cropped_to_its_centred_square() {
 }
 
 #[test]
-fn albums_without_art_or_without_a_name_get_no_entry_and_a_shared_picture_is_stored_once() {
+fn an_album_without_art_gets_a_no_art_entry_one_without_a_name_none_and_a_shared_picture_is_stored_once() {
     let white = mp3_with(&[(3, solid(64, 255))]);
     let root = library("mixed", &[
         Track { album: "Owls", artist: "Moths", file: "A.mp3", bytes: white.clone() },
@@ -222,12 +225,23 @@ fn albums_without_art_or_without_a_name_get_no_entry_and_a_shared_picture_is_sto
         Track { album: "Night", artist: "Birds", file: "E.mp3", bytes: mp3_with(&[(3, solid(64, 0))]) },
     ]);
     let summary = album_art::write(&root).unwrap();
-    assert_eq!((summary.tracks, summary.entries, summary.pictures), (5, 3, 2));
+    assert_eq!((summary.tracks, summary.entries, summary.without_art, summary.pictures), (5, 3, 1, 2));
     let c = read_covers(&root);
-    let mut expected = vec![(OWLS_MOTHS, 0), (OWLS_BIRDS, 0), (NIGHT_BIRDS, 1)];
+    let mut expected = vec![(OWLS_MOTHS, 0), (OWLS_BIRDS, 0), (NIGHT_BIRDS, 1), (BARE_MOTHS, NO_ART)];
     expected.sort();
     assert_eq!(c.entries, expected);
     assert_eq!(c.pictures, vec![vec![0; 576], vec![0xff; 576]]);
+}
+
+#[test]
+fn an_album_takes_the_picture_of_a_later_track_when_its_first_has_none() {
+    let root = library("later", &[
+        Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: AUDIO.to_vec() },
+        Track { album: "Owls", artist: "Birds", file: "B.mp3", bytes: mp3_with(&[(3, solid(64, 0))]) },
+    ]);
+    let summary = album_art::write(&root).unwrap();
+    assert_eq!((summary.entries, summary.without_art), (1, 0));
+    assert_eq!(read_covers(&root).entries, vec![(OWLS_BIRDS, 0)]);
 }
 
 #[test]
@@ -259,7 +273,10 @@ fn a_picture_that_does_not_decode_is_reported_and_the_rest_still_written() {
     let summary = album_art::write(&root).unwrap();
     assert_eq!(summary.problems.len(), 1);
     assert!(summary.problems[0].0.ends_with("A.mp3"));
-    assert_eq!(read_covers(&root).entries, vec![(NIGHT_BIRDS, 0)]);
+    // Its album was scanned and has no art a person could see, so it shows as stock rather than as waiting.
+    let mut expected = vec![(NIGHT_BIRDS, 0), (OWLS_BIRDS, NO_ART)];
+    expected.sort();
+    assert_eq!(read_covers(&root).entries, expected);
 }
 
 #[test]
