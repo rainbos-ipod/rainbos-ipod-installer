@@ -1,13 +1,18 @@
 // "Add to your iPod": the RainbOS card, always included, then the extensions, ready ones first. On an update, each
 // extension shows what the player wrote about it at its last start, its memory or that it didn't load, and the
 // player's crash reports follow the list. On an update, each extension is also marked by what the update does to
-// it: kept ("Installed"), removed, or added.
+// it: kept ("Installed"), updated to a newer version in the release, removed, or added. One newer on the player than
+// in the release is kept unless the person chooses, under the list, to replace it with the release's.
 import { changeOf, type Change, type Installer, type State } from "../flow/installer";
+import { changeHint } from "./screen";
 
 const kb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1000))} KB`;
 
 const TAGS: Record<Exclude<Change, null>, { label: string; className: string }> = {
   installed: { label: "Installed", className: "bg-white/10 text-zinc-300" },
+  update: { label: "Update", className: "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/50" },
+  newer: { label: "Newer", className: "bg-white/10 text-zinc-300" },
+  replace: { label: "Replace", className: "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/50" },
   remove: { label: "Remove", className: "bg-rose-500/20 text-rose-200 ring-1 ring-rose-400/50" },
   add: { label: "Add", className: "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/50" },
 };
@@ -60,9 +65,9 @@ export default function Features({ state, installer, onPeek }: Props) {
                 aria-disabled={off}
                 aria-pressed={on}
                 title={
-                  change === "remove"
-                    ? `${e.name} will be removed from your iPod. Its settings are kept.`
-                    : (blocked ?? (note?.refused ? `Didn't load when your iPod last started: ${note.refused}` : e.description))
+                  changeHint(change, e.name) ??
+                  blocked ??
+                  (note?.refused ? `Didn't load when your iPod last started: ${note.refused}` : e.description)
                 }
                 className={`flex w-full items-center gap-3 px-4 py-2 text-left ${off ? "cursor-default text-zinc-500" : "hover:bg-white/10"}`}
               >
@@ -84,7 +89,32 @@ export default function Features({ state, installer, onPeek }: Props) {
           );
         })}
       </ul>
+      <NewerOnPlayer state={state} installer={installer} />
       <PlayerNotes state={state} />
+    </div>
+  );
+}
+
+/** Each extension newer on the player than in the release, with the choice to replace it, off until ticked. */
+function NewerOnPlayer({ state, installer }: { state: State; installer: Installer }) {
+  const newer = (state.release?.extensions ?? []).filter((e) => ["newer", "replace"].includes(changeOf(state, e.id) ?? ""));
+  if (!newer.length) return null;
+  return (
+    <div className="mt-3 space-y-2 rounded-xl bg-sky-500/10 px-4 py-3 text-xs text-sky-100 ring-1 ring-sky-400/40">
+      {newer.map((e) => {
+        const on = state.replace.includes(e.id);
+        return (
+          <div key={e.id}>
+            <p>Your iPod has a newer {e.name} than this release, perhaps a test build.</p>
+            <button onClick={() => installer.toggleReplace(e.id)} aria-pressed={on} className="mt-1 flex items-center gap-2 hover:text-white">
+              <span className={`grid h-4 w-4 place-items-center rounded text-[10px] ring-1 ${on ? "bg-sky-500 ring-sky-400" : "ring-sky-300/60"}`}>
+                {on ? "✓" : ""}
+              </span>
+              Replace it with this release's
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }

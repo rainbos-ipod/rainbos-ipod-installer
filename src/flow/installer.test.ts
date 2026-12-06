@@ -3,7 +3,7 @@ import type { Backend, PlayerReport } from "../backend/seam";
 import { createMockBackend } from "../dev/mock";
 import type { Scenario } from "../dev/scenarios";
 import { screenFor } from "../ui/screen";
-import { changeOf, createInstaller, installButton, reviewSummary, type Installer } from "./installer";
+import { changeOf, compareVersions, createInstaller, installButton, reviewSummary, type Installer } from "./installer";
 
 let installer: Installer;
 let stop: () => void;
@@ -243,7 +243,7 @@ describe("with RainbOS already installed", () => {
 
   it("ticks only what is installed when nothing says what was offered before", async () => {
     const mock = createMockBackend("update");
-    await arrive("update", { ...mock, readInstalled: async () => ({ extensions: ["album-artists"], offered: [], notes: [], crashes: [] }) });
+    await arrive("update", { ...mock, readInstalled: async () => ({ extensions: ["album-artists"], versions: {}, offered: [], notes: [], crashes: [] }) });
     expect(state().chosen).toEqual(["album-artists"]);
   });
 
@@ -298,7 +298,8 @@ describe("what an update removes", () => {
 
   it("marks an unticked installed extension as removed and drops it from the preview, and ticking it undoes both", async () => {
     await arrive("update");
-    expect(changeOf(state(), "album-artists")).toBe("installed");
+    // Album Artists is newer in this release than on the player.
+    expect(changeOf(state(), "album-artists")).toBe("update");
     expect(changeOf(state(), "quick-scroll")).toBe("add");
     expect(changeOf(state(), "crossfeed")).toBeNull();
     expect(musicMenu()).toContain("Album Artists");
@@ -312,7 +313,7 @@ describe("what an update removes", () => {
     expect(pointed.rows.map((r) => r.label)).not.toContain("Album Artists");
 
     installer.toggle("album-artists");
-    expect(changeOf(state(), "album-artists")).toBe("installed");
+    expect(changeOf(state(), "album-artists")).toBe("update");
     expect(musicMenu()).toContain("Album Artists");
   });
 
@@ -333,6 +334,7 @@ describe("what an update removes", () => {
     await settle();
     expect(reviewSummary(state())).toEqual({
       adding: ["Quick Scroll"],
+      updating: [],
       removing: ["Album Artists"],
       keeping: [],
       software: "update",
@@ -376,7 +378,13 @@ describe("what an update removes", () => {
   it("makes the album art again when it is kept and nothing else changes", async () => {
     const mock = createMockBackend("update");
     const onPlayer = await mock.readInstalled("mock-michael");
-    await arrive("update", { ...mock, coreIsCurrent: async () => true, readInstalled: async () => ({ ...onPlayer, extensions: ["album-artists", "album-art"], offered: [] }) });
+    await arrive("update", { ...mock, coreIsCurrent: async () => true, readInstalled: async () => ({
+        ...onPlayer,
+        extensions: ["album-artists", "album-art"],
+        versions: { "album-artists": "1.1", "album-art": "1.0" },
+        offered: [],
+      }),
+    });
     installer.review();
     await settle();
     expect(reviewSummary(state())).toMatchObject({ artAgain: true, adding: [], removing: [] });
@@ -390,6 +398,114 @@ describe("what an update removes", () => {
     installer.review();
     expect(reviewSummary(state()).software).toBe("install");
     expect(installButton(state())).toEqual({ label: "Install on Michael's iPod", enabled: true });
+  });
+});
+
+describe("what an update updates", () => {
+  /** The update scenario with the release's core already on the player and Quick Scroll left off, so the only
+   * change is what the versions say. */
+  async function onlyVersions(versions?: Record<string, string | null>) {
+    const mock = createMockBackend("update");
+    const backend: Backend = {
+      ...mock,
+      coreIsCurrent: async () => true,
+      readInstalled: async (id) => {
+        const now = await mock.readInstalled(id);
+        return { ...now, versions: versions ?? now.versions };
+      },
+    };
+    await arrive("update", backend);
+    installer.toggle("quick-scroll");
+    return backend;
+  }
+
+  it("compares versions as numbers, with no version older than any", () => {
+    expect(compareVersions("1.1", "1.0")).toBeGreaterThan(0);
+    expect(compareVersions("1.10", "1.9")).toBeGreaterThan(0);
+    expect(compareVersions("2.0", "1.12")).toBeGreaterThan(0);
+    expect(compareVersions("1.0", "1.0")).toBe(0);
+    expect(compareVersions("0.0", null)).toBeGreaterThan(0);
+    expect(compareVersions(null, "1.0")).toBeLessThan(0);
+    expect(compareVersions(undefined, null)).toBe(0);
+  });
+
+  it("tags an extension newer in the release as Update, lists it as updated and enables Update with no other change", async () => {
+    const backend = await onlyVersions();
+    expect(changeOf(state(), "album-artists")).toBe("update");
+    expect(screenFor(state(), "album-artists").caption).toBe("A newer Album Artists is in this release.");
+
+    installer.review();
+    await settle();
+    expect(reviewSummary(state())).toEqual({
+      adding: [],
+      updating: ["Album Artists"],
+      removing: [],
+      keeping: [],
+      software: "same",
+      artAgain: false,
+    });
+    expect(installButton(state())).toEqual({ label: "Update Michael's iPod", enabled: true });
+    expect(screenFor(state(), null).caption).toBe("Your iPod's software stays as it is; only its features change. Updates Album Artists.");
+
+    const install = vi.spyOn(backend, "install");
+    installer.install();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(install.mock.calls[0][0]).toMatchObject({ extensions: ["album-artists"], update: ["album-artists"] });
+    expect(state().progress?.steps).toContain("Adding features to your iPod and updating Album Artists");
+    await settle();
+    expect(screenFor(state(), null).caption).toContain("Album Artists, updated: Music › Album Artists.");
+
+    // The player now has the release's Album Artists, so there is nothing left to do.
+    installer.startAgain();
+    await settle();
+    expect(changeOf(state(), "album-artists")).toBe("installed");
+    installer.review();
+    await settle();
+    expect(installButton(state())).toEqual({ label: "No changes", enabled: false });
+  });
+
+  it("offers an update for a file on the player built before versions", async () => {
+    await onlyVersions({ "album-artists": null });
+    expect(changeOf(state(), "album-artists")).toBe("update");
+  });
+
+  it("leaves an extension alone when the player has the release's version, and unticking an update still removes it", async () => {
+    await onlyVersions({ "album-artists": "1.1" });
+    expect(changeOf(state(), "album-artists")).toBe("installed");
+    installer.review();
+    await settle();
+    expect(installButton(state())).toEqual({ label: "No changes", enabled: false });
+
+    await onlyVersions();
+    installer.toggle("album-artists");
+    expect(changeOf(state(), "album-artists")).toBe("remove");
+  });
+
+  it("keeps a newer extension on the player unless the person chooses to replace it", async () => {
+    const backend = await onlyVersions({ "album-artists": "1.4" });
+    expect(changeOf(state(), "album-artists")).toBe("newer");
+    expect(screenFor(state(), "album-artists").caption).toBe("Your iPod has a newer Album Artists than this release. It stays as it is.");
+    installer.review();
+    await settle();
+    expect(reviewSummary(state())).toMatchObject({ updating: [], keeping: ["Album Artists"] });
+    expect(installButton(state()).label).toBe("No changes");
+
+    installer.back();
+    installer.toggleReplace("album-artists");
+    expect(changeOf(state(), "album-artists")).toBe("replace");
+    installer.review();
+    await settle();
+    expect(reviewSummary(state())).toMatchObject({ updating: ["Album Artists"], keeping: [] });
+    const install = vi.spyOn(backend, "install");
+    installer.install();
+    await settle();
+    expect(install.mock.calls[0][0].update).toEqual(["album-artists"]);
+
+    // Choosing it again takes the choice back.
+    await onlyVersions({ "album-artists": "1.4" });
+    installer.toggleReplace("album-artists");
+    installer.toggleReplace("album-artists");
+    expect(changeOf(state(), "album-artists")).toBe("newer");
   });
 });
 

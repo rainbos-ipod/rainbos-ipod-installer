@@ -56,6 +56,10 @@ export type State = {
   release: Release | null;
   /** Extensions already on the player. */
   installed: string[];
+  /** The version of each extension on the player, null for one built before versions. */
+  versions: Record<string, string | null>;
+  /** Installed extensions newer on the player than in the release, which the person chose to replace. */
+  replace: string[];
   /** Extensions the player should have after the install. */
   chosen: string[];
   /** What the player wrote about its extensions at its last start. */
@@ -87,6 +91,8 @@ const initial: State = {
   stock: { kind: "missing" },
   release: null,
   installed: [],
+  versions: {},
+  replace: [],
   chosen: [],
   notes: [],
   crashes: [],
@@ -136,7 +142,7 @@ export function createInstaller(backend: Backend) {
       player.rainbos ? backend.readInstalled(player.id) : Promise.resolve(null),
     ]);
     if (gen !== generation) return;
-    const known = { release, installed: onPlayer?.extensions ?? [], chosen: choose(release, onPlayer), notes: onPlayer?.notes ?? [], crashes: onPlayer?.crashes ?? [] };
+    const known = { release, installed: onPlayer?.extensions ?? [], versions: onPlayer?.versions ?? {}, chosen: choose(release, onPlayer), notes: onPlayer?.notes ?? [], crashes: onPlayer?.crashes ?? [] };
     // A file the person chose before is still there, so there is nothing to ask for.
     if (stock?.remembered) return set({ phase: "features", stock: { kind: "ok", file: stock }, ...known });
     set({ phase: "firmware", stock: stock ? { kind: "found", file: stock } : { kind: "missing" }, ...known });
@@ -237,6 +243,12 @@ export function createInstaller(backend: Backend) {
       if (blockers(id).length) return;
       set({ chosen: [...state.chosen, id] });
     },
+    /** For an extension newer on the player than in the release: replace it with the release's, or keep it. */
+    toggleReplace(id: string) {
+      const change = changeOf(state, id);
+      if (change === "newer") set({ replace: [...state.replace, id] });
+      else if (change === "replace") set({ replace: state.replace.filter((r) => r !== id) });
+    },
     /** Why an extension can't be chosen now, or null when it can. */
     blockedReason(id: string) {
       if (state.chosen.includes(id)) return null;
@@ -257,7 +269,8 @@ export function createInstaller(backend: Backend) {
       const { player, stock, phase, chosen } = state;
       if (phase !== "confirm" || !player || stock.kind !== "ok" || !installButton(state).enabled) return;
       set({ phase: "installing", progress: null });
-      const request = { playerId: player.id, stockPath: stock.file.path, extensions: chosen, removeRockbox: player.rockbox };
+      const update = chosen.filter((id) => ["update", "replace"].includes(changeOf(state, id) ?? ""));
+      const request = { playerId: player.id, stockPath: stock.file.path, extensions: chosen, update, removeRockbox: player.rockbox };
       void run((p) => backend.install(request, p), { restored: false });
     },
     /** From the Unfinished screen: ask the person to confirm putting the saved copy back. */
@@ -314,24 +327,60 @@ function choose(release: Release, onPlayer: OnPlayer | null): string[] {
 /** The extension whose data, the album art, is made again on every install that keeps it. */
 const ALBUM_ART = "album-art";
 
+/** The parts of a "major.minor" version, or null for none or one that isn't one. */
+const parts = (v: string | null | undefined) => {
+  const m = v ? /^(\d+)\.(\d+)$/.exec(v) : null;
+  return m ? [Number(m[1]), Number(m[2])] : null;
+};
+
 /**
- * How an update changes an extension: one on the player that stays ("installed"), one on the player that the
- * person unticked ("remove"), or one the player lacks that is ticked ("add"). Null for one that is neither on the
- * player nor ticked, and for every extension on a first install, where everything ticked is new.
+ * Compares two extension versions as numbers, major then minor: negative when `a` is older, positive when newer,
+ * 0 when the same. No version, as in a file built before versions, is older than any.
  */
-export type Change = "installed" | "remove" | "add" | null;
+export function compareVersions(a: string | null | undefined, b: string | null | undefined): number {
+  const [x, y] = [parts(a), parts(b)];
+  if (!x || !y) return (x ? 1 : 0) - (y ? 1 : 0);
+  return x[0] - y[0] || x[1] - y[1];
+}
+
+/**
+ * Where an installed extension's newer version is: in the release, on the player (as after a developer copied a test
+ * build), or neither. One the back end gave no version for at all is taken as the same.
+ */
+export function newerIn(state: State, id: string): "release" | "player" | null {
+  if (!state.installed.includes(id) || !(id in state.versions)) return null;
+  const released = state.release?.extensions.find((e) => e.id === id);
+  if (!released) return null;
+  const order = compareVersions(released.version, state.versions[id]);
+  return order > 0 ? "release" : order < 0 ? "player" : null;
+}
+
+/**
+ * How an update changes an extension. One on the player and ticked stays as it is ("installed"), is updated to the
+ * release's newer version ("update"), or, when the player's is newer, is kept ("newer") or replaced with the
+ * release's because the person chose that ("replace"). One on the player that the person unticked is removed
+ * ("remove"), and one the player lacks that is ticked is added ("add"). Null for one that is neither on the player
+ * nor ticked, and for every extension on a first install, where everything ticked is new.
+ */
+export type Change = "installed" | "update" | "newer" | "replace" | "remove" | "add" | null;
 
 export function changeOf(state: State, id: string): Change {
   if (!state.player?.rainbos) return null;
   const on = state.installed.includes(id);
   const chosen = state.chosen.includes(id);
-  return on ? (chosen ? "installed" : "remove") : chosen ? "add" : null;
+  if (!on) return chosen ? "add" : null;
+  if (!chosen) return "remove";
+  const newer = newerIn(state, id);
+  if (newer === "release") return "update";
+  if (newer === "player") return state.replace.includes(id) ? "replace" : "newer";
+  return "installed";
 }
 
 /**
- * What the review step says will change, in feature names. `software` is what happens to the iPod's software:
- * RainbOS installed for the first time, updated to this release, left as it is, or not yet known while the back end
- * is asked. `artAgain` is true when Album Art stays and its art is made again from the music now on the player.
+ * What the review step says will change, in feature names. `updating` is the installed features copied again from
+ * the release, newer there or replacing a newer one on the player; `keeping` is the rest left as they are.
+ * `software` is what happens to the iPod's software: RainbOS installed for the first time, updated to this release,
+ * left as it is, or not yet known while the back end is asked. `artAgain` is true when Album Art stays and its art is made again from the music now on the player.
  */
 export function reviewSummary(state: State) {
   const name = (id: string) => state.release?.extensions.find((e) => e.id === id)?.name ?? id;
@@ -342,24 +391,28 @@ export function reviewSummary(state: State) {
       : state.coreCurrent
         ? "same"
         : "update";
+  const copied = (id: string) => ["update", "replace"].includes(changeOf(state, id) ?? "");
+  const kept = state.installed.filter((id) => state.chosen.includes(id));
   return {
     adding: state.chosen.filter((id) => !state.installed.includes(id)).map(name),
+    updating: kept.filter(copied).map(name),
     removing: state.installed.filter((id) => !state.chosen.includes(id)).map(name),
-    keeping: state.installed.filter((id) => state.chosen.includes(id)).map(name),
+    keeping: kept.filter((id) => !copied(id)).map(name),
     software,
     artAgain: state.installed.includes(ALBUM_ART) && state.chosen.includes(ALBUM_ART),
   };
 }
 
 /**
- * The main button on the review step. A first install says Install. An update says Update when anything changes,
- * names what it removes when removing is all it does, and is disabled with "No changes" when nothing would.
+ * The main button on the review step. A first install says Install. An update says Update when anything is added
+ * or updated or the software changes, names what it removes when removing is all it does, and is disabled with
+ * "No changes" when nothing would.
  */
 export function installButton(state: State): { label: string; enabled: boolean } {
   const player = state.player?.name ?? "your iPod";
-  const { adding, removing, software, artAgain } = reviewSummary(state);
+  const { adding, updating, removing, software, artAgain } = reviewSummary(state);
   if (software === "install") return { label: `Install on ${player}`, enabled: true };
-  if (adding.length || software === "update") return { label: `Update ${player}`, enabled: true };
+  if (adding.length || updating.length || software === "update") return { label: `Update ${player}`, enabled: true };
   if (removing.length) {
     const what = removing.length === 1 ? removing[0] : `${removing.length} features`;
     // While the back end is asked, the software may change too, so the button waits for the answer.

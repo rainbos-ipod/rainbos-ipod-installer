@@ -1,12 +1,12 @@
 // The review step's list of what the install changes, beside the iPod in the features column's place: the iPod's
-// software, then each feature added, removed and kept, so nothing changes without being named before Install.
-import { reviewSummary, type State } from "../flow/installer";
+// software, then each feature added, updated, removed and kept, so nothing changes without being named before Install.
+import { changeOf, reviewSummary, type State } from "../flow/installer";
 import { ChangeTag } from "./Features";
 
 export default function Review({ state }: { state: State }) {
   const release = state.release;
   if (!release) return null;
-  const { adding, removing, keeping, software, artAgain } = reviewSummary(state);
+  const { adding, updating, removing, keeping, software, artAgain } = reviewSummary(state);
   const version = `RainbOS ${release.version}`;
   const softwareLine = {
     install: `${version} is installed. We keep a copy of your iPod's software on this Mac first.`,
@@ -14,7 +14,7 @@ export default function Review({ state }: { state: State }) {
     same: "Stays as it is.",
     checking: "Checking whether it changes…",
   }[software];
-  const nothing = software === "same" && !adding.length && !removing.length && !artAgain;
+  const nothing = software === "same" && !adding.length && !updating.length && !removing.length && !artAgain;
   // On a first install every chosen feature is added, so the tags would say nothing; the list alone does.
   const update = software !== "install";
   return (
@@ -31,6 +31,15 @@ export default function Review({ state }: { state: State }) {
             {update && <ChangeTag change="add" />}
           </li>
         ))}
+        {updating.map((name) => {
+          const id = release.extensions.find((e) => e.name === name)?.id ?? name;
+          return (
+            <li key={`update-${name}`} className="flex items-center gap-3 px-4 py-2">
+              <span className="flex-1">{name}</span>
+              <ChangeTag change={changeOf(state, id) === "replace" ? "replace" : "update"} />
+            </li>
+          );
+        })}
         {removing.map((name) => (
           <li key={`remove-${name}`} className="flex items-center gap-3 px-4 py-2">
             <span className="flex-1">
@@ -49,7 +58,7 @@ export default function Review({ state }: { state: State }) {
         {artAgain && (
           <li className="px-4 py-2 text-xs text-zinc-400">Album art is made again from the music on your iPod now.</li>
         )}
-        {nothing && <li className="px-4 py-2 text-zinc-400">No feature is added or removed.</li>}
+        {nothing && <li className="px-4 py-2 text-zinc-400">No feature is added, updated or removed.</li>}
         {!update && !adding.length && <li className="px-4 py-2 text-zinc-400">RainbOS alone, with no features.</li>}
       </ul>
     </div>

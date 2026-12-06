@@ -68,6 +68,8 @@ export type Extension = {
   menuItem?: MenuItem;
   /** Extensions that can't be chosen alongside this one, declared or found by overlapping writes. */
   conflicts?: string[];
+  /** Its version, "major.minor", as its container carries it; absent for one built before versions. Never shown. */
+  version?: string;
 };
 
 /** A RainbOS release: the core, always included, and the extensions a person can choose. */
@@ -107,6 +109,8 @@ export type CrashReport = { name: string; summary: string };
 export type OnPlayer = {
   /** The extensions in RainbOS/ext. */
   extensions: string[];
+  /** Each one's version as its file carries it, or null for a file built before versions, older than any. */
+  versions: Record<string, string | null>;
   /** Every extension a release offered at earlier installs; empty when none was recorded. */
   offered: string[];
   notes: ExtensionNote[];
@@ -119,6 +123,11 @@ export type InstallRequest = {
   stockPath: string;
   /** Every extension the player should have afterwards; installed ones missing here are removed. */
   extensions: string[];
+  /**
+   * Installed extensions to copy again from the release: newer there, or newer on the player when the person chose
+   * the release's. Ones the player lacks are copied anyway; any other installed one is left as it is.
+   */
+  update: string[];
   /** The person agreed to replace Rockbox's loader on this player. */
   removeRockbox: boolean;
 };

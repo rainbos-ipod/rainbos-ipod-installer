@@ -29,12 +29,28 @@ const RELEASE: Release = {
       where: "Music › Album Artists",
       ready: true,
       menuItem: { menu: "Music", after: "Artists", label: "Album Artists" },
+      // Fixed since the update scenario's player got 1.0.
+      version: "1.1",
     },
     { id: "gapless", name: "Gapless playback", description: "Live albums and mixes play without a pause between tracks.", where: "Settings › Gapless", ready: false },
     { id: "hold-menu", name: "Hold Menu for Home", description: "Hold Menu on any screen to jump back to the main menu.", where: "Everywhere", ready: false },
     // Pretend, so the list is long enough to scroll.
-    { id: "quick-scroll", name: "Quick Scroll", description: "Spin fast through a long list and a big letter shows where you are.", where: "Every long list", ready: true },
-    { id: "battery-percent", name: "Battery percentage", description: "Shows the charge as a number at the top of the screen.", where: "Top of the screen", ready: true },
+    {
+      id: "quick-scroll",
+      name: "Quick Scroll",
+      description: "Spin fast through a long list and a big letter shows where you are.",
+      where: "Every long list",
+      ready: true,
+      version: "1.0",
+    },
+    {
+      id: "battery-percent",
+      name: "Battery percentage",
+      description: "Shows the charge as a number at the top of the screen.",
+      where: "Top of the screen",
+      ready: true,
+      version: "1.0",
+    },
     { id: "album-shuffle", name: "Album shuffle", description: "Shuffle whole albums, each played in order.", where: "Settings › Shuffle", ready: false },
     {
       id: "crossfeed",
@@ -43,6 +59,7 @@ const RELEASE: Release = {
       where: "Settings › Crossfeed",
       ready: true,
       menuItem: { menu: "Settings", after: "Sound Check", label: "Crossfeed" },
+      version: "1.0",
     },
     {
       id: "album-art",
@@ -51,6 +68,7 @@ const RELEASE: Release = {
       where: "Now Playing",
       ready: true,
       menuItem: { menu: "Settings", after: "Contrast", label: "Update Album Art" },
+      version: "1.0",
     },
     { id: "podcast-chapters", name: "Podcast chapters", description: "Chapter titles and episode notes for podcasts.", where: "Podcasts", ready: false },
   ],
@@ -62,10 +80,18 @@ const INSTALL_STEPS = [
   "Preparing RainbOS",
   "Writing RainbOS to your iPod",
   "Checking what was written",
-  "Adding features to your iPod",
 ];
 
-const UPDATE_STEPS = ["Your iPod's software already has this RainbOS, so it stays as it is", "Adding features to your iPod"];
+const UPDATE_STEPS = ["Your iPod's software already has this RainbOS, so it stays as it is"];
+
+/** The step that copies extensions, naming those it updates, as the real one does. */
+function addingStep(update: string[]): string {
+  const names = update.map((id) => RELEASE.extensions.find((e) => e.id === id)?.name ?? id);
+  const adding = "Adding features to your iPod";
+  if (!names.length) return adding;
+  const last = names.pop();
+  return `${adding} and updating ${names.length ? `${names.join(", ")} and ${last}` : last}`;
+}
 
 const ART_STEP = "Making album art";
 /** The pretend library: as many albums as the development player, more of them with art. */
@@ -107,16 +133,17 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
           },
           refusal: REFUSALS[scenario] ?? null,
         };
-  // An update's player had 0.3 with Album Artists, and its person left off two features 0.3 offered.
+  // An update's player had 0.3 with Album Artists 1.0, and its person left off two features 0.3 offered.
   let onPlayer: OnPlayer =
     scenario === "update"
       ? {
           extensions: ["album-artists"],
+          versions: { "album-artists": "1.0" },
           offered: ["album-artists", "battery-percent", "crossfeed", "album-art"],
           notes: [{ id: "album-artists", file: "ALBUM-~1.RBX", refused: null, memory: { block: 5740, heapMost: 13448 } }],
           crashes: [{ name: "0001.txt", summary: "RainbOS 0.3 stopped in Album Artists: data abort at 0x11f30000" }],
         }
-      : { extensions: [], offered: [], notes: [], crashes: [] };
+      : { extensions: [], versions: {}, offered: [], notes: [], crashes: [] };
   let unfinished = scenario === "interrupted";
   // A firmware area left half written doesn't read as Apple's software, so the player is reported as it would be.
   if (unfinished) report.refusal = { kind: "unexpected-layout", detail: "its firmware area's directory doesn't parse" };
@@ -204,10 +231,17 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
     coreIsCurrent: async () => report.player.rainbos === RELEASE.version,
     async install(request, onProgress) {
       const art = request.extensions.includes("album-art");
-      const steps = report.player.rainbos === RELEASE.version ? UPDATE_STEPS : INSTALL_STEPS;
+      const firmware = report.player.rainbos === RELEASE.version ? UPDATE_STEPS : INSTALL_STEPS;
+      const steps = [...firmware, addingStep(request.update)];
       await walk(art ? [...steps, ART_STEP] : steps, onProgress);
       const offered = [...new Set([...onPlayer.offered, ...RELEASE.extensions.map((e) => e.id)])];
-      onPlayer = { extensions: [...request.extensions], offered, notes: [], crashes: onPlayer.crashes };
+      // Only added and updated extensions are copied; the rest keep the version they had.
+      const version = (id: string) =>
+        id in onPlayer.versions && !request.update.includes(id)
+          ? onPlayer.versions[id]
+          : (RELEASE.extensions.find((e) => e.id === id)?.version ?? null);
+      const versions = Object.fromEntries(request.extensions.map((id) => [id, version(id)]));
+      onPlayer = { extensions: [...request.extensions], versions, offered, notes: [], crashes: onPlayer.crashes };
       report = { ...report, player: { ...report.player, rainbos: RELEASE.version } };
       announce();
       return art ? { ok: true, art: { kind: "made", withArt: ALBUMS.withArt, withoutArt: ALBUMS.total - ALBUMS.withArt } } : { ok: true };

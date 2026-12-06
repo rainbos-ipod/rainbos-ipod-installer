@@ -1,11 +1,27 @@
 // What the big iPod's own screen shows, and the caption under it, for each moment of the flow.
 import type { Art, Extension } from "../backend/seam";
-import { changeOf, reviewSummary, type State } from "../flow/installer";
+import { changeOf, reviewSummary, type Change, type State } from "../flow/installer";
 
 /** A line on the iPod's screen; `plain` for a line that leads nowhere, which has no arrow. */
 export type Row = { label: string; highlight?: boolean; isNew?: boolean; plain?: boolean };
 /** `bar`, from 0 to 1, draws a progress bar on the iPod's screen under the rows. */
 export type Screen = { title: string; rows: Row[]; caption: string; bar?: number };
+
+/** What pointing at an extension says about what an update does to it, or null when it does nothing to say. */
+export function changeHint(change: Change, name: string): string | null {
+  switch (change) {
+    case "update":
+      return `A newer ${name} is in this release.`;
+    case "newer":
+      return `Your iPod has a newer ${name} than this release. It stays as it is.`;
+    case "replace":
+      return `Your iPod's newer ${name} is replaced with this release's.`;
+    case "remove":
+      return `${name} will be removed from your iPod. Its settings are kept.`;
+    default:
+      return null;
+  }
+}
 
 const MAIN_MENU = ["Music", "Extras", "Settings", "Shuffle Songs"];
 // Apple's menus in 3.1.1, as docs/research/menus-strings-settings.md and settings-items.md read them.
@@ -78,10 +94,10 @@ function refusalCaption(s: State): string {
 }
 
 function reviewCaption(s: State): string {
-  const { adding, removing, software, artAgain } = reviewSummary(s);
+  const { adding, updating, removing, software, artAgain } = reviewSummary(s);
   const version = s.release ? `RainbOS ${s.release.version}` : "RainbOS";
   if (software === "install") return adding.length ? `Installs ${version} with ${list(adding)}.` : `Installs ${version}.`;
-  if (software === "same" && !adding.length && !removing.length)
+  if (software === "same" && !adding.length && !updating.length && !removing.length)
     return artAgain
       ? "Your iPod's software and features stay as they are. Its album art is made again from the music on it now."
       : `Nothing changes: your iPod already has ${version} with these features.`;
@@ -93,6 +109,7 @@ function reviewCaption(s: State): string {
         : `Updates to ${version}.`,
   ];
   if (adding.length) parts.push(`Adds ${list(adding)}.`);
+  if (updating.length) parts.push(`Updates ${list(updating)}.`);
   if (removing.length) parts.push(`Removes ${list(removing)}, keeping ${removing.length === 1 ? "its" : "their"} settings.`);
   return parts.join(" ");
 }
@@ -105,10 +122,12 @@ function artCaption(art: Art | null): string[] {
   return art.withoutArt ? [made, `The other ${art.withoutArt} have no picture in their music files.`] : [made];
 }
 
-function doneCaption(chosen: Extension[], art: Art | null): string {
+function doneCaption(s: State, chosen: Extension[]): string {
   const done = "Done. Eject it in Finder and unplug it; it restarts with RainbOS.";
+  const updated = (e: Extension) => ["update", "replace"].includes(changeOf(s, e.id) ?? "");
   // Where values read as places ("Settings › Gapless") or as scopes ("Everywhere"), so each follows its name.
-  return [done, ...chosen.map((e) => `${e.name}: ${e.where}.`), ...artCaption(art)].join(" ");
+  const lines = chosen.map((e) => `${e.name}${updated(e) ? ", updated" : ""}: ${e.where}.`);
+  return [done, ...lines, ...artCaption(s.art)].join(" ");
 }
 
 const stepLabel = (s: State) => {
@@ -169,14 +188,16 @@ export function screenFor(s: State, peek: string | null): Screen {
     case "confirm": {
       const f = extensions.find((e) => e.id === peek);
       if (f && !f.ready) return { title: "Soon", rows: [], caption: `${f.name} isn't ready yet.` };
-      const removed = f && changeOf(s, f.id) === "remove";
+      const change = f ? changeOf(s, f.id) : null;
+      const removed = change === "remove";
       // A feature pointed at shows its item, unless it is to be removed: the preview shows the iPod as it will be.
       const shown = f && !chosen.includes(f) && !removed ? [...chosen, f] : chosen;
       // The menu the pointed-at feature adds to, or Music.
       const title = f?.menuItem && MENUS[f.menuItem.menu] ? f.menuItem.menu : "Music";
       const refused = f && s.notes.find((n) => n.id === f.id)?.refused;
-      const caption = removed
-        ? `${f.name} will be removed from your iPod. Its settings are kept.`
+      const hint = f && changeHint(change, f.name);
+      const caption = hint
+        ? hint
         : f
           ? `${f.description} (${f.where})${refused ? ` It didn't load when your iPod last started: ${refused}.` : ""}`
           : s.phase === "confirm"
@@ -191,6 +212,6 @@ export function screenFor(s: State, peek: string | null): Screen {
     case "done":
       return s.restored
         ? { title: "iPod", rows: MAIN_MENU.slice(0, 3).map((label) => ({ label })), caption: "Back as it was. Eject it in Finder and unplug it." }
-        : { title: "Music", rows: onScreen(menu("Music", chosen, null)), caption: doneCaption(chosen, s.art) };
+        : { title: "Music", rows: onScreen(menu("Music", chosen, null)), caption: doneCaption(s, chosen) };
   }
 }
