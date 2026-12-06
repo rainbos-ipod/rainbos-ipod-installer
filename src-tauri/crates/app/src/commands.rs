@@ -1,10 +1,11 @@
 //! The seam's commands, answered from `installer-core`.
 
 use crate::stock::{self, StockCheck, StockFile};
-use installer_core::attached::{MacDisk, MacOs};
+use installer_core::attached::{self, MacDisk, MacOs};
 use installer_core::install::{self, Installed};
 use installer_core::intent;
 use installer_core::model::Model;
+use installer_core::on_player::{self, OnPlayer};
 use installer_core::recover::{self, Restored};
 use installer_core::release::{self, Release};
 use installer_core::store;
@@ -257,11 +258,49 @@ impl Outcome {
     }
 }
 
-/// The player as it is after an install: RainbOS at the release's version, and Rockbox's loader only if kept.
+/// The player as it is after an install: RainbOS at the release's version, its `osos` as written, and Rockbox's
+/// loader only if kept.
 fn after_install(mut report: Report, done: &Installed) -> Report {
     report.player.rainbos = Some(done.version.clone());
     report.player.rockbox = done.rockbox;
+    report.player.osos_sha256 = Some(done.osos_sha256.clone());
     report
+}
+
+/// The player's `osos` as last read or written, only while it is reported as running RainbOS, so a report a
+/// restore left behind never lets an install skip the firmware.
+fn osos_on_player(report: &Report) -> Option<&str> {
+    report.player.rainbos.as_ref().and(report.player.osos_sha256.as_deref())
+}
+
+/// What RainbOS left on the attached player's music volume: its extensions, those offered before, and what the
+/// player wrote at its last start.
+#[tauri::command]
+pub async fn read_installed(player_id: String, watchers: State<'_, Watchers>) -> Result<OnPlayer, String> {
+    let (_, disk) = attached(&watchers.0, &player_id)?;
+    let volume = attached::mount_point(&disk.bsd).ok_or(
+        "Your iPod's music volume isn't mounted, so we can't see which features it has. Unplug it and plug it in again.",
+    )?;
+    on_player::read(&volume)
+}
+
+/// True when the attached player already holds the firmware the release builds from Apple's file at
+/// `stock_path`, so installing changes only its features and never opens the firmware area.
+#[tauri::command]
+pub async fn core_is_current(player_id: String, stock_path: String, watchers: State<'_, Watchers>) -> Result<bool, String> {
+    let Ok((report, _)) = attached(&watchers.0, &player_id) else { return Ok(false) };
+    let model = Model::ipod_4g_mono();
+    let stock = stock::load(Path::new(&stock_path), &model)?;
+    let release = release::read(&release_dir()?).map_err(|e| e.to_string())?;
+    let req = install::Request {
+        player: &player_id,
+        stock: &stock,
+        release: &release,
+        extensions: &[],
+        remove_rockbox: false,
+        osos_on_player: osos_on_player(&report),
+    };
+    Ok(!install::writes_firmware(&model, &req))
 }
 
 /// Backs up, builds, writes and copies the extensions onto the attached player, streaming progress, then
@@ -294,8 +333,9 @@ fn install_now(request: &InstallRequest, on_progress: &Channel<Progress>, shared
         release: &release,
         extensions: &request.extensions,
         remove_rockbox: request.remove_rockbox,
+        osos_on_player: osos_on_player(&report),
     };
-    let steps: Vec<String> = install::steps(&req).into_iter().map(String::from).collect();
+    let steps: Vec<String> = install::steps(&model, &req).into_iter().map(String::from).collect();
     let mut progress = |done| {
         let _ = on_progress.send(Progress { steps: steps.clone(), done });
     };
@@ -330,9 +370,13 @@ fn after_restore(mut report: Report, done: &Restored) -> Report {
             report.player.rockbox = f.rockbox;
             report.player.rainbos =
                 (!f.stock_osos && !f.rockbox).then(|| done.version.clone().unwrap_or_else(|| "unknown".into()));
+            report.player.osos_sha256 = Some(f.osos_sha256.clone());
             report.refusal = None;
         }
-        Err(r) => report.refusal = Some(r.clone()),
+        Err(r) => {
+            report.player.osos_sha256 = None;
+            report.refusal = Some(r.clone());
+        }
     }
     report.reading = false;
     report
@@ -448,13 +492,21 @@ mod tests {
                 software: "3.1.1".into(),
                 rainbos: None,
                 rockbox: true,
+                osos_sha256: Some("old".into()),
             },
             refusal: None,
             reading: false,
         };
-        let done = Installed { backup: PathBuf::from("b.bin"), version: "0.2".into(), rockbox: false, art_problem: None };
+        let done = Installed {
+            backup: Some(PathBuf::from("b.bin")),
+            osos_sha256: "new".into(),
+            version: "0.2".into(),
+            rockbox: false,
+            art_problem: None,
+        };
         let after = after_install(before.clone(), &done);
         assert_eq!((after.player.rainbos.as_deref(), after.player.rockbox), (Some("0.2"), false));
+        assert_eq!(after.player.osos_sha256.as_deref(), Some("new"));
         assert_eq!(after.player.name, before.player.name);
     }
 
@@ -469,11 +521,12 @@ mod tests {
                 software: "3.1.1".into(),
                 rainbos: None,
                 rockbox: false,
+                osos_sha256: Some("half".into()),
             },
             refusal: Some(installer_core::recognise::Refusal::UnexpectedLayout { detail: "no directory".into() }),
             reading: false,
         };
-        let firmware = |rockbox, stock_osos| Ok(installer_core::recognise::Firmware { rockbox, stock_osos });
+        let firmware = |rockbox, stock_osos| Ok(installer_core::recognise::Firmware { rockbox, stock_osos, osos_sha256: "restored".into() });
         let restored = |firmware, version: Option<&str>| Restored {
             backup: PathBuf::from("b.bin"),
             firmware,
@@ -485,6 +538,7 @@ mod tests {
         assert_eq!((rockbox.refusal, rockbox.player.rockbox, rockbox.player.rainbos), (None, true, None));
         let rainbos = after_restore(half_written.clone(), &restored(firmware(false, false), Some("0.2")));
         assert_eq!(rainbos.player.rainbos.as_deref(), Some("0.2"));
+        assert_eq!(rainbos.player.osos_sha256.as_deref(), Some("restored"));
         assert_eq!(
             serde_json::to_value(UnfinishedView { started_at: store::iso8601(0) }).unwrap(),
             json!({"startedAt": "1970-01-01T00:00:00Z"})

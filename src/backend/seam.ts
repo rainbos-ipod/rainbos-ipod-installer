@@ -82,6 +82,31 @@ export type Progress = { steps: string[]; done: number };
 
 export type Outcome = { ok: true } | { ok: false; message: string };
 
+/** What the player wrote about one extension file at its last start. */
+export type ExtensionNote = {
+  /** The extension, or null when the file's name, a FAT short name such as ALBUM-~1.RBX, doesn't say which. */
+  id: string | null;
+  file: string;
+  /** Why the loader left it out, as it wrote it, such as "api: built for API 1.6, the core has 1.5". */
+  refused: string | null;
+  /** The loader's block, its code, data and hooks, and the most heap it held, in bytes. */
+  memory: { block: number; heapMost: number } | null;
+};
+
+/** A crash report the player saved: its file name and first line. */
+export type CrashReport = { name: string; summary: string };
+
+/** What RainbOS left on a player's music volume. */
+export type OnPlayer = {
+  /** The extensions in RainbOS/ext. */
+  extensions: string[];
+  /** Every extension a release offered at earlier installs; empty when none was recorded. */
+  offered: string[];
+  notes: ExtensionNote[];
+  /** The newest crash reports, newest first. */
+  crashes: CrashReport[];
+};
+
 export type InstallRequest = {
   playerId: string;
   stockPath: string;
@@ -110,8 +135,13 @@ export interface Backend {
   watchDrops(onDrop: (path: string) => void): Unsubscribe;
   /** The release to install from. Ticket 0061. */
   readRelease(): Promise<Release>;
-  /** The extensions already on the player. Ticket 0064. */
-  readInstalled(playerId: string): Promise<string[]>;
+  /** The extensions already on the player, those offered before, and what it wrote at its last start. Ticket 0064. */
+  readInstalled(playerId: string): Promise<OnPlayer>;
+  /**
+   * True when the player already holds the firmware the release builds from Apple's file, so installing changes
+   * only its features and never opens the firmware area. Ticket 0064.
+   */
+  coreIsCurrent(playerId: string, stockPath: string): Promise<boolean>;
   /**
    * Backs up, builds, writes and copies the extensions, asking for write access first. Ticket 0062. Before it
    * resolves ok, `watchPlayer` reports the player again with RainbOS at the release's version.

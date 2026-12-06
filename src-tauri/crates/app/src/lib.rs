@@ -19,6 +19,8 @@ pub fn run() {
             commands::check_stock,
             commands::open_link,
             commands::read_release,
+            commands::read_installed,
+            commands::core_is_current,
             commands::install,
             commands::find_unfinished,
             commands::restore_backup,

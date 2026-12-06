@@ -1,6 +1,6 @@
 //! Everything above the injector that needs no window: the model entry, the stock firmware the person supplies,
 //! patch files, building the intended image, the checks that refuse a write, backups and the intent record, and
-//! installing a release on a player.
+//! installing a release on a player and reading what it left there.
 
 pub mod attached;
 pub mod backup;
@@ -11,6 +11,7 @@ pub mod hex;
 pub mod install;
 pub mod intent;
 pub mod model;
+pub mod on_player;
 pub mod ops;
 pub mod patch;
 pub mod recognise;

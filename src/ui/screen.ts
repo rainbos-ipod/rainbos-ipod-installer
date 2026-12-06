@@ -80,7 +80,7 @@ function reviewCaption(s: State): string {
   const { adding, removing } = reviewSummary(s);
   const version = s.release ? `RainbOS ${s.release.version}` : "RainbOS";
   if (!s.player?.rainbos) return adding.length ? `Installs ${version} with ${list(adding)}.` : `Installs ${version}.`;
-  const parts = [`Updates to ${version}.`];
+  const parts = [s.coreCurrent ? "Your iPod's software stays as it is; only its features change." : `Updates to ${version}.`];
   if (adding.length) parts.push(`Adds ${list(adding)}.`);
   if (removing.length) parts.push(`Removes ${list(removing)}.`);
   return parts.join(" ");
@@ -140,8 +140,9 @@ export function screenFor(s: State, peek: string | null): Screen {
       const shown = f && !chosen.includes(f) ? [...chosen, f] : chosen;
       // The menu the pointed-at feature adds to, or Music.
       const title = f?.menuItem && MENUS[f.menuItem.menu] ? f.menuItem.menu : "Music";
+      const refused = f && s.notes.find((n) => n.id === f.id)?.refused;
       const caption = f
-        ? `${f.description} (${f.where})`
+        ? `${f.description} (${f.where})${refused ? ` It didn't load when your iPod last started: ${refused}.` : ""}`
         : s.phase === "confirm"
           ? reviewCaption(s)
           : "Point at a feature to see what it does and where it shows up.";

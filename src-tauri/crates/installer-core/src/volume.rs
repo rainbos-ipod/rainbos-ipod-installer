@@ -13,6 +13,9 @@ pub const ROOT: &str = "RainbOS";
 pub const EXT_DIR: &str = "RainbOS/ext";
 /// The release version last installed, one line.
 pub const VERSION_PATH: &str = "RainbOS/version.txt";
+/// Every extension a release offered at an install, one id a line, so an update can tell an extension new in its
+/// release, which it ticks, from one the person removed, which it leaves off.
+pub const OFFERED_PATH: &str = "RainbOS/offered.txt";
 pub const TEMP_SUFFIX: &str = ".tmp";
 
 fn err(path: &Path, e: impl std::fmt::Display) -> String {
@@ -94,4 +97,30 @@ pub fn set_extensions(volume: &Path, wanted: &[(&str, &Path)]) -> Result<(), Str
 pub fn version(volume: &Path) -> Option<String> {
     let text = fs::read_to_string(volume.join(VERSION_PATH)).ok()?;
     Some(text.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// The extensions in `RainbOS/ext`, by id, as the loader would find them, sorted.
+pub fn extensions(volume: &Path) -> Result<Vec<String>, String> {
+    let dir = volume.join(EXT_DIR);
+    let entries = match fs::read_dir(&dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(err(&dir, e)),
+    };
+    let mut ids = Vec::new();
+    for entry in entries {
+        let name = entry.map_err(|e| err(&dir, e))?.file_name();
+        // macOS's `._` files beside each copy are not extensions, though the loader would try them.
+        if let Some(id) = name.to_str().filter(|n| !n.starts_with("._")).and_then(extension_id) {
+            ids.push(id.to_string());
+        }
+    }
+    ids.sort();
+    Ok(ids)
+}
+
+/// The extensions offered at earlier installs, in the order first offered; empty when none was recorded.
+pub fn offered(volume: &Path) -> Vec<String> {
+    let text = fs::read_to_string(volume.join(OFFERED_PATH)).unwrap_or_default();
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
 }

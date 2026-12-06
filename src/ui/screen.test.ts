@@ -95,6 +95,23 @@ describe("what the iPod and caption say about the player", () => {
     );
   });
 
+  it("says on review of an update whether the iPod's software stays as it is", () => {
+    const release = { version: "0.2", core: { name: "RainbOS", description: "" }, extensions: [ext("album-artists", "Album Artists", "Artists"), ext("up-next", "Up Next", "Audiobooks")] };
+    const update = at({ phase: "confirm", player: { ...player, rainbos: "0.2" }, release, installed: ["album-artists"], chosen: ["up-next"] });
+    expect(screenFor({ ...update, coreCurrent: true }, null).caption).toBe(
+      "Your iPod's software stays as it is; only its features change. Adds Up Next. Removes Album Artists.",
+    );
+    expect(screenFor(update, null).caption).toBe("Updates to RainbOS 0.2. Adds Up Next. Removes Album Artists.");
+  });
+
+  it("says why a pointed-at feature didn't load at the player's last start", () => {
+    const release = { version: "0.2", core: { name: "RainbOS", description: "" }, extensions: [{ ...ext("up-next", "Up Next", "Audiobooks"), description: "Queues songs.", where: "Music" }] };
+    const notes = [{ id: "up-next", file: "UP-NEXT.RBX", refused: "memory: no room for its 4516 bytes", memory: null }];
+    expect(screenFor(at({ phase: "features", release, notes }), "up-next").caption).toBe(
+      "Queues songs. (Music) It didn't load when your iPod last started: memory: no room for its 4516 bytes.",
+    );
+  });
+
   it("says when the unfinished install started, asks before putting it back, and says it is back as it was", () => {
     const unfinished = { startedAt: "2026-12-05T12:00:00Z" };
     const offer = screenFor(at({ phase: "interrupted", unfinished }), null);

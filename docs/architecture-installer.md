@@ -37,7 +37,7 @@ a player, or an image built from one, which is why dumps and stock images live i
 [ticket 0058](../issues/installer-app/0058-the-app-shell-with-the-chosen-design-on-a-mock-player.md). The screens call
 the back end only through the `Backend` interface in `src/backend/seam.ts`, one typed function per command:
 `supportedModel`, `watchPlayer`, `findStock`, `chooseStockFile`, `checkStock`, `openLink`, `readRelease`,
-`readInstalled`, `install`, `findUnfinished`, `restoreBackup` and `watchDrops`. Each is a Tauri command of the same
+`readInstalled`, `coreIsCurrent` (added in 0064), `install`, `findUnfinished`, `restoreBackup` and `watchDrops`. Each is a Tauri command of the same
 name in snake case in the `app` crate, and `watchPlayer`, `install` and `restoreBackup` stream over a Tauri channel.
 `watchDrops`, added in [ticket 0060](../issues/installer-app/0060-get-apple-s-software.md), is the exception: it
 listens to Tauri's own drop event, the only place a dropped file's path is known. The flow in
@@ -76,9 +76,12 @@ Consequences worth stating out loud:
   binary's. `aupd` is not replaced like `osos` is: it is the only writer of the boot flash, and putting a
   different build's `aupd` on a player is untested. This was a "no wrong-build refusal" until 2026-12-01; see
   *What stops a write*.
-- Installing an update is the same operation as installing for the first time: rebuild from the stock binary,
-  flash. There is no incremental patching and no migration. Restoring a backup is the same operation again,
-  with the backup as the image.
+- Installing an update whose image differs from the player's is the same operation as installing for the first
+  time: rebuild from the stock binary, flash. A new core is never patched onto a patched image, and there is no
+  migration. When the image the app would build is the one the player holds, which is the case when only
+  extensions change, the firmware area is not touched: no backup, no build-write-reread and no write prompt, only
+  the music volume step (decided by the product owner on 2026-12-06, ticket 0064). Restoring a backup is the same
+  operation as an install, with the backup as the image.
 - Anything in that firmware area that is not ours is destroyed, including the Rockbox chain loader found on the
   development device. That is a consent screen, not a mystery.
 - The player's music is unaffected, because the music lives in other partitions. The 4G mono's firmware area is
@@ -269,6 +272,20 @@ never leaves half a file under its real name; the loader loads only names ending
 temporary file. Each install first deletes any `.tmp` file under `RainbOS/`, then copies the chosen extensions and
 deletes any other `.rbx` in `RainbOS/ext/`, so the folder holds exactly what was chosen. This follows RepriseOS
 v0.5.0, which cleans up abandoned uploads on the next transfer and keeps its firmware files in one folder.
+Each install also records in `RainbOS/offered.txt` every extension a release has offered, so an update ticks
+installed extensions and ones new in its release, and leaves off one the person removed. The extensions' saved
+settings, the `.set` files in `RainbOS/`, are never deleted, so an extension added back finds them.
+
+**Updating** (ticket 0064). The watcher keeps the SHA-256 of the `osos` it read, and the app keeps it current after
+an install or a restore. `install::writes_firmware` compares it with the `osos` the release's core builds from
+Apple's file (`build::osos`, which depends on nothing read from the player). The rest of the area follows from
+`osos`, since recognition has already checked `aupd` and the directory, and Rockbox's loader lives in `osos`. When
+they match, the install goes straight to the volume, and the review says the iPod's software stays as it is. Any
+other case, a different core, a player on Apple's software, one restored, or one with Rockbox's loader, takes the
+full path. `readInstalled` reads the volume (`installer-core::on_player`): the extensions in `RainbOS/ext`, the
+offer record, each extension's refusal from `RainbOS/load.txt` and its memory from `RainbOS/heap.txt` (the core's
+formats from tickets 0100 and 0098), and the newest crash reports in `RainbOS/crashes/`. The features step shows
+them, so a person can see why an extension didn't load.
 
 ## Where patches come from, and what the user is shown
 

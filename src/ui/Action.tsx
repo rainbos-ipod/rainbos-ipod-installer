@@ -98,7 +98,11 @@ export default function Action({ state, installer }: { state: State; installer: 
           <button className={quiet} onClick={installer.back}>
             Back
           </button>
-          <span className="max-w-xs text-sm text-zinc-400">Music stays put. We keep a copy of your iPod's software first.</span>
+          <span className="max-w-xs text-sm text-zinc-400">
+            {state.coreCurrent
+              ? "Music stays put. Only RainbOS's folder on your iPod changes."
+              : "Music stays put. We keep a copy of your iPod's software first."}
+          </span>
           <button className={`${pill} bg-emerald-500 text-zinc-900 hover:bg-emerald-400`} onClick={installer.install}>
             Install on {state.player?.name}
           </button>

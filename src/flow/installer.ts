@@ -1,6 +1,19 @@
 // The installer's flow: which step the window is on and what it knows, moved along by the person's choices and
 // by what the back end reports. It talks to the back end only through the seam, and knows nothing of React.
-import type { Backend, Player, PlayerReport, Progress, Refusal, Release, StockFile, SupportedModel, Unfinished } from "../backend/seam";
+import type {
+  Backend,
+  CrashReport,
+  ExtensionNote,
+  OnPlayer,
+  Player,
+  PlayerReport,
+  Progress,
+  Refusal,
+  Release,
+  StockFile,
+  SupportedModel,
+  Unfinished,
+} from "../backend/seam";
 
 export type Phase =
   | "waiting" // nothing plugged in
@@ -43,6 +56,11 @@ export type State = {
   installed: string[];
   /** Extensions the player should have after the install. */
   chosen: string[];
+  /** What the player wrote about its extensions at its last start. */
+  notes: ExtensionNote[];
+  crashes: CrashReport[];
+  /** On review: the player already holds this release's firmware, so only its features change. */
+  coreCurrent: boolean;
   progress: Progress | null;
   /** The unfinished install the intent record remembers for this player. */
   unfinished: Unfinished | null;
@@ -63,6 +81,9 @@ const initial: State = {
   release: null,
   installed: [],
   chosen: [],
+  notes: [],
+  crashes: [],
+  coreCurrent: false,
   progress: null,
   unfinished: null,
   confirmingRestore: false,
@@ -101,16 +122,16 @@ export function createInstaller(backend: Backend) {
     if (refusal) return set({ ...fresh, phase: "refused", player, refusal });
     if (player.rockbox && !replaceRockbox) return set({ ...fresh, phase: "rockbox", player });
     set({ ...fresh, player });
-    const [stock, release, installed] = await Promise.all([
+    const [stock, release, onPlayer] = await Promise.all([
       backend.findStock(),
       backend.readRelease(),
-      player.rainbos ? backend.readInstalled(player.id) : Promise.resolve([]),
+      player.rainbos ? backend.readInstalled(player.id) : Promise.resolve(null),
     ]);
     if (gen !== generation) return;
-    const chosen = player.rainbos ? installed : release.extensions.filter((e) => e.ready).map((e) => e.id);
+    const known = { release, installed: onPlayer?.extensions ?? [], chosen: choose(release, onPlayer), notes: onPlayer?.notes ?? [], crashes: onPlayer?.crashes ?? [] };
     // A file the person chose before is still there, so there is nothing to ask for.
-    if (stock?.remembered) return set({ phase: "features", stock: { kind: "ok", file: stock }, release, installed, chosen });
-    set({ phase: "firmware", stock: stock ? { kind: "found", file: stock } : { kind: "missing" }, release, installed, chosen });
+    if (stock?.remembered) return set({ phase: "features", stock: { kind: "ok", file: stock }, ...known });
+    set({ phase: "firmware", stock: stock ? { kind: "found", file: stock } : { kind: "missing" }, ...known });
   }
 
   // The player the person set aside with Try another iPod, ignored until it leaves.
@@ -199,7 +220,7 @@ export function createInstaller(backend: Backend) {
     back() {
       if (state.phase === "interrupted" && !state.restoring) set({ confirmingRestore: false });
       else if (state.phase === "features") set({ phase: "firmware" });
-      else if (state.phase === "confirm") set({ phase: "features" });
+      else if (state.phase === "confirm") set({ phase: "features", coreCurrent: false });
     },
     toggle(id: string) {
       const ext = state.release?.extensions.find((e) => e.id === id);
@@ -215,7 +236,15 @@ export function createInstaller(backend: Backend) {
       return names.length ? `Can't be used with ${names.join(" or ")}.` : null;
     },
     review() {
-      if (state.phase === "features") set({ phase: "confirm" });
+      const { phase, player, stock } = state;
+      if (phase !== "features") return;
+      set({ phase: "confirm", coreCurrent: false });
+      if (!player?.rainbos || stock.kind !== "ok") return;
+      const gen = generation;
+      void backend
+        .coreIsCurrent(player.id, stock.file.path)
+        .then((current) => gen === generation && state.phase === "confirm" && set({ coreCurrent: current }))
+        .catch(() => {});
     },
     install() {
       const { player, stock, phase, chosen } = state;
@@ -254,6 +283,25 @@ export function createInstaller(backend: Backend) {
       void arrived(current, generation).catch(fail);
     },
   };
+}
+
+/**
+ * What a player should have after the install. A first install ticks every ready extension. An update ticks what is
+ * installed and what is new in this release unless it conflicts with those, and leaves off an extension an earlier release offered that the person
+ * removed. An installed extension the release no longer has can't be chosen, so the install removes it.
+ */
+function choose(release: Release, onPlayer: OnPlayer | null): string[] {
+  const ready = release.extensions.filter((e) => e.ready).map((e) => e.id);
+  if (!onPlayer) return ready;
+  const kept = ready.filter((id) => onPlayer.extensions.includes(id));
+  const chosen = [...kept];
+  const clashes = (id: string) => {
+    const conflicts = (x: string) => release.extensions.find((e) => e.id === x)?.conflicts ?? [];
+    return chosen.some((c) => conflicts(id).includes(c) || conflicts(c).includes(id));
+  };
+  if (onPlayer.offered.length)
+    for (const id of ready) if (!onPlayer.offered.includes(id) && !chosen.includes(id) && !clashes(id)) chosen.push(id);
+  return chosen;
 }
 
 /** What the review step says will change, in feature names. */
