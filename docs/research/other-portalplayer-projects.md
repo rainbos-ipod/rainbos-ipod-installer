@@ -87,7 +87,8 @@ same works for each model it adds.
   at run time from `0x755d8` ([strings and menu items](strings-and-menu-items.md)). Both work; theirs is the
   reference if extensions ever need translated strings.
 - **ipod-enhanced's menu marquee is resource-only (R):** it edits list resources from root `0x1a507c` and changes no
-  code.
+  code. Its "longer pauses" are not: `navigation_qol` replaces the call at `0xd2ad8`, where Apple times the pause
+  partway as start pause × 3 / 10, to make it 840 ms in lists (V, ticket 0102, which reimplements both).
 - **A TCmd pitfall (R).** A rebuilt TCmd's declared length must include the padding to an even length: the loader at
   `0x68efc` and `0x68f00` reads a halfword count right after the code, and an odd address is an unaligned halfword
   read on the ARM7. See [the TCmd findings](tcmd-bytecode.md).
