@@ -236,3 +236,29 @@ fn refuses_a_feature_the_release_lacks_before_opening_the_player() {
     assert_eq!(err, "RainbOS 0.2 has no feature called crossfeed. Nothing was written to your iPod.");
     assert!(!disk.opened);
 }
+
+/// Apple's stock binary, a captured firmware area and a release built by `rainbos-4g`'s `tools/release.py`, when
+/// `RAINBOW_STOCK`, `RAINBOW_AREA` and `RAINBOS_RELEASE` name them. The install runs on a copy of the area.
+#[test]
+fn installs_a_real_release_on_a_copy_of_a_captured_area() {
+    let (Ok(stock), Ok(area), Ok(rel)) =
+        (std::env::var("RAINBOW_STOCK"), std::env::var("RAINBOW_AREA"), std::env::var("RAINBOS_RELEASE"))
+    else {
+        eprintln!("skipped: set RAINBOW_STOCK, RAINBOW_AREA and RAINBOS_RELEASE");
+        return;
+    };
+    let dir = folder("real");
+    let model = Model::ipod_4g_mono();
+    let stock = installer_core::stock::load(Path::new(&stock), &model).unwrap();
+    let captured = fs::read(&area).unwrap();
+    let rel = release::read(Path::new(&rel)).unwrap();
+    let mut disk = FakeDisk::new(&dir, &captured);
+    let chosen = ids(&["album-artists"]);
+
+    let done = install::run(&mut disk, &model, &dir.join("state"), &request(&rel, &stock, &chosen, true), &mut |_| {}).unwrap();
+
+    assert_eq!(backup::load(&done.backup).unwrap().0, captured);
+    let written = fs::read(&disk.area).unwrap();
+    assert!(installer_core::recognise::firmware(&written, &model).is_ok_and(|f| !f.stock_osos && !f.rockbox));
+    assert!(disk.volume.join("RainbOS/ext/album-artists.rbx").exists());
+}
