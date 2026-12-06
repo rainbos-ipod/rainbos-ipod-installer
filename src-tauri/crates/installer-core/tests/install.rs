@@ -368,3 +368,30 @@ fn installs_a_real_release_on_a_copy_of_a_captured_area() {
     assert!(installer_core::recognise::firmware(&written, &model).is_ok_and(|f| !f.stock_osos && !f.rockbox));
     assert!(disk.volume.join("RainbOS/ext/album-artists.rbx").exists());
 }
+
+/// The same files as above, with the cable pulled part way through the write, then the backup written back.
+#[test]
+fn recovers_a_real_install_stopped_part_way_on_a_copy_of_a_captured_area() {
+    let (Ok(stock), Ok(area), Ok(rel)) =
+        (std::env::var("RAINBOW_STOCK"), std::env::var("RAINBOW_AREA"), std::env::var("RAINBOS_RELEASE"))
+    else {
+        eprintln!("skipped: set RAINBOW_STOCK, RAINBOW_AREA and RAINBOS_RELEASE");
+        return;
+    };
+    let dir = folder("real-interrupted");
+    let (model, state) = (Model::ipod_4g_mono(), dir.join("state"));
+    let stock = installer_core::stock::load(Path::new(&stock), &model).unwrap();
+    let captured = fs::read(&area).unwrap();
+    let rel = release::read(Path::new(&rel)).unwrap();
+    let mut disk = FakeDisk::new(&dir, &captured);
+    disk.pulled_after = Some(1);
+
+    install::run(&mut disk, &model, &state, &request(&rel, &stock, &ids(&["album-artists"]), true), &mut |_| {}).unwrap_err();
+    assert_ne!(fs::read(&disk.area).unwrap(), captured);
+    disk.pulled_after = None;
+    let done = recover::run(&mut disk, &model, &state, PLAYER, &mut |_| {}).unwrap();
+
+    assert_eq!(fs::read(&disk.area).unwrap(), captured);
+    assert_eq!(done.firmware.map(|f| f.rockbox), Ok(true));
+    assert!(recover::unfinished(&state, PLAYER).is_none());
+}
