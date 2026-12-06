@@ -104,6 +104,10 @@ Collected on 2026-12-02 from a chatbot summary about the 5G and the 4G and the t
 
 ## Not settled, and how to settle it
 
+Measured on 2026-12-06 in [the long audiobook measurements](audiobook-limits-measured.md): no signed or 32-bit
+limit in playback, version 1 headers refused, positions after a seek early by 0.043% at 44.1 kHz, and the chapter
+cap confirmed. The list below is as it stood before.
+
 - **Signed or unsigned downstream.** Whether playback position, seeking and the progress display treat sample
   times or millisecond times as signed. If they do, files stop or misbehave past about 13.5 hours at 44.1 kHz
   rather than at about 27. Test with generated AAC `.m4b` files of about 4, 12, 14, 26 and 28 hours at 44.1 kHz, the
