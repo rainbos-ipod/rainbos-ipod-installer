@@ -255,6 +255,14 @@ For [ticket 0073](../../issues/features/0073-custom-eq-in-the-emulator.md):
 - **Limits.** Five stages in total, software and codec records together. Software stages run at 44.1 and 48 kHz
   only, on 16-bit content.
 
+**Amended 2026-12-06 by ticket 0073.** Both the records and the preset work on the 4G in the emulator (V): rainbos-4g's
+`custom-eq` extension appends 40 records as numbers 55 to 94 and adds a node named Custom with `0xbaa5c` after the
+library load's preset step, `0x980bc`. `0xbaa5c` keeps the list in name order, so Custom shows between Classical and
+Dance. Choosing a row in Settings > EQ runs `0xca3fc`, which finds the node by name and applies it through
+`0xc5cf0(library, name, 0)`; the extension calls the same to apply new gains at once. The player object,
+`[library + 4]`, holds the chosen preset's name at `+0x14`. Apple did not keep an EQ choice, its own or Custom, over
+a restart in the emulator.
+
 ## Headroom, measured in the emulator (V)
 
 The emulator runs one instruction per cycle at 80 cycles a microsecond. 3.1.1 programs the PLL to 80 MHz
