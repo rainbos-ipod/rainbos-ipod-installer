@@ -106,10 +106,13 @@ same works for each model it adds.
 - **Browsing from Now Playing (R).** The UI object holds the album at `+0x628` and the artist at `+0x428`, as
   length-prefixed UTF-16. The query's filters are at `+0x670` and `+0x270`; `0xc6724` clears indexes and predicates
   without replacing the playing queue, and `0xe2dac(ui, 3)` forces album order.
-- **The playing queue (R).** Query `+0x44` owns the playing queue and `+0x48` is On-The-Go. The audio object's
-  `+0x2a4` and `+0x2a8` name the queue and the exact playing entry. Changes take the lock at query `+0xa70`; append is
-  `0x47ea4` (1,000-entry On-The-Go limit) and remove is `0x515e0`, which sends `dpli` before freeing. Pixo Plus edits
-  the live queue in place and copies a shared playlist before changing it. These bear on
+- **The playing queue (V).** Query `+0x44` owns the playing queue and `+0x48` is On-The-Go. The audio
+  object's `+0x2a4` and `+0x2a8` name the queue and the exact playing entry. Changes take the lock at query `+0xa70`,
+  which is the database's hold and release; append is `0x47ea4`, which also inserts at a position, and the
+  1,000-entry On-The-Go limit is in its caller `0xb1cd4`. Remove is `0x515e0`, which sends `dpli` before freeing;
+  that one was read in the image, not run. Pixo Plus edits the live queue in place and copies a shared playlist
+  before changing it. Checked by
+  [the up next queue findings](up-next-queue.md#checking-ipod-enhanceds-offsets). These bear on
   [ticket 0056](../../issues/initial-research/0056-where-the-now-playing-list-s-bytes-go.md): `0x47ea4` lies just
   before 0056's `0x480b4`.
 - **Quick Scroll (R)** changes Apple's list, wheel and draw paths and maps "All" and leading punctuation to `#`.
