@@ -1,5 +1,9 @@
-// "Add to your iPod": the RainbOS card, always included, then the extensions, ready ones first.
+// "Add to your iPod": the RainbOS card, always included, then the extensions, ready ones first. On an update, each
+// extension shows what the player wrote about it at its last start, its memory or that it didn't load, and the
+// player's crash reports follow the list.
 import type { Installer, State } from "../flow/installer";
+
+const kb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1000))} KB`;
 
 type Props = { state: State; installer: Installer; onPeek: (id: string | null) => void };
 
@@ -22,6 +26,14 @@ export default function Features({ state, installer, onPeek }: Props) {
           const on = state.chosen.includes(e.id);
           const blocked = installer.blockedReason(e.id);
           const off = !e.ready || !!blocked;
+          const note = state.notes.find((n) => n.id === e.id);
+          const aside = !e.ready
+            ? "Soon"
+            : note?.refused
+              ? "Didn't load"
+              : note?.memory
+                ? kb(note.memory.block + note.memory.heapMost)
+                : "";
           return (
             <li key={e.id}>
               <button
@@ -32,7 +44,7 @@ export default function Features({ state, installer, onPeek }: Props) {
                 onClick={() => installer.toggle(e.id)}
                 aria-disabled={off}
                 aria-pressed={on}
-                title={blocked ?? e.description}
+                title={blocked ?? (note?.refused ? `Didn't load when your iPod last started: ${note.refused}` : e.description)}
                 className={`flex w-full items-center gap-3 px-4 py-2 text-left ${off ? "cursor-default text-zinc-500" : "hover:bg-white/10"}`}
               >
                 <span
@@ -41,12 +53,43 @@ export default function Features({ state, installer, onPeek }: Props) {
                   {on ? "✓" : ""}
                 </span>
                 <span className="flex-1">{e.name}</span>
-                <span className="text-xs text-zinc-500">{e.ready ? "" : "Soon"}</span>
+                <span
+                  className={`text-xs ${note?.refused ? "text-amber-300" : "text-zinc-500"}`}
+                  title={note?.memory && !note.refused ? "Memory it took when your iPod last started" : undefined}
+                >
+                  {aside}
+                </span>
               </button>
             </li>
           );
         })}
       </ul>
+      <PlayerNotes state={state} />
+    </div>
+  );
+}
+
+/** Refusals of files the app can't name, and the player's newest crash reports. */
+function PlayerNotes({ state }: { state: State }) {
+  const unnamed = state.notes.filter((n) => !n.id && n.refused);
+  if (!unnamed.length && !state.crashes.length) return null;
+  return (
+    <div className="mt-3 space-y-1 rounded-xl bg-amber-500/10 px-4 py-3 text-xs text-amber-200 ring-1 ring-amber-400/40">
+      {unnamed.map((n) => (
+        <p key={n.file}>
+          {n.file} didn't load when your iPod last started: {n.refused}.
+        </p>
+      ))}
+      {state.crashes.length > 0 && (
+        <p>
+          Your iPod saved {state.crashes.length === 1 ? "a crash report" : `${state.crashes.length} crash reports`} in RainbOS/crashes:
+        </p>
+      )}
+      {state.crashes.map((c) => (
+        <p key={c.name} className="text-amber-100/80">
+          {c.name}: {c.summary}
+        </p>
+      ))}
     </div>
   );
 }

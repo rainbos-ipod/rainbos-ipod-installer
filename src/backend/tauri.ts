@@ -14,6 +14,8 @@ export const BUILT: readonly Command[] = [
   "openLink",
   "watchDrops",
   "readRelease",
+  "readInstalled",
+  "coreIsCurrent",
   "install",
 ];
 
@@ -38,6 +40,7 @@ export const tauriBackend: Backend = {
   },
   readRelease: () => invoke("read_release"),
   readInstalled: (playerId) => invoke("read_installed", { playerId }),
+  coreIsCurrent: (playerId, stockPath) => invoke("core_is_current", { playerId, stockPath }),
   install(request, onProgress) {
     const channel = new Channel<Progress>();
     channel.onmessage = onProgress;

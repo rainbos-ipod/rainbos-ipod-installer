@@ -196,12 +196,34 @@ describe("with the wrong file first", () => {
 });
 
 describe("with RainbOS already installed", () => {
-  it("skips Apple's software and ticks what is on the iPod", async () => {
+  it("skips Apple's software, ticks what is on the iPod and what is new, and leaves off what was removed", async () => {
     await arrive("update");
     expect(state().phase).toBe("features");
     expect(state().stock).toMatchObject({ kind: "ok", file: { remembered: true } });
     expect(state().installed).toEqual(["album-artists"]);
+    // Quick Scroll is new in this release; Battery percentage and Crossfeed were offered before and left off.
+    expect(state().chosen).toEqual(["album-artists", "quick-scroll"]);
+  });
+
+  it("ticks only what is installed when nothing says what was offered before", async () => {
+    const mock = createMockBackend("update");
+    await arrive("update", { ...mock, readInstalled: async () => ({ extensions: ["album-artists"], offered: [], notes: [], crashes: [] }) });
     expect(state().chosen).toEqual(["album-artists"]);
+  });
+
+  it("doesn't choose an installed extension the release no longer has, and names it as removed", async () => {
+    const mock = createMockBackend("update");
+    const onPlayer = await mock.readInstalled("mock-michael");
+    await arrive("update", { ...mock, readInstalled: async () => ({ ...onPlayer, extensions: ["album-artists", "old-thing"] }) });
+    expect(state().chosen).not.toContain("old-thing");
+    installer.review();
+    expect(reviewSummary(state()).removing).toEqual(["old-thing"]);
+  });
+
+  it("keeps what the player wrote at its last start", async () => {
+    await arrive("update");
+    expect(state().notes).toContainEqual(expect.objectContaining({ id: "album-artists", memory: expect.any(Object) }));
+    expect(state().crashes).toHaveLength(1);
   });
 
   it("names what is removed and installs without it", async () => {
@@ -209,11 +231,29 @@ describe("with RainbOS already installed", () => {
     const install = vi.spyOn(backend, "install");
     installer.toggle("album-artists");
     installer.review();
-    expect(reviewSummary(state())).toEqual({ adding: [], removing: ["Album Artists"] });
+    expect(reviewSummary(state())).toEqual({ adding: ["Quick Scroll"], removing: ["Album Artists"] });
     installer.install();
     await settle();
     expect(state().phase).toBe("done");
-    expect(install.mock.calls[0][0].extensions).toEqual([]);
+    expect(install.mock.calls[0][0].extensions).toEqual(["quick-scroll"]);
+  });
+
+  it("says on review whether the iPod's software is written or stays as it is", async () => {
+    await arrive("update");
+    installer.review();
+    await settle();
+    // An older RainbOS: the new core is written.
+    expect(state().coreCurrent).toBe(false);
+    installer.install();
+    await settle();
+    installer.startAgain();
+    await settle();
+    installer.toggle("album-artists");
+    installer.review();
+    await settle();
+    expect(state().coreCurrent).toBe(true);
+    installer.back();
+    expect(state().coreCurrent).toBe(false);
   });
 });
 

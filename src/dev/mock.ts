@@ -1,7 +1,7 @@
 // Development only. A pretend player, Mac and release behind the seam, in memory. Nothing here touches a disk.
 // Each scenario decides what the pretend player and Downloads hold; the mock then behaves as the real commands
 // will, including remembering an accepted file and what an install put on the player.
-import type { Backend, PlayerReport, Progress, Refusal, Release, StockFile } from "../backend/seam";
+import type { Backend, OnPlayer, PlayerReport, Progress, Refusal, Release, StockFile } from "../backend/seam";
 import type { Scenario } from "./scenarios";
 
 const STOCK_NAME = "iPod_4.3.1.1.ipsw";
@@ -57,6 +57,8 @@ const INSTALL_STEPS = [
   "Adding features to your iPod",
 ];
 
+const UPDATE_STEPS = ["Your iPod's software already has this RainbOS, so it stays as it is", "Adding features to your iPod"];
+
 const RESTORE_STEPS = ["Writing your saved copy back", "Checking what was written"];
 
 const REFUSALS: Partial<Record<Scenario, Refusal>> = {
@@ -93,7 +95,16 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
           },
           refusal: REFUSALS[scenario] ?? null,
         };
-  let installed = scenario === "update" ? ["album-artists"] : [];
+  // An update's player had 0.3 with Album Artists, and its person left off two features 0.3 offered.
+  let onPlayer: OnPlayer =
+    scenario === "update"
+      ? {
+          extensions: ["album-artists"],
+          offered: ["album-artists", "battery-percent", "crossfeed"],
+          notes: [{ id: "album-artists", file: "ALBUM-~1.RBX", refused: null, memory: { block: 5740, heapMost: 13448 } }],
+          crashes: [{ name: "0001.txt", summary: "RainbOS 0.3 stopped in Album Artists: data abort at 0x11f30000" }],
+        }
+      : { extensions: [], offered: [], notes: [], crashes: [] };
   let unfinished = scenario === "interrupted";
   let remembered: StockFile | null =
     scenario === "update" ? { path: `/Users/you/Documents/${STOCK_NAME}`, name: STOCK_NAME, remembered: true } : null;
@@ -168,10 +179,12 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
       };
     },
     readRelease: async () => structuredClone(RELEASE),
-    readInstalled: async () => [...installed],
+    readInstalled: async () => structuredClone(onPlayer),
+    coreIsCurrent: async () => report.player.rainbos === RELEASE.version,
     async install(request, onProgress) {
-      await walk(INSTALL_STEPS, onProgress);
-      installed = [...request.extensions];
+      await walk(report.player.rainbos === RELEASE.version ? UPDATE_STEPS : INSTALL_STEPS, onProgress);
+      const offered = [...new Set([...onPlayer.offered, ...RELEASE.extensions.map((e) => e.id)])];
+      onPlayer = { extensions: [...request.extensions], offered, notes: [], crashes: onPlayer.crashes };
       report = { ...report, player: { ...report.player, rainbos: RELEASE.version } };
       announce();
       return { ok: true };
