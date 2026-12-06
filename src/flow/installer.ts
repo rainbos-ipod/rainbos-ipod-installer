@@ -153,10 +153,18 @@ export function createInstaller(backend: Backend) {
       return () => void listeners.delete(listener);
     },
 
-    /** Starts listening for players. Returns the function that stops it. */
+    /** Starts listening for players and dropped files. Returns the function that stops it. */
     start() {
       backend.supportedModel().then((model) => set({ model }), () => {});
-      return backend.watchPlayer(onReport);
+      const unwatchPlayer = backend.watchPlayer(onReport);
+      // A file dropped on the window counts only while the window asks for Apple's software.
+      const unwatchDrops = backend.watchDrops((path) => {
+        if (state.phase === "firmware") void accept(path).catch(fail);
+      });
+      return () => {
+        unwatchPlayer();
+        unwatchDrops();
+      };
     },
 
     useFoundStock() {

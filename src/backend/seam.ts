@@ -103,6 +103,8 @@ export interface Backend {
   checkStock(path: string): Promise<StockCheck>;
   /** Opens a link in the person's browser. Ticket 0060. */
   openLink(url: string): Promise<void>;
+  /** Reports the path of each file dropped on the window. Ticket 0060. */
+  watchDrops(onDrop: (path: string) => void): Unsubscribe;
   /** The release to install from. Ticket 0061. */
   readRelease(): Promise<Release>;
   /** The extensions already on the player. Ticket 0064. */

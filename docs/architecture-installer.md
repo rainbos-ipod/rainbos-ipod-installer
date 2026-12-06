@@ -37,8 +37,10 @@ a player, or an image built from one, which is why dumps and stock images live i
 [ticket 0058](../issues/installer-app/0058-the-app-shell-with-the-chosen-design-on-a-mock-player.md). The screens call
 the back end only through the `Backend` interface in `src/backend/seam.ts`, one typed function per command:
 `supportedModel`, `watchPlayer`, `findStock`, `chooseStockFile`, `checkStock`, `openLink`, `readRelease`,
-`readInstalled`, `install`, `findUnfinished` and `restoreBackup`. Each is a Tauri command of the same name in snake
-case in the `app` crate, and `watchPlayer`, `install` and `restoreBackup` stream over a Tauri channel. The flow in
+`readInstalled`, `install`, `findUnfinished`, `restoreBackup` and `watchDrops`. Each is a Tauri command of the same
+name in snake case in the `app` crate, and `watchPlayer`, `install` and `restoreBackup` stream over a Tauri channel.
+`watchDrops`, added in [ticket 0060](../issues/installer-app/0060-get-apple-s-software.md), is the exception: it
+listens to Tauri's own drop event, the only place a dropped file's path is known. The flow in
 `src/flow/installer.ts` holds no React and is tested through the seam with the mock's scenarios. Development builds
 put the mock in `src/dev/` behind every command, and inside the Tauri window a "real commands where built" choice
 uses the Rust command for each one listed in `BUILT` in `src/backend/tauri.ts` and the mock for the rest. That list
@@ -135,6 +137,15 @@ screen that asks for the stock firmware shows those links, and a refusal of the 
 downloads the image from Apple and chooses it. The installer then checks the firmware inside it against
 `stock_sha256` as for any other file, so a link that someday serves something else is refused like any wrong
 file. Nothing from Apple goes into a repository.
+
+**The app asks for as little as it can.** Added 2026-12-06 in
+[ticket 0060](../issues/installer-app/0060-get-apple-s-software.md). It looks in Downloads for a file named as one
+of the model entry's restore images, allowing for the " (1)" a browser adds, and offers the first that passes the
+check with one button. Otherwise it offers to open Apple's link, a file dialog, and dropping the file on the window.
+A refusal names the file, says what it was, and names the restore images to look for. The app remembers only the
+accepted file's path, in `stock.json` in its configuration folder, and checks the file again on every run; a moved
+or changed file is asked for again. A file over 64 MiB is refused without being read, and the app opens only the
+model entry's own links.
 
 For the 4G mono the supported build is RetailOS 3.1.1, the last one Apple released, `BuildID 0x03118000`, and
 the 4G mono's own update releases reached capacities through different updater files while shipping identical
@@ -303,6 +314,19 @@ file. When it does not match, the builder shows the bytes it found in the person
 [`patch.rs`](../src-tauri/crates/installer-core/src/patch.rs). Only the core writes into the image today, and it
 is linked at a fixed address, so the builder refuses overlapping writes but does not yet allocate space between
 features. That waits for a second patch that writes into the image.
+
+**A release is a folder**, settled 2026-12-06 in
+[ticket 0061](../issues/installer-app/0061-list-features-from-a-real-release.md). `rainbos-4g`'s
+`tools/release.py` builds the core and every extension and writes `release.json` (format, version, and the core's
+card: "RainbOS" and one line for the person), `rainbos-core.json`, and in `extensions/` each container
+`<name>.rbx` beside its `extension.json`, saved as `<name>.json`. That manifest carries what the selection screen
+shows: `display_name`, `description`, `where` on the iPod, and optionally the `menu_item` it adds to Music or
+Settings (`menu`, `after`, `label`) for the preview to draw, `developer: true` to keep it off the screen, as hello
+is, and the `conflicts` it declares. [`release.rs`](../src-tauri/crates/installer-core/src/release.rs) reads it,
+checks each container's header against its manifest, and adds a conflict both ways for a declared one and for two
+containers that hook one site, which the core's loader would refuse. Writes an extension makes through
+`patch_word` at run time are not in the container, so only a declared conflict covers them. The app reads
+`RAINBOS_RELEASE`, or in a development build `../rainbos-4g/build/release`.
 
 Two things were left unanswered in ticket 0018 on purpose: how a downloaded patch set is verified before it is
 trusted, and where a patch set release comes from and how it is made.

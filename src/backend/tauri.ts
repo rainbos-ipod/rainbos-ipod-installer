@@ -1,10 +1,20 @@
 // The real back end: every command of the seam as a Tauri command of the same name in snake case, implemented
-// in src-tauri/crates/app. Progress and player reports arrive over a Channel.
+// in src-tauri/crates/app. Progress and player reports arrive over a Channel; dropped files over Tauri's drop event.
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { Backend, Command, PlayerReport, Progress } from "./seam";
 
 /** The commands the Rust side implements so far. Each later ticket adds its own when it makes one real. */
-export const BUILT: readonly Command[] = ["supportedModel", "watchPlayer"];
+export const BUILT: readonly Command[] = [
+  "supportedModel",
+  "watchPlayer",
+  "findStock",
+  "chooseStockFile",
+  "checkStock",
+  "openLink",
+  "watchDrops",
+  "readRelease",
+];
 
 export const tauriBackend: Backend = {
   supportedModel: () => invoke("supported_model"),
@@ -18,6 +28,13 @@ export const tauriBackend: Backend = {
   chooseStockFile: () => invoke("choose_stock_file"),
   checkStock: (path) => invoke("check_stock", { path }),
   openLink: (url) => invoke("open_link", { url }),
+  // Tauri's own drop event rather than a command, since only it knows the dropped file's path.
+  watchDrops(onDrop) {
+    const listening = getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (payload.type === "drop" && payload.paths.length) onDrop(payload.paths[0]);
+    });
+    return () => void listening.then((stop) => stop());
+  },
   readRelease: () => invoke("read_release"),
   readInstalled: (playerId) => invoke("read_installed", { playerId }),
   install(request, onProgress) {

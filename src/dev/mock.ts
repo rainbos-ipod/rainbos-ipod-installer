@@ -36,7 +36,14 @@ const RELEASE: Release = {
     { id: "quick-scroll", name: "Quick Scroll", description: "Spin fast through a long list and a big letter shows where you are.", where: "Every long list", ready: true },
     { id: "battery-percent", name: "Battery percentage", description: "Shows the charge as a number at the top of the screen.", where: "Top of the screen", ready: true },
     { id: "album-shuffle", name: "Album shuffle", description: "Shuffle whole albums, each played in order.", where: "Settings › Shuffle", ready: false },
-    { id: "crossfeed", name: "Crossfeed", description: "Softens hard-panned stereo on headphones.", where: "Settings › Crossfeed", ready: false },
+    {
+      id: "crossfeed",
+      name: "Crossfeed",
+      description: "Softens hard-panned stereo on headphones.",
+      where: "Settings › Crossfeed",
+      ready: true,
+      menuItem: { menu: "Settings", after: "Sound Check", label: "Crossfeed" },
+    },
     { id: "podcast-chapters", name: "Podcast chapters", description: "Chapter titles and episode notes for podcasts.", where: "Podcasts", ready: false },
   ],
 };
@@ -137,12 +144,28 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
     async checkStock(path) {
       const name = path.split("/").pop() ?? path;
       if (name !== STOCK_NAME)
-        return { ok: false, reason: `${name} isn't Apple's software for this iPod. Look for ${STOCK_NAME} in Downloads, or get it from Apple again.` };
+        return { ok: false, reason: `${name} isn't iPod software. Look for ${STOCK_NAME}, which Get it from Apple downloads.` };
       remembered = { path, name, remembered: true };
       return { ok: true, file: { path, name, remembered: false } };
     },
     async openLink(url) {
       if (typeof window !== "undefined") window.open(url, "_blank", "noreferrer");
+    },
+    // In a browser, a file dropped on the page stands for one dropped from Downloads; the page sees only its name.
+    watchDrops(onDrop) {
+      if (typeof window === "undefined") return () => {};
+      const over = (e: DragEvent) => e.preventDefault();
+      const drop = (e: DragEvent) => {
+        e.preventDefault();
+        const file = e.dataTransfer?.files[0];
+        if (file) onDrop(`${DOWNLOADS}/${file.name}`);
+      };
+      window.addEventListener("dragover", over);
+      window.addEventListener("drop", drop);
+      return () => {
+        window.removeEventListener("dragover", over);
+        window.removeEventListener("drop", drop);
+      };
     },
     readRelease: async () => structuredClone(RELEASE),
     readInstalled: async () => [...installed],
