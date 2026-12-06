@@ -164,6 +164,9 @@ screen shows each step, a preview of each feature's menu item, and the progress 
 the header and features are a compact checklist beside the iPod. The product owner chose it over a wizard, a
 one-page checklist and a conversation; the prototype is on branch `prototype/installer-ui`, and
 [ticket 0058](../issues/installer-app/0058-the-app-shell-with-the-chosen-design-on-a-mock-player.md) describes it.
+The iPod is drawn in its model's look, from `src/ui/looks.ts` by the model entry's name: the 4G mono's white
+front, 160 by 128 screen and labelled white click wheel is the only look and the default for any other model
+(ticket 0121).
 
 **A player we cannot make sense of gets named, not shrugged at.** The screen says what the player reported about
 itself and which model we support, and offers to save what the installer found. A layout we have not seen on the

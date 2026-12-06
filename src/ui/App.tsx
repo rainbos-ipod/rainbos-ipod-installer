@@ -7,6 +7,7 @@ import Action from "./Action";
 import { CornerStripes, Steps, Wordmark } from "./Chrome";
 import Features from "./Features";
 import Ipod from "./Ipod";
+import { lookFor } from "./looks";
 import Review from "./Review";
 import { screenFor } from "./screen";
 
@@ -28,7 +29,14 @@ export default function App({ backend }: { backend: Backend }) {
 
       <main className="flex flex-1 items-start justify-center gap-16 px-8">
         <div className="flex flex-col items-center">
-          <Ipod scale={1.3} title={screen.title} rows={screen.rows} bar={screen.bar} dim={state.phase === "waiting"} />
+          <Ipod
+            scale={1.3}
+            look={lookFor(state.player?.model ?? state.model?.name)}
+            title={screen.title}
+            rows={screen.rows}
+            bar={screen.bar}
+            dim={state.phase === "waiting"}
+          />
           <p className="mt-6 min-h-24 max-w-sm text-center text-zinc-300" aria-live="polite">
             {screen.caption}
           </p>
