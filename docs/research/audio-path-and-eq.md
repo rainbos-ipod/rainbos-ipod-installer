@@ -33,7 +33,9 @@ scripts and the emulator probe are in `rainbos-4g/research/0048-audio-path/`.
    CPU is 8% busy for 128 kb/s MP3 and 13% for 128 kb/s AAC; the COP 9% and 9%. The worst case measured, 256 kb/s
    AAC with a two-stage EQ preset, is 18% on the CPU and 11% on the COP. Each software EQ stage costs 1.3 million
    instructions a second, and switching the software EQ on at all costs another 1.3. (V in the emulator; real
-   cycle counts are higher and need the player, see below.)
+   cycle counts are higher and need the player, see below.) Amended 2026-12-06: the core's fast EQ gives the same
+   samples for 1.4 M fewer instructions a second under R & B and none at all with no software stage, and Crossfeed
+   costs 1.54 M; see [the cost per sample](#the-cost-of-the-eq-and-crossfeed-per-sample).
 4. **Insertion point.** On the CPU, inside the output worker's DSP call `0x115b68`, after the EQ and before the
    slot is submitted: wrap the call at `0x115c18`. Every MP3, AAC and WAV slot passes there in 16-bit stereo at
    the output rate. Inside the EQ's 32-bit stage loop is the place for anything that needs headroom, such as a
@@ -295,6 +297,84 @@ which leaves the CPU below 22% in the emulator's worst case.
 cache. The decoder and EQ inner loops run from fast RAM, which narrows the gap. Expect real busy fractions 1.5 to 3
 times these (G). A player measurement, for example the idle-loop count or a timer read around the output worker's
 DSP call, should settle it before crossfeed's design depends on a margin.
+
+## The cost of the EQ and Crossfeed per sample
+
+**Amended 2026-12-06 by ticket 0069.** Measured with the probe in rainbow-emu, which charges one cycle an
+instruction, and estimated for the ARM7TDMI from ARM's instruction timings with `rainbos-4g/research/0069-eq-speed/cycles.py`.
+
+**Apple's EQ (V).** Per stereo frame with EQ on: the in-converter `0x4000054c` takes 10 instructions (5 a sample:
+`ldrsh`, shift, `str`, compare, branch), the out-converter `0x4000056c` 18 (9 a sample, its clamp 4), the entry
+and `0x13cc70` under 1, and each stage `0x40000434` 28 (14 a sample: one load, `smull` and four `smlal`, three
+`mov` that shift the history, two to keep `acc >> 24`, a store, compare and branch). So R & B, two stages, is 85
+instructions a frame, 3.8 M a second. All of it runs from fast RAM on fast-RAM data, but for the slot's one read and
+one write a sample, which are in uncached SDRAM (`0x15fbfff0` is SDRAM's uncached window). Apple multiplies each
+term with the coefficient as `Rs`, the operand the ARM7TDMI's multiplier ends early on; a Q24 coefficient of
+magnitude 1 or more takes all four steps. By the ARM7TDMI's timings a stage sample takes 46 cycles and the two
+converters 24, so R & B costs 232 cycles a frame, 10.2 M a second at 44.1 kHz, about 13% of 80 MHz before any wait
+on SDRAM. (I for the cycles: zero-wait fast RAM and the operand sizes are assumed.)
+
+**Crossfeed (V).** The extension's C loop, from SDRAM in the heap, took 44 instructions a frame: two loads and two
+stores (one of each on the slot, one on its 13-frame ring), four `smull` and two `mla`, and seven instructions that
+rebuilt constants and reloaded the ring's address each frame. 74 cycles a frame by the ARM7TDMI's timings.
+
+**What the core and Crossfeed do now (V).**
+
+- The core replaces Apple's EQ entry: the literal at `0x208f4` points at `core_eq_run`, which runs per channel one
+  pass a flagged stage. The first stage reads the slot and scales it itself, the last writes the slot through
+  Apple's clamp, so the converters go; each pass is unrolled by two frames with the history registers' roles
+  swapped between halves, so nothing moves the history; and every multiply takes a sample or history word as `Rs`,
+  three steps at -6 dBFS. With no stage flagged, as in Bass Booster, it leaves the slot alone, as Apple's
+  converters did in effect. The output is Apple's, bit for bit: in the emulator for Off, Bass Booster, Classical,
+  R & B, R & B without the pre-cut (clipping) and five Custom bands, and in unicorn for 600 random slots with odd
+  frame counts and overflowing coefficients.
+- Fusing all stages into one pass per frame, as first suggested, does not pay on the ARM7TDMI: with 14 usable
+  registers, keeping a second stage's 5 coefficients and 4 history words means loading them every frame, which
+  costs more than the 32-bit work buffer's one load and one store.
+- Crossfeed's loop is now ARM assembly with its constants and state in registers: 35 instructions, 61 cycles a
+  frame, the same samples as the C (checked against the design's arithmetic in Python).
+
+| CPU at 44.1 kHz | Apple or C, instructions/s | Now | Apple or C, cycles/s (I) | Now (I) |
+|---|---|---|---|---|
+| EQ on, no software stage (Bass Booster) | 1.23 M | 0.00 M | 2.12 M | 0 |
+| EQ, one stage (computed from the loops) | 2.47 M | 1.41 M | 6.17 M | 3.88 M |
+| EQ, two stages (R & B) | 3.76 M | 2.32 M | 10.23 M | 7.23 M |
+| EQ, five stages (Custom) | 7.54 M | 5.23 M | 22.40 M | 17.29 M |
+| Crossfeed | 1.94 M | 1.54 M | 3.26 M | 2.69 M |
+
+The EQ rows are the CPU's instructions a second with a WAV tone playing, measured by the probe, less the 1.43 M it
+takes with no EQ work; the one-stage row is the loops' counts times 44,100. The cycle figures leave out the wait on SDRAM, which is the same before and after: two
+uncached accesses a sample for the EQ, two a frame for Crossfeed. With the worst case measured, AAC 256 with a full
+Custom EQ and Crossfeed, the CPU now needs about 10.5 + 5.2 + 1.5 = 17.3 M instructions a second, 22% in the
+emulator, where it needed 10.5 + 7.5 + 1.9 = 20.0 M, 25%.
+
+### Fast RAM (V)
+
+Fast RAM is 96 KiB at `0x40000000`, shared by both cores. Apple's boot scatter-load at `0x203b8` copies
+`0x40000000` +`0xf1c` (and zeroes to `0x40001520`, which holds the EQ block and work buffer), `0x40015350` +`0x84c`
+and `0x40016ca8` +`0x11e0` (zeroing to `0x40017e90`). The codec overlays start at `0x40001528`; the largest reach,
+AAC's zero fill, ends at `0x40014f9c`, and MP3's at `0x4001347c`. `0x57c` returns `0x40016ca4` as a stack top, and
+the boot loader leaves its sysinfo at `0x4000ff18` (`0x184` bytes, inside AAC's zero fill, read at boot) and a tag
+at `0x40017f18`. A run that filled fast RAM with `0xa5` before the first instruction and dumped it after 8 s of MP3,
+AAC and WAV playback with R & B left these unwritten in every run:
+
+| Range | Bytes | Status |
+|---|---|---|
+| `0x40014f9c` to `0x40015350` | 948 | free: above every overlay, below the boot's second block |
+| `0x40015b9c` to `0x40015c90` | 244 | free: between the boot's second block and AAC's third |
+| `0x40016488` to `0x4001688c` | 1,028 | not free: the unused depth of the stack at `0x40016ca4` |
+| `0x40017e90` to `0x40017f18` | 136 | free: after the boot's third block |
+| `0x40017f34` to `0x40018000` | 204 | unknown: next to the boot loader's tag |
+
+So 1,328 bytes are free under every codec measured, 948 of them in one piece. ALAC and Audible overlays were not
+run; the overlay tables at `0x20430` to `0x206c4` reach no higher than AAC's.
+
+The fast EQ takes none of it. Its passes, 432 bytes, replace Apple's EQ code in place (`0x40000434` to `0x40000588`
+and `0x400009cc` to `0x40000a28`), which only the veneer reached, and leave the other 216 bytes of that code and the
+second half of the work buffer, `0x400012d8` to `0x400014d8`, unused. Coefficients and histories stay in Apple's EQ
+block. The core checks at boot that fast RAM holds the passes, and if not logs it to `load.txt` and runs the same
+passes from SDRAM. Crossfeed stays in SDRAM: the core has no way to give an extension fast RAM, and its 140-byte loop
+fits the CPU's cache while it runs.
 
 ## Where per-sample processing can run (I)
 
