@@ -238,11 +238,16 @@ has read the disk, about 3 s after the press (V, M). A book played 20 s, then a 
 and with the core. A book started after songs now plays; the earlier failure was the songs' Preferences save
 hanging the drive. A track chosen after a book has played, a second book or a song, still never starts (M).
 
+**Amended 2026-12-06 (ticket 0087).** That was rainbow-emu too, and rainbow-emu `0d2087e` fixes it: a COP write to
+the mailbox's clear register interrupted the CPU, whose handler `0x114abc` posts the event in `CPU_QUEUE` on every
+interrupt, so the COP's last event, "stop", reached the audio task `0x15a530` again just after the new track's
+"start" (V, M). With the fix, on stock and with the core, a song or a second book starts after a book that played or
+was paused, and switching from one book to another and back resumes each where it stopped (M,
+`core/test_audiobooks.py`). Every reopen of a book now plays, not every second one.
+
 ## Not settled
 
 - Whether a real player shows the near-end failures, which depends on how fast its cache fills (see the amendment
   above).
-- Why a track chosen after a book has played never starts in the emulator, which a switch between books within one
-  session needs. (The Play Counts write and a book after songs are settled; see the amendment above.)
 - Where the player's final copy of the chapter list lives, for the chapter fix.
 - Whether these hold on the player; ticket 0072 is the player test.
