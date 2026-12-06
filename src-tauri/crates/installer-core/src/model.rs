@@ -26,6 +26,10 @@ pub struct Model {
     pub format: String,
     pub directory_version: u32,
     pub stock_sha256: String,
+    /// SHA-256 of the stock binary's `osos` data.
+    pub stock_osos_sha256: String,
+    /// SHA-256 of the stock binary's `aupd`, its leading block included.
+    pub stock_aupd_sha256: String,
     /// Apple's own downloads of a restore image holding the stock binary, for people who don't have one.
     pub stock_downloads: Vec<StockDownload>,
     pub firmware_partition: usize,

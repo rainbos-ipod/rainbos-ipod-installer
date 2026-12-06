@@ -5,7 +5,7 @@ use injector::disk::{self, Partition};
 use injector::{BlockDevice, FileDevice, WriteReport};
 use installer_core::model::Model;
 use installer_core::patch::Patch;
-use installer_core::{backup, build, checks, ops, stock, usb};
+use installer_core::{backup, build, checks, ops, recognise, stock, usb};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -176,6 +176,21 @@ fn identify(a: &Args, model: &Model) -> Result<(), String> {
             "  {} at {:#x}: {:#x} bytes, version {:#x}, entry {:#x}, checksum {:#010x}",
             e.kind_str(), e.dev_offset, e.len, e.version, e.entry, e.checksum
         );
+    }
+    if let Some(s0) = &t.sector0 {
+        match recognise::disk_layout(s0, model) {
+            Ok(l) => println!("music volume: MBR entry {} at LBA {}", l.data_index, l.data.start_lba),
+            Err(r) => println!("partition table refused: {r:?}"),
+        }
+    }
+    match recognise::firmware(&area, model) {
+        Ok(f) => println!(
+            "{} by the model entry's hashes; osos is {}{}",
+            model.build,
+            if f.stock_osos { "Apple's" } else { "changed" },
+            if f.rockbox { ", with Rockbox's loader" } else { "" }
+        ),
+        Err(r) => println!("refused by the model entry's hashes: {r:?}"),
     }
     match &a.stock {
         Some(path) => {
