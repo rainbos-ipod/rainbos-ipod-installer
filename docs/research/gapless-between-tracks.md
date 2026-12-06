@@ -20,15 +20,17 @@ right channel, so a recording shows exactly which source frame played when.
      That part is audible music, not gap.
    - In state 2 the TX plays its silence buffer (the play-mode query `0x123f6c` reads state 2 as stopped).
    - The UI notices only on its music tick, a 500 ms timer, then sends play command 5. That wait was 37 to 382 ms,
-     and 1,416 ms once, when the tick was busy writing the Preferences file. **This wait is the gap.**
+     and 1,416 ms once, when the tick was busy writing the Preferences file (an emulator fault: 37 to 400 ms on the
+     fixed emulator, see [Amended 2026-12-06](#amended-2026-12-06)). **This wait is the gap.**
    - Command 5 fades (`0x15e0bc`) and stops (`0x157df4`) the output, the next track's set-up rebuilds it, and the
      first sample of the next track plays 15 frames (0.3 ms) after the command. File open and decoder start cost
      nothing measurable in the emulator, because the read-ahead cache already holds the next file.
    - For WAV, the decoder also loses the last 1,152 frames of every track and zero-pads its last, short slot.
 
    Measured gaps between the last frame of one track and the first of the next: 48.8, 1,440 and 405 ms on one
-   album, 90.5, 404 and 403 ms on another (table below). An MP3 adds its codec's tail and lead, 53 to 77 ms per
-   join on the test files.
+   album, 90.5, 404 and 403 ms on another (table below); on the fixed emulator, 49.0, 425.0 and 403.3 ms, and 89.3,
+   417.2 and 403.0 ms ([Amended 2026-12-06](#amended-2026-12-06)). An MP3 adds its codec's tail and lead, 53 to 77
+   ms per join on the test files.
 2. **Decoding ahead.** The engine has one decoder at a time and never knows the next track: the UI chooses it and
    sends command 5 after the engine reports state 2 (V). Two codecs cannot share fast RAM (V, 0048). So the next
    track cannot be decoded before the current one's decoder finishes, and it does not need to be: if the engine
@@ -52,6 +54,54 @@ right channel, so a recording shows exactly which source frame played when.
    order, across every join, on two albums, with EQ on, after a manual skip, and when the album plays a second
    time (V). MP3 and AAC also need trimming from the delay and padding, which the stub does not do. The sites
    are [below](#what-ticket-0077-changes).
+
+## Amended 2026-12-06
+
+**Stock's gaps, measured again.** The figures above came from rainbow-emu `00e3a7c`, whose drive raised an
+interrupt as soon as a write entered its data phase. Apple's driver took that for the end of the once-a-play
+Preferences save, and the 1.02 s hold and the 1,440 ms join were that fault, not the firmware (rainbow-emu `e03179f`
+fixed it, [ticket 0077](../../issues/features/0077-gapless-playback-in-the-emulator.md)'s progress note). On
+`e03179f`, the same two albums on stock 3.1.1, the probe re-pinned to it (V):
+
+| Album | Join | Lost | Between | State 2 to command 5 |
+|---|---|---|---|---|
+| 1-second tracks | 1 | 1,152 | 2,160 (49.0 ms) | 37.3 ms |
+| | 2 | 1,152 | 18,744 (425.0 ms) | 400.2 ms |
+| | 3 | 1,152 | 17,785 (403.3 ms) | 380.7 ms |
+| 3-second first track | 1 | 1,152 | 3,937 (89.3 ms) | 88.5 ms |
+| | 2 | 1,152 | 18,400 (417.2 ms) | 392.4 ms |
+| | 3 | 1,152 | 17,773 (403.0 ms) | 380.4 ms |
+
+So stock's gaps run from 49.0 to 425.0 ms, all of it the wait for the 500 ms music tick (37.3 to 400.2 ms) plus the
+slot of silence the drain leaves. The Preferences save still runs once a play, 2.1 to 2.2 s after the press in these
+runs, and now takes about 5 ms of the tick: `0xe52cc` to its flushed write `0x93c50` is 3.2 ms, and in the first album
+command 5 followed 2 ms later. No join waits on it. The MP3 album's silences (50.6, 357.2 and 361.3 ms) are within
+2 ms of the first runs. The player's save time is still not known.
+
+**Trimming MP3 and AAC, the three things ticket 0077 needed (V, in the emulator).**
+
+1. **Where each decoded slot goes.** The COP's decode pump `0x40015914` acquires a slot into the engine's `+ 0x1948`
+   (`0x40017a30`), decodes into it through the decoder's vtable `+ 0xc` (MP3 `0x40006834`) and publishes it
+   (`0x400154f0`). All of it runs from fast RAM, so none of it can hold a hook. Every slot then reaches the CPU's
+   output worker in order, at `0x15a8c4` with the slot in `r2` and its bytes in `r3`, before the DSP: 16-bit stereo,
+   4,608 bytes for MP3 and 4,096 for AAC, in slots `0x2400` and `0x2000` bytes apart, so each slot has room for twice
+   its frames. That is where Gapless trims, with the bytes to submit set after the DSP at `0x15a8cc`.
+2. **The numbers.** The MP3 decoder's open `0xdb438` reads the first 2,048 bytes at the audio offset through the
+   engine's file reader and probes them at `0xdb594` (`r8` the buffer, `r0` the bytes): the `Info` frame and its LAME
+   tag are there. Adding the `Info` frame's length to the audio offset at `r4 + 0xbc4` (`r4` the decoder + `0x3000`)
+   makes the decoder start at the music's first frame, so a LAME track's lead is `delay + 529` frames. The AAC
+   decoder's open `0xdbdd8` has opened the engine's file reader (the object at `[decoder + 0x18]`, the engine's
+   `+ 0x2e84`, vtable `0x283fc`: read `+ 8` is `0x141b38`, seek `+ 0x18` is `0x40015418`, both callable from the COP)
+   by `0xdbe78`, where the atoms can be read to `iTunSMPB`. Stock plays an iTunes AAC track 1,088 frames late
+   (`delay - 1024`; its reader starts at packet 1), measured on `afconvert` files with a delay of 2,112. The `mhit`
+   words: the importer has made each track's record by `0xb693c` (`r0`, the `mhit` header still at `sp + 0x424`), and
+   the playing record is `[[[[0x103c99a8] + 4] + 0x2a8] + 0x20]` (the preferences object, its audio object, the
+   playing entry, its record); the entry's `+ 8` is the next entry.
+3. **The cut.** A slot may be submitted with any number of frames from 1 up, as long as it is not the first slot
+   after the output starts: a short first slot made the output play 1,152 frames twice. A whole slot cannot be
+   dropped from the output worker, so a slot with nothing audible plays frames held back from the slot before it.
+
+What Gapless does with these is in its README and in ticket 0077's resolution.
 
 ## Stock, one join at a time (V)
 
@@ -95,7 +145,9 @@ channel order right.
 - **The Preferences save.** Once after playback starts (the flag at library `+0xb50`), a tick calls `0xa79d8`,
   which broadcasts `pwrp` (`0xc77d4`); the listener `0x4df74` reaches the Preferences writer `0xe52cc`, whose
   flushed write `0x93c50` held the music task for 1.02 s in the emulator, during which no track can change. It
-  came 0.65 s and 2.1 s after the play press in two runs. How long the player takes is not known (I).
+  came 0.65 s and 2.1 s after the play press in two runs. How long the player takes is not known (I). The 1.02 s was
+  the emulator's drive fault; on the fixed emulator the save takes about 5 ms
+  ([Amended 2026-12-06](#amended-2026-12-06)).
 - **An early-advance path.** The request tick can also advance before the end, at `0x89e98` to `0x89ee8`, by up to
   500 ms or half of a span in the request, behind several flags (I). Every advance in these runs came the other
   way, through `0x89f2c` after state 2 (V).
@@ -227,7 +279,8 @@ The sixteen sites above, as one extension with its hooks and an On/Off setting, 
 
 1. How long the Preferences save and the first block of the next track take on the player.
 2. The I2S DMA's minimum and alignment for a short slot, on the player.
-3. AAC, a format change, and pause or seek within the last seconds of a track.
+3. A format change, and pause or seek within the last seconds of a track. (AAC joins and trims in the emulator:
+   [Amended 2026-12-06](#amended-2026-12-06).)
 4. Whether the early-advance path at `0x89e98` is reachable on the 4G.
 
 ## Method
