@@ -1,0 +1,52 @@
+// "Add to your iPod": the RainbOS card, always included, then the extensions, ready ones first.
+import type { Installer, State } from "../flow/installer";
+
+type Props = { state: State; installer: Installer; onPeek: (id: string | null) => void };
+
+export default function Features({ state, installer, onPeek }: Props) {
+  const release = state.release;
+  if (!release) return null;
+  const extensions = [...release.extensions].sort((a, b) => Number(!a.ready) - Number(!b.ready));
+  return (
+    <div className="flex w-80 flex-col">
+      <h2 className="mb-3 text-sm tracking-wide text-zinc-400 uppercase">Add to your iPod</h2>
+      <div className="rounded-xl bg-indigo-500/20 px-4 py-3 ring-1 ring-indigo-400/60">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold">{release.core.name}</span>
+          <span className="text-xs text-indigo-200">Included</span>
+        </div>
+        <p className="mt-0.5 text-xs text-zinc-400">{release.core.description}</p>
+      </div>
+      <ul className="mt-3 max-h-80 divide-y divide-white/5 overflow-y-auto rounded-xl bg-white/5 ring-1 ring-white/10">
+        {extensions.map((e) => {
+          const on = state.chosen.includes(e.id);
+          const blocked = installer.blockedReason(e.id);
+          const off = !e.ready || !!blocked;
+          return (
+            <li key={e.id}>
+              <button
+                onMouseEnter={() => onPeek(e.id)}
+                onMouseLeave={() => onPeek(null)}
+                onFocus={() => onPeek(e.id)}
+                onBlur={() => onPeek(null)}
+                onClick={() => installer.toggle(e.id)}
+                aria-disabled={off}
+                aria-pressed={on}
+                title={blocked ?? e.description}
+                className={`flex w-full items-center gap-3 px-4 py-2 text-left ${off ? "cursor-default text-zinc-500" : "hover:bg-white/10"}`}
+              >
+                <span
+                  className={`grid h-5 w-5 shrink-0 place-items-center rounded-md text-xs ring-1 ${on ? "bg-indigo-500 ring-indigo-400" : "ring-zinc-500"}`}
+                >
+                  {on ? "✓" : ""}
+                </span>
+                <span className="flex-1">{e.name}</span>
+                <span className="text-xs text-zinc-500">{e.ready ? "" : "Soon"}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}

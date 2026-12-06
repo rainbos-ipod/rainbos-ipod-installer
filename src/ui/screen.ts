@@ -1,0 +1,94 @@
+// What the big iPod's own screen shows, and the caption under it, for each moment of the flow.
+import type { Extension } from "../backend/seam";
+import { reviewSummary, type State } from "../flow/installer";
+
+export type Row = { label: string; highlight?: boolean; isNew?: boolean };
+export type Screen = { title: string; rows: Row[]; caption: string };
+
+const MAIN_MENU = ["Music", "Extras", "Settings", "Shuffle Songs"];
+const MUSIC_MENU = ["Playlists", "Artists", "Albums", "Songs", "Podcasts", "Genres"];
+
+/** Apple's Music menu with the menu items of the given extensions added, the peeked one highlighted. */
+export function musicMenu(extensions: Extension[], peek: string | null): Row[] {
+  const rows: Row[] = MUSIC_MENU.map((label) => ({ label }));
+  const added = extensions.filter((e) => e.menuItem?.menu === "Music");
+  for (const e of added) {
+    const at = rows.findIndex((r) => r.label === e.menuItem!.after);
+    rows.splice(at < 0 ? rows.length : at + 1, 0, { label: e.menuItem!.label, isNew: true });
+  }
+  const lit = added.find((e) => e.id === peek) ?? (peek ? undefined : added[0]);
+  return rows.map((r) => (lit && r.label === lit.menuItem!.label ? { ...r, highlight: true } : r));
+}
+
+const list = (names: string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+function refusalCaption(s: State): string {
+  const r = s.refusal!;
+  switch (r.kind) {
+    case "unsupported-model":
+      return `This ${s.player?.model ?? "iPod"} can't run RainbOS yet. It needs an iPod 4th generation with a black-and-white screen.`;
+    case "rockbox":
+      return "Rockbox is on this iPod. Remove it with Rockbox's installer, then plug in again.";
+    case "earlier-build":
+      return `This iPod has older Apple software. Update it to ${s.model?.build ?? "the latest version"} in Finder first, then plug it in again.`;
+    case "unexpected-layout":
+      return `This iPod's software isn't laid out the way we expect (${r.detail}), so we won't change it.`;
+  }
+}
+
+function reviewCaption(s: State): string {
+  const { adding, removing } = reviewSummary(s);
+  const version = s.release ? `RainbOS ${s.release.version}` : "RainbOS";
+  if (!s.player?.rainbos) return adding.length ? `Installs ${version} with ${list(adding)}.` : `Installs ${version}.`;
+  const parts = [`Updates to ${version}.`];
+  if (adding.length) parts.push(`Adds ${list(adding)}.`);
+  if (removing.length) parts.push(`Removes ${list(removing)}.`);
+  return parts.join(" ");
+}
+
+const stepLabel = (s: State) => {
+  const p = s.progress;
+  return p ? p.steps[Math.min(p.done, p.steps.length - 1)] : "Starting…";
+};
+
+export function screenFor(s: State, peek: string | null): Screen {
+  const extensions = s.release?.extensions ?? [];
+  const chosen = extensions.filter((e) => s.chosen.includes(e.id));
+  switch (s.phase) {
+    case "waiting":
+      return { title: "", rows: [], caption: "Plug in your iPod. If nothing happens, hold Menu + centre until the Apple logo, then centre + Play." };
+    case "refused":
+      return { title: "Not supported", rows: [], caption: refusalCaption(s) };
+    case "interrupted":
+      return s.restoring
+        ? { title: "Do not disconnect", rows: [], caption: stepLabel(s) }
+        : { title: "Unfinished", rows: [], caption: "The last install stopped part way. We saved your iPod's software before it started." };
+    case "firmware":
+      return {
+        title: "iPod",
+        rows: MAIN_MENU.map((label) => ({ label })),
+        caption: "This is your iPod as Apple made it. RainbOS builds on Apple's own software, so we need that file first.",
+      };
+    case "features":
+    case "confirm": {
+      const f = extensions.find((e) => e.id === peek);
+      if (f && !f.ready) return { title: "Soon", rows: [], caption: `${f.name} isn't ready yet.` };
+      const shown = f && !chosen.includes(f) ? [...chosen, f] : chosen;
+      const caption = f
+        ? `${f.description} (${f.where})`
+        : s.phase === "confirm"
+          ? reviewCaption(s)
+          : "Point at a feature to see what it does and where it shows up.";
+      return { title: "Music", rows: musicMenu(shown, peek), caption };
+    }
+    case "installing":
+      return { title: "Do not disconnect", rows: [], caption: stepLabel(s) };
+    case "failed":
+      return { title: "Stopped", rows: [], caption: s.problem ?? "Something went wrong." };
+    case "done":
+      return s.restored
+        ? { title: "iPod", rows: MAIN_MENU.slice(0, 3).map((label) => ({ label })), caption: "Back as it was. Eject it in Finder and unplug it." }
+        : { title: "Music", rows: musicMenu(chosen, null), caption: "Done. Eject it in Finder and unplug it; it restarts with RainbOS." };
+  }
+}
