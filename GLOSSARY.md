@@ -35,6 +35,10 @@ and the RainbOS API, without a firmware write. Every feature that can be an exte
 included, and anyone may write and share them, at their own risk. The concept is borrowed from RepriseOS, its
 code is not. Holding the safe-boot combination at boot skips every extension.
 
+Each extension has a version, `major.minor`, carried inside its `.rbx`, so a file on the player says which version
+it is. An update copies an installed extension again only when the release's version is newer. A file built before
+versions has none and counts as older than any.
+
 ## Feature
 
 One piece of delivered behaviour, written for exactly one model, and delivered either as an extension or, when it

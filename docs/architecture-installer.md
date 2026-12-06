@@ -272,8 +272,9 @@ the intent record for the restore. The intent record's target is the player's de
 `RainbOS/ext/`, `RainbOS/version.txt` with the release's version, and `RainbOS/art/covers.bin` when Album Art is
 chosen. Each file is written as its real name with `.tmp` added, synced, and renamed into place, so a pulled cable
 never leaves half a file under its real name; the loader loads only names ending in `.rbx`, so it never loads a
-temporary file. Each install first deletes any `.tmp` file under `RainbOS/`, then copies the chosen extensions and
-deletes any other `.rbx` in `RainbOS/ext/`, so the folder holds exactly what was chosen. This follows RepriseOS
+temporary file. Each install first deletes any `.tmp` file under `RainbOS/`, then copies the chosen extensions the
+volume lacks or holds an older version of, and those the request's `update` names, and deletes any other `.rbx` in
+`RainbOS/ext/`, so the folder holds exactly what was chosen. An unchanged extension's file is left as it is. This follows RepriseOS
 v0.5.0, which cleans up abandoned uploads on the next transfer and keeps its firmware files in one folder.
 Each install also records in `RainbOS/offered.txt` every extension a release has offered, so an update ticks
 installed extensions and ones new in its release, and leaves off one the person removed. The extensions' saved
@@ -297,6 +298,19 @@ software (installed, updated, or staying as it is), then what is added, removed 
 Install on a first install, Update when anything changes, names what it removes when removing is all it does, and
 is disabled with "No changes" when nothing would change. Kept Album Art counts as a change, since its art is made
 again from the music on the player. Removing keeps an extension's settings, and the screens say so.
+
+**Extension versions** (ticket 0122). Each `extension.json` has a `version`, `major.minor`, and `build_ext.py`
+puts it in an 8-byte trailer after the `.rbx`'s image (magic `RBXV`, two 16-bit numbers), which the header doesn't
+count, so loaders and files from before it still work together. `installer-core::release` reads the version from
+each container (`release::container_version`) and refuses a release whose `.json` gives another. `readInstalled`
+adds each installed extension's version, read from its `.rbx` on the mounted volume with no password; a file with
+no trailer has none, which is older than any. The flow compares them (`compareVersions` in `src/flow/installer.ts`):
+a newer one in the release is tagged Update in its own colour, listed as updated on review, makes the button
+Update, and is named in the progress step that copies extensions and on the done step. A newer one on the player,
+as after a developer copied a test build, is tagged Newer and kept, with a choice under the list, off by default,
+to replace it with the release's. The request's `update` names both kinds. No version number is shown. The core
+keeps its own comparison, the `osos` hash. `rainbos-4g`'s `tools/release.py` refuses a release where an
+extension's `.rbx` changed and its version didn't; its README says where that record lives.
 
 ## Where patches come from, and what the user is shown
 
