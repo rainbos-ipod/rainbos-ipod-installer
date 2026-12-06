@@ -124,10 +124,10 @@ Function 260 then calls four members:
 
 | Call | Meaning |
 |---|---|
-| `G[0x99d].member[0x6c](3, 0x10)` | configure the list controller (I) |
+| `G[0x99d].member[0x6c](3, 0x10)` | save Play/Pause's release handler, for Menu to give back (V, [0055](list-key-codes.md)) |
 | `G[0x9ad].member[0xfc]()` | **select the Artists browse** |
 | `G[0x99d].member[0x76](G[0x83c])` | function `0x83c` becomes the on-enter handler (V, [ticket 0045](apple-list-screens.md#opening-v)) |
-| `G[0x99d].member[0x7a](G[0x79e])` | shared by every item; `0x79e` installs default key handlers (I) |
+| `G[0x99d].member[0x7a](G[0x79e])` | shared by every item; `0x79e` restores Play/Pause's default keys when the next screen is pushed (V, [0055](list-key-codes.md)) |
 
 Composers is function 237 and function 236, the same code with three changes: the title constant
 (`Str -0x16`, "Composers"), member `0xfd` instead of `0xfc`, and on-enter handler `0x825` instead of `0x83c`.

@@ -93,19 +93,18 @@ only for `0x80` and `0x2500` (V). So the binding of a screen to its commander is
 | Step | Bytecode | Native calls |
 |---|---|---|
 | The action, `0x83a` | `0x76b(0x80, Str -0x19)`, the title | members `0x61` (`0x1ba10`) and `0x60` (`0x1b848`) on title element `0x261f` |
-| `0x83b` | `G[0x99d].0x6c(3, 0x10)` | `0x1b9e0`: the call is V; what it does to key `(3, 0x10)` is G, probably clearing that key's handler |
+| `0x83b` | `G[0x99d].0x6c(3, 0x10)` | `0x1b9e0`: saves key `(3, 0x10)`'s handler on Music's screen, for Menu to give back (V, [0055](list-key-codes.md)) |
 | | `G[0x9ad].0xfc()` | `0xe0498`: the count |
 | | `G[0x99d].0x76(0x83c)` | `0x1b924`: **on-enter** handler |
-| | `G[0x99d].0x7a(0x79e)` | `0x1ba9c`: the call is V. That Apple runs the handler on entry before on-enter is I, from one trace; that `0x79e` installs default keys is I, from its bytecode |
+| | `G[0x99d].0x7a(0x79e)` | `0x1ba9c`: stores `0x79e` on Artists' screen, to run when the next screen is pushed over it (V, [0055](list-key-codes.md)); `0x79e` sets Play/Pause's default keys (I) |
 | On-enter, `0x83c` | `G[0x9ad].0xfb(…)`, the browse mode | `0xe2dac` |
 | | key handlers through member `0x6a` | `0x1b964(controller, 3, 0x10, 0x83f)`; `0x75d(0x744)` gives `(3, 0x6e)` to `0x744`; `0x75f(0x83d)` gives `(3, 0x6f)` to `0x83d`; `(2, 0x6f)` to `0x83e` |
 | | `G[0x99e].0x8a(0x261d)`, `0x74a(0x2610)` | header and push, as above |
 
 Natives get handlers as tagged function IDs, for example `0x2062` for `0x818`, and the controller later calls them
 by ID through `0x91404` and `0x9cf04`. Key `(3, 0x6f)` is a click on a row and `(3, 0x6e)` is Menu (V: the stub's
-handlers ran on those presses). Still open: which input key `(3, 0x10)` and the `2` group are, what member `0x6c`
-does to a key, and when exactly the controller runs the `0x7a` handler. The stub copied Apple's `0x6c` and `0x7a`
-calls without depending on the answers.
+handlers ran on those presses). [0055](list-key-codes.md) answered the rest: `(3, 0x10)` is Play/Pause, group `2` is
+a held button, member `0x6c` saves a key, and the `0x7a` handler runs at the next push over the screen.
 
 ### The count (V)
 
