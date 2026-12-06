@@ -1,0 +1,280 @@
+//! The converter through its public interface: a music library on a player's volume, or a folder shaped like one,
+//! goes in, and `RainbOS/art/covers.bin` comes out. Each test builds a small library: an iTunesDB and music files
+//! with pictures embedded the way iTunes embeds them.
+
+use image::{GrayImage, ImageFormat, Luma, Rgb, RgbImage};
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+
+// ---- Building a library -------------------------------------------------------------------------------------------
+
+struct Track<'a> {
+    album: &'a str,
+    artist: &'a str,
+    /// The file's name under iPod_Control/Music/F00, and its bytes.
+    file: &'a str,
+    bytes: Vec<u8>,
+}
+
+fn string_mhod(kind: u32, text: &str) -> Vec<u8> {
+    let body: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut m = b"mhod".to_vec();
+    for v in [0x18, 0x28 + body.len() as u32, kind, 0, 0, 1, body.len() as u32, 1, 0] {
+        m.extend_from_slice(&v.to_le_bytes());
+    }
+    m.extend_from_slice(&body);
+    m
+}
+
+fn chunk(tag: &[u8; 4], header_len: usize, fields: &[(usize, u32)], children: &[u8], total: bool) -> Vec<u8> {
+    let mut c = vec![0u8; header_len];
+    c[..4].copy_from_slice(tag);
+    c[4..8].copy_from_slice(&(header_len as u32).to_le_bytes());
+    if total {
+        c[8..12].copy_from_slice(&((header_len + children.len()) as u32).to_le_bytes());
+    }
+    for &(at, v) in fields {
+        c[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    c.extend_from_slice(children);
+    c
+}
+
+/// An iTunesDB in the shape the 3.1.1 importer reads: mhbd, one track list, mhits with string mhods.
+fn itunesdb(tracks: &[Track]) -> Vec<u8> {
+    let mut mhits = Vec::new();
+    for (i, t) in tracks.iter().enumerate() {
+        let mut mhods = string_mhod(1, &format!("Song {i}"));
+        if !t.album.is_empty() {
+            mhods.extend(string_mhod(3, t.album));
+        }
+        mhods.extend(string_mhod(4, t.artist));
+        mhods.extend(string_mhod(2, &format!(":iPod_Control:Music:F00:{}", t.file)));
+        let n = if t.album.is_empty() { 3 } else { 4 };
+        mhits.extend(chunk(b"mhit", 0xf4, &[(0x0c, n), (0x10, 100 + i as u32)], &mhods, true));
+    }
+    let mhlt = chunk(b"mhlt", 0x5c, &[(8, tracks.len() as u32)], &mhits, false);
+    let mhsd = chunk(b"mhsd", 0x60, &[(0x0c, 1)], &mhlt, true);
+    chunk(b"mhbd", 0x68, &[(0x0c, 1), (0x10, 0x0d), (0x14, 1)], &mhsd, true)
+}
+
+fn library(name: &str, tracks: &[Track]) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("album-art-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("iPod_Control/iTunes")).unwrap();
+    std::fs::create_dir_all(root.join("iPod_Control/Music/F00")).unwrap();
+    std::fs::write(root.join("iPod_Control/iTunes/iTunesDB"), itunesdb(tracks)).unwrap();
+    for t in tracks {
+        std::fs::write(root.join("iPod_Control/Music/F00").join(t.file), &t.bytes).unwrap();
+    }
+    root
+}
+
+/// A tiny MPEG frame, so a file reads as audio after its tag.
+const AUDIO: [u8; 8] = [0xff, 0xfb, 0x90, 0xc0, 0, 0, 0, 0];
+
+fn syncsafe(n: usize) -> [u8; 4] {
+    [(n >> 21) as u8 & 0x7f, (n >> 14) as u8 & 0x7f, (n >> 7) as u8 & 0x7f, n as u8 & 0x7f]
+}
+
+/// An MP3 with an ID3v2.3 tag holding one APIC frame per picture, each `(picture type, image bytes)`.
+fn mp3_with(pictures: &[(u8, Vec<u8>)]) -> Vec<u8> {
+    let mut frames = Vec::new();
+    for (kind, data) in pictures {
+        let mut body = vec![0u8]; // Latin-1 description
+        body.extend_from_slice(b"image/png\0");
+        body.push(*kind);
+        body.extend_from_slice(b"cover\0");
+        body.extend_from_slice(data);
+        frames.extend_from_slice(b"APIC");
+        frames.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        frames.extend_from_slice(&[0, 0]);
+        frames.extend_from_slice(&body);
+    }
+    let mut f = b"ID3\x03\x00\x00".to_vec();
+    f.extend_from_slice(&syncsafe(frames.len()));
+    f.extend_from_slice(&frames);
+    f.extend_from_slice(&AUDIO);
+    f
+}
+
+fn atom(tag: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut a = ((8 + body.len()) as u32).to_be_bytes().to_vec();
+    a.extend_from_slice(tag);
+    a.extend_from_slice(body);
+    a
+}
+
+/// An MP4 file with a `covr` item in moov/udta/meta/ilst, after a media data atom as iTunes lays them out.
+fn m4a_with(picture: &[u8]) -> Vec<u8> {
+    let mut data = vec![0, 0, 0, 13, 0, 0, 0, 0]; // type 13, JPEG; the converter reads either
+    data.extend_from_slice(picture);
+    let ilst = atom(b"ilst", &atom(b"covr", &atom(b"data", &data)));
+    let mut meta = vec![0u8; 4];
+    meta.extend(atom(b"hdlr", &[0u8; 25]));
+    meta.extend(ilst);
+    let moov = atom(b"moov", &atom(b"udta", &atom(b"meta", &meta)));
+    let mut f = atom(b"ftyp", b"M4A \0\0\0\0M4A mp42isom");
+    f.extend(atom(b"mdat", &[0u8; 64]));
+    f.extend(moov);
+    f
+}
+
+fn png(img: &GrayImage) -> Vec<u8> {
+    let mut out = Cursor::new(Vec::new());
+    img.write_to(&mut out, ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+fn jpeg(img: &RgbImage) -> Vec<u8> {
+    let mut out = Cursor::new(Vec::new());
+    img.write_to(&mut out, ImageFormat::Jpeg).unwrap();
+    out.into_inner()
+}
+
+fn solid(side: u32, grey: u8) -> Vec<u8> {
+    png(&GrayImage::from_pixel(side, side, Luma([grey])))
+}
+
+// ---- Reading covers.bin, by the layout in docs/research/album-art-on-the-4g-mono.md ----------------------------
+
+struct Covers {
+    entries: Vec<(u64, u32)>,
+    pictures: Vec<Vec<u8>>,
+}
+
+fn u16_at(b: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes(b[at..at + 2].try_into().unwrap())
+}
+
+fn u32_at(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+}
+
+fn read_covers(root: &Path) -> Covers {
+    let b = std::fs::read(root.join("RainbOS/art/covers.bin")).unwrap();
+    assert_eq!(&b[..4], b"RBA1");
+    assert_eq!((u16_at(&b, 4), u16_at(&b, 6), u16_at(&b, 8), u16_at(&b, 10)), (1, 48, 12, 2));
+    assert_eq!(u32_at(&b, 0x10), 32);
+    assert_eq!(u32_at(&b, 0x1c), 0);
+    let (n, pics, pic_at) = (u32_at(&b, 0x0c) as usize, u32_at(&b, 0x14) as usize, u32_at(&b, 0x18) as usize);
+    assert_eq!(pic_at, 32 + 12 * n);
+    assert_eq!(b.len(), pic_at + 576 * pics);
+    let entries = (0..n)
+        .map(|i| (u64::from_le_bytes(b[32 + 12 * i..40 + 12 * i].try_into().unwrap()), u32_at(&b, 40 + 12 * i)))
+        .collect();
+    let pictures = (0..pics).map(|i| b[pic_at + 576 * i..pic_at + 576 * (i + 1)].to_vec()).collect();
+    Covers { entries, pictures }
+}
+
+/// A picture's 48 x 48 pixels as levels, 0 white to 3 black.
+fn levels(picture: &[u8]) -> Vec<Vec<u8>> {
+    (0..48).map(|y| (0..48).map(|x| (picture[y * 12 + x / 4] >> (6 - 2 * (x % 4))) & 3).collect()).collect()
+}
+
+// Keys computed outside this code: FNV-1a 64 over the album's UTF-16LE bytes, a zero unit and the artist's.
+const OWLS_BIRDS: u64 = 0xeace5d64107bf834;
+const NIGHT_BIRDS: u64 = 0xeed8b33aa940904f;
+const OWLS_MOTHS: u64 = 0x5af34604c5da5cef;
+
+// ---- Tests ----------------------------------------------------------------------------------------------------------
+
+#[test]
+fn an_album_with_a_cover_in_its_mp3s_gets_one_entry_and_its_picture() {
+    let black = mp3_with(&[(3, solid(300, 0))]);
+    let root = library("one", &[
+        Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: black.clone() },
+        Track { album: "Owls", artist: "Birds", file: "B.mp3", bytes: black },
+    ]);
+    let summary = album_art::write(&root).unwrap();
+    assert_eq!((summary.entries, summary.pictures), (1, 1));
+    let c = read_covers(&root);
+    assert_eq!(c.entries, vec![(OWLS_BIRDS, 0)]);
+    assert_eq!(c.pictures[0], vec![0xff; 576]);
+}
+
+#[test]
+fn a_cover_in_an_mp4_file_is_read_and_cropped_to_its_centred_square() {
+    // 300 x 100: a black square in the middle, white either side, so only the crop leaves the picture all black.
+    let mut img = RgbImage::from_pixel(300, 100, Rgb([255, 255, 255]));
+    for y in 0..100 {
+        for x in 100..200 {
+            img.put_pixel(x, y, Rgb([0, 0, 0]));
+        }
+    }
+    let root = library("mp4", &[Track { album: "Night", artist: "Birds", file: "A.m4a", bytes: m4a_with(&jpeg(&img)) }]);
+    album_art::write(&root).unwrap();
+    let c = read_covers(&root);
+    assert_eq!(c.entries, vec![(NIGHT_BIRDS, 0)]);
+    let black = levels(&c.pictures[0]).iter().flatten().filter(|&&l| l == 3).count();
+    assert!(black >= 48 * 48 - 48, "{black} of 2304 pixels black");
+}
+
+#[test]
+fn albums_without_art_or_without_a_name_get_no_entry_and_a_shared_picture_is_stored_once() {
+    let white = mp3_with(&[(3, solid(64, 255))]);
+    let root = library("mixed", &[
+        Track { album: "Owls", artist: "Moths", file: "A.mp3", bytes: white.clone() },
+        Track { album: "Bare", artist: "Moths", file: "B.mp3", bytes: AUDIO.to_vec() },
+        Track { album: "", artist: "Moths", file: "C.mp3", bytes: white.clone() },
+        // A compilation: one album, two track artists, one entry each.
+        Track { album: "Owls", artist: "Birds", file: "D.mp3", bytes: white.clone() },
+        Track { album: "Night", artist: "Birds", file: "E.mp3", bytes: mp3_with(&[(3, solid(64, 0))]) },
+    ]);
+    let summary = album_art::write(&root).unwrap();
+    assert_eq!((summary.tracks, summary.entries, summary.pictures), (5, 3, 2));
+    let c = read_covers(&root);
+    let mut expected = vec![(OWLS_MOTHS, 0), (OWLS_BIRDS, 0), (NIGHT_BIRDS, 1)];
+    expected.sort();
+    assert_eq!(c.entries, expected);
+    assert_eq!(c.pictures, vec![vec![0; 576], vec![0xff; 576]]);
+}
+
+#[test]
+fn the_front_cover_wins_over_other_pictures_in_the_same_tag() {
+    // Type 4 is the back cover, type 3 the front.
+    let bytes = mp3_with(&[(4, solid(64, 255)), (3, solid(64, 0))]);
+    let root = library("front", &[Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes }]);
+    album_art::write(&root).unwrap();
+    assert_eq!(read_covers(&root).pictures[0], vec![0xff; 576]);
+}
+
+#[test]
+fn a_mid_grey_dithers_to_a_mix_of_the_two_middle_shades() {
+    // 50% grey sits halfway between light grey (1/3 black) and dark grey (2/3 black).
+    let root = library("grey", &[Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: mp3_with(&[(3, solid(96, 128))]) }]);
+    album_art::write(&root).unwrap();
+    let px: Vec<u8> = levels(&read_covers(&root).pictures[0]).into_iter().flatten().collect();
+    assert!(px.iter().all(|&l| l == 1 || l == 2), "only the middle shades");
+    let dark = px.iter().filter(|&&l| l == 2).count();
+    assert!((1000..1300).contains(&dark), "{dark} of 2304 dark grey");
+}
+
+#[test]
+fn a_picture_that_does_not_decode_is_reported_and_the_rest_still_written() {
+    let root = library("broken", &[
+        Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: mp3_with(&[(3, b"not a picture".to_vec())]) },
+        Track { album: "Night", artist: "Birds", file: "B.mp3", bytes: mp3_with(&[(3, solid(64, 0))]) },
+    ]);
+    let summary = album_art::write(&root).unwrap();
+    assert_eq!(summary.problems.len(), 1);
+    assert!(summary.problems[0].0.ends_with("A.mp3"));
+    assert_eq!(read_covers(&root).entries, vec![(NIGHT_BIRDS, 0)]);
+}
+
+#[test]
+fn long_names_key_on_the_first_255_units_as_the_player_keeps_them() {
+    let (album, artist) = ("x".repeat(300), "y".repeat(260));
+    let root = library("long", &[Track { album: &album, artist: &artist, file: "A.mp3", bytes: mp3_with(&[(3, solid(64, 0))]) }]);
+    album_art::write(&root).unwrap();
+    assert_eq!(read_covers(&root).entries, vec![(0x1c9f945efd784f9c, 0)]);
+}
+
+#[test]
+fn a_volume_without_a_database_is_refused() {
+    let root = std::env::temp_dir().join(format!("album-art-{}-empty", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let e = album_art::write(&root).unwrap_err();
+    assert!(e.contains("iTunesDB"), "{e}");
+    assert!(!root.join("RainbOS/art/covers.bin").exists());
+}

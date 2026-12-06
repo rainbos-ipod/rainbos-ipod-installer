@@ -35,7 +35,7 @@ Paths marked *planned* do not exist yet; they are where the named work goes when
 | `tools/` | The device probe and other one-off analysis. |
 | `docs/adr/` | *Planned.* Starts when a decision must be dated and immutable rather than edited in place. |
 | `src/` | *Planned.* Tauri interface. |
-| `src-tauri/` | Rust workspace. `firmware-format` parses and assembles firmware areas, `injector` moves bytes (files, and raw disks through `authopen`), `installer-core` holds model entries, input checks, patch files, the build, backups and the intent record, and `rainbow-installer` is the command line. Model entries are data files compiled in. |
+| `src-tauri/` | Rust workspace. `firmware-format` parses and assembles firmware areas, `injector` moves bytes (files, and raw disks through `authopen`), `installer-core` holds model entries, input checks, patch files, the build, backups and the intent record, `album-art` converts the pictures embedded in a player's music into the album-art extension's `covers.bin`, and `rainbow-installer` is the command line. Model entries are data files compiled in. |
 
 Patch definitions are not kept here. They belong to [../rainbos-4g](../rainbos-4g), which owns the firmware
 work, and reach the installer as files it reads, so this repository holds no catalogue that could disagree with

@@ -182,6 +182,30 @@ fn build_refuses_a_file_that_is_not_the_supported_firmware() {
 }
 
 /// Apple's stock binary and a captured firmware area, when the environment names them.
+#[test]
+fn covers_writes_the_album_art_file_to_a_volume() {
+    let dir = tmp("covers");
+    let volume = dir.join("volume");
+    let r = cli(&dir, &["covers", "--volume", s(&volume)]);
+    assert!(!r.ok && r.out.contains("iTunesDB"), "{}", r.out);
+
+    // An iTunesDB with an empty track list: mhbd, one mhsd of type 1, an mhlt counting 0.
+    let mut db = vec![0u8; 0x68 + 0x60 + 0x5c];
+    for (at, tag, header, total) in [(0, b"mhbd", 0x68, db.len()), (0x68, b"mhsd", 0x60, 0x60 + 0x5c), (0xc8, b"mhlt", 0x5c, 0)] {
+        db[at..at + 4].copy_from_slice(tag);
+        db[at + 4..at + 8].copy_from_slice(&(header as u32).to_le_bytes());
+        db[at + 8..at + 12].copy_from_slice(&(total as u32).to_le_bytes());
+    }
+    db[0x68 + 12] = 1;
+    std::fs::create_dir_all(volume.join("iPod_Control/iTunes")).unwrap();
+    std::fs::write(volume.join("iPod_Control/iTunes/iTunesDB"), db).unwrap();
+    let r = cli(&dir, &["covers", "--volume", s(&volume)]);
+    assert!(r.ok, "{}", r.out);
+    assert!(r.out.contains("0 tracks, 0 albums with art, 0 pictures"), "{}", r.out);
+    let covers = std::fs::read(volume.join("RainbOS/art/covers.bin")).unwrap();
+    assert_eq!((&covers[..4], covers.len()), (&b"RBA1"[..], 32));
+}
+
 fn real_inputs() -> Option<(String, String)> {
     match (std::env::var("RAINBOW_STOCK"), std::env::var("RAINBOW_AREA")) {
         (Ok(s), Ok(a)) => Some((s, a)),

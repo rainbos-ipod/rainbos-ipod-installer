@@ -1,5 +1,5 @@
 //! `rainbow-installer`: back up, build, write and restore a firmware area from the command line, against a player
-//! in disk mode or a file that holds a firmware area.
+//! in disk mode or a file that holds a firmware area, and write the album art file to a player's volume.
 
 use injector::disk::{self, Partition};
 use injector::{BlockDevice, FileDevice, WriteReport};
@@ -17,10 +17,13 @@ usage:
   rainbow-installer build    --stock <firmware> --base <backup> [--patch <patch.json>]... --out <image>
   rainbow-installer write    <target> --image <image> --backup <backup> [--remove-rockbox]
   rainbow-installer restore  <target> --backup <backup>
+  rainbow-installer covers   --volume <volume>
 
 <target> is --disk <diskN>, a player in disk mode, or --file <area>, a file that holds one firmware area.
 <firmware> is Apple's firmware binary or the restore image (.ipsw) that holds it.
-A write needs the backup taken from the same player, and refuses one whose player has changed since.";
+A write needs the backup taken from the same player, and refuses one whose player has changed since.
+covers reads the pictures embedded in the music on <volume>, the player's mounted data volume or a folder that
+holds its iPod_Control, and writes RainbOS/art/covers.bin there for the album-art extension.";
 
 #[derive(Default)]
 struct Args {
@@ -34,6 +37,7 @@ struct Args {
     image: Option<PathBuf>,
     backup: Option<PathBuf>,
     remove_rockbox: bool,
+    volume: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -51,6 +55,7 @@ fn parse_args() -> Result<Args, String> {
             "--image" => a.image = Some(val()?.into()),
             "--backup" => a.backup = Some(val()?.into()),
             "--remove-rockbox" => a.remove_rockbox = true,
+            "--volume" => a.volume = Some(val()?.into()),
             "-h" | "--help" => return Err(USAGE.into()),
             _ => return Err(format!("unknown option {flag}\n\n{USAGE}")),
         }
@@ -245,6 +250,22 @@ fn run_backup(a: &Args, model: &Model) -> Result<(), String> {
     Ok(())
 }
 
+fn run_covers(a: &Args) -> Result<(), String> {
+    let volume = need(&a.volume, "--volume")?;
+    let s = album_art::write(volume)?;
+    for (file, why) in &s.problems {
+        println!("no art from {}: {why}", file.display());
+    }
+    println!(
+        "wrote {}: {} tracks, {} albums with art, {} pictures",
+        volume.join(album_art::COVERS_PATH).display(),
+        s.tracks,
+        s.entries,
+        s.pictures
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let model = Model::ipod_4g_mono();
     let result = parse_args().and_then(|a| match a.command.as_str() {
@@ -253,6 +274,7 @@ fn main() -> ExitCode {
         "build" => run_build(&a, &model),
         "write" => run_write(&a, &model),
         "restore" => run_restore(&a, &model),
+        "covers" => run_covers(&a),
         other => Err(format!("unknown command {other}\n\n{USAGE}")),
     });
     match result {

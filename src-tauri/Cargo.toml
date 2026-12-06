@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/firmware-format", "crates/injector", "crates/installer-core", "crates/rainbow-installer"]
+members = ["crates/album-art", "crates/firmware-format", "crates/injector", "crates/installer-core", "crates/rainbow-installer"]
 
 [workspace.package]
 edition = "2021"

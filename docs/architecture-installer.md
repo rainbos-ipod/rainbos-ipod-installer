@@ -243,6 +243,15 @@ each other or conflict, that relationship is written in the extension or patch i
 the interface says so and why. An extension may depend on the core, and cannot switch a fix off. Extensions the
 person wrote or got from someone else are installed the same way, at their own risk, with their origin shown.
 
+**Some extensions need data the installer makes.** Album art is the first: the 4G mono's database has no
+artwork, so the installer reads the pictures embedded in the library's music files and writes
+`RainbOS\art\covers.bin` to the data volume, 48 x 48 pictures already in the screen's format, and the album-art
+extension only reads and blits them. The conversion is the `album-art` crate, run as `rainbow-installer covers`;
+the file follows the library only when the installer runs, so it is rewritten on every run with the extension
+selected. Added 2026-12-05 in
+[ticket 0079](../issues/features/0079-album-artwork-in-the-emulator.md), on the findings of
+[ticket 0050](research/album-art-on-the-4g-mono.md).
+
 **The builder detects overlapping writes itself.** Two features that write any of the same bytes cannot both be
 built, whether or not either declares a conflict, and the selection screen treats that exactly like a declared
 conflict. Space that features claim for added code or data is allocated by the builder rather than fixed by each
