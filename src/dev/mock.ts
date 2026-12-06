@@ -120,12 +120,28 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
     async checkStock(path) {
       const name = path.split("/").pop() ?? path;
       if (name !== STOCK_NAME)
-        return { ok: false, reason: `${name} isn't Apple's software for this iPod. Look for ${STOCK_NAME} in Downloads, or get it from Apple again.` };
+        return { ok: false, reason: `${name} isn't iPod software. Look for ${STOCK_NAME}, which Get it from Apple downloads.` };
       remembered = { path, name, remembered: true };
       return { ok: true, file: { path, name, remembered: false } };
     },
     async openLink(url) {
       if (typeof window !== "undefined") window.open(url, "_blank", "noreferrer");
+    },
+    // In a browser, a file dropped on the page stands for one dropped from Downloads; the page sees only its name.
+    watchDrops(onDrop) {
+      if (typeof window === "undefined") return () => {};
+      const over = (e: DragEvent) => e.preventDefault();
+      const drop = (e: DragEvent) => {
+        e.preventDefault();
+        const file = e.dataTransfer?.files[0];
+        if (file) onDrop(`${DOWNLOADS}/${file.name}`);
+      };
+      window.addEventListener("dragover", over);
+      window.addEventListener("drop", drop);
+      return () => {
+        window.removeEventListener("dragover", over);
+        window.removeEventListener("drop", drop);
+      };
     },
     readRelease: async () => structuredClone(RELEASE),
     readInstalled: async () => [...installed],

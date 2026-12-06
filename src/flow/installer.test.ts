@@ -126,6 +126,61 @@ describe("with no file yet", () => {
   });
 });
 
+describe("dropping a file on the window", () => {
+  /** A backend whose drops the test makes. */
+  function droppable(scenario: Scenario) {
+    const backend = createMockBackend(scenario);
+    let onDrop: (path: string) => void = () => {};
+    backend.watchDrops = (cb) => {
+      onDrop = cb;
+      return () => (onDrop = () => {});
+    };
+    return { backend, drop: (path: string) => onDrop(path) };
+  }
+
+  it("accepts the right file", async () => {
+    const { backend, drop } = droppable("fresh-none");
+    await arrive("fresh-none", backend);
+    drop("/Users/you/Desktop/iPod_4.3.1.1.ipsw");
+    await settle();
+    expect(state().stock).toMatchObject({ kind: "ok", file: { path: "/Users/you/Desktop/iPod_4.3.1.1.ipsw" } });
+    installer.next();
+    expect(state().phase).toBe("features");
+  });
+
+  it("refuses a wrong file with the reason and stays on the step", async () => {
+    const { backend, drop } = droppable("fresh-found");
+    await arrive("fresh-found", backend);
+    drop("/Users/you/Desktop/iTunes6.dmg");
+    await settle();
+    expect(state().phase).toBe("firmware");
+    expect(state().stock).toMatchObject({ kind: "wrong", reason: expect.stringContaining("iTunes6.dmg") });
+  });
+
+  it("ignores a drop on any other step", async () => {
+    const { backend, drop } = droppable("fresh-found");
+    await arrive("fresh-found", backend);
+    const check = vi.spyOn(backend, "checkStock");
+    installer.useFoundStock();
+    await settle();
+    check.mockClear();
+    drop("/Users/you/Desktop/iTunes6.dmg");
+    await settle();
+    expect(check).not.toHaveBeenCalled();
+    expect(state()).toMatchObject({ phase: "features", stock: { kind: "ok" } });
+  });
+
+  it("stops listening when the installer stops", async () => {
+    const { backend, drop } = droppable("fresh-none");
+    await arrive("fresh-none", backend);
+    const check = vi.spyOn(backend, "checkStock");
+    stop();
+    drop("/Users/you/Desktop/iPod_4.3.1.1.ipsw");
+    await settle();
+    expect(check).not.toHaveBeenCalled();
+  });
+});
+
 describe("with the wrong file first", () => {
   it("refuses it with the reason, stays on the step, then accepts the right one", async () => {
     await arrive("wrong-file");
