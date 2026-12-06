@@ -5,6 +5,7 @@ version.workspace = true
 publish.workspace = true
 
 [dependencies]
+album-art = { path = "../album-art" }
 firmware-format = { path = "../firmware-format" }
 injector = { path = "../injector" }
 serde = { version = "1", features = ["derive"] }

@@ -2,6 +2,9 @@
 //! run only when `RAINBOW_STOCK` and `RAINBOW_AREA` name them, and skip otherwise.
 
 use firmware_format::{assemble, parse, synthetic, Layout};
+use injector::{BlockDevice, FileDevice};
+use installer_core::install;
+use installer_core::model::Model;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -179,6 +182,61 @@ fn build_refuses_a_file_that_is_not_the_supported_firmware() {
     let r = cli(&dir, &["build", "--stock", s(&other), "--base", s(&backup), "--out", s(&dir.join("i.bin"))]);
     assert!(!r.ok);
     assert!(r.out.contains("this is iPod firmware with directory version 0x500b, but not the supported build"), "{}", r.out);
+}
+
+/// A player as the app's install sees it: a firmware area in a file and a folder for its data volume.
+struct FileDisk {
+    area: PathBuf,
+    volume: PathBuf,
+}
+
+impl install::Disk for FileDisk {
+    fn name(&self) -> String {
+        "a file".into()
+    }
+    fn open_firmware(&mut self) -> Result<(Box<dyn BlockDevice>, Option<Vec<u8>>), String> {
+        let file = std::fs::OpenOptions::new().read(true).write(true).open(&self.area).unwrap();
+        Ok((Box::new(FileDevice::whole(file).unwrap()), None))
+    }
+    fn volume(&mut self) -> Result<PathBuf, String> {
+        Ok(self.volume.clone())
+    }
+}
+
+#[test]
+fn restore_accepts_the_backup_the_apps_install_saved_in_the_store() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-store-restore");
+    let _ = std::fs::remove_dir_all(&dir);
+    let (stock, state, rel) = (synthetic::stock(), dir.join("state"), dir.join("release"));
+    std::fs::create_dir_all(rel.join("extensions")).unwrap();
+    std::fs::write(rel.join("release.json"), r#"{"format": 1, "version": "0.2", "core": {"name": "RainbOS", "description": ""}}"#)
+        .unwrap();
+    let sha = installer_core::stock::sha256_hex(&stock);
+    let core = format!(
+        r#"{{"format": 1, "name": "core", "description": "", "stock_sha256": "{sha}",
+            "writes": [{{"image": "osos", "offset": "0x1000", "data": "c0ffee00", "expect": "new"}}]}}"#
+    );
+    std::fs::write(rel.join("rainbos-core.json"), core).unwrap();
+    let release = installer_core::release::read(&rel).unwrap();
+    let (osos, aupd) = firmware_format::images(&stock).unwrap();
+    let model = Model {
+        stock_sha256: sha,
+        stock_osos_sha256: installer_core::stock::sha256_hex(&stock[osos.data()]),
+        stock_aupd_sha256: installer_core::stock::sha256_hex(&stock[aupd.extent()]),
+        moved_aupd_offset: LAYOUT.moved_aupd_offset,
+        max_osos_len: LAYOUT.max_osos_len,
+        ..Model::ipod_4g_mono()
+    };
+    let mut disk = FileDisk { area: dir.join("area.bin"), volume: dir.join("volume") };
+    std::fs::write(&disk.area, &stock).unwrap();
+    let req = install::Request { player: "ipod-0a1b2c3d4e5f", stock: &stock, release: &release, extensions: &[], remove_rockbox: false };
+    let done = install::run(&mut disk, &model, &state, &req, &mut |_| {}).unwrap();
+    assert!(done.backup.starts_with(state.join("backups/ipod-0a1b2c3d4e5f")));
+    assert_ne!(std::fs::read(&disk.area).unwrap(), stock);
+
+    let r = cli(&dir, &["restore", "--file", s(&disk.area), "--backup", s(&done.backup)]);
+    assert!(r.ok, "{}", r.out);
+    assert_eq!(std::fs::read(&disk.area).unwrap(), stock);
 }
 
 /// Apple's stock binary and a captured firmware area, when the environment names them.

@@ -1,0 +1,238 @@
+//! Installing on a stand-in player: a file holding a firmware area of made-up bytes, and a folder standing in for
+//! its data volume. Nothing here opens a disk.
+
+use firmware_format::{byte_sum, parse, synthetic};
+use installer_core::install::{self, Disk, Request};
+use installer_core::model::Model;
+use installer_core::release::{self, Release};
+use installer_core::stock::sha256_hex;
+use installer_core::{backup, volume};
+use injector::{BlockDevice, FileDevice};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const PLAYER: &str = "ipod-0a1b2c3d4e5f";
+
+fn model() -> Model {
+    let stock = synthetic::stock();
+    let (osos, aupd) = firmware_format::images(&stock).unwrap();
+    Model {
+        stock_sha256: sha256_hex(&stock),
+        stock_osos_sha256: sha256_hex(&stock[osos.data()]),
+        stock_aupd_sha256: sha256_hex(&stock[aupd.extent()]),
+        moved_aupd_offset: 0x6400,
+        max_osos_len: 0x2000,
+        ..Model::ipod_4g_mono()
+    }
+}
+
+fn folder(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("install-{name}"));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A container header naming `name`, with no hooks.
+fn rbx(name: &str) -> Vec<u8> {
+    let mut b = b"RBX1".to_vec();
+    b.extend([1, 0, 5, 0]);
+    for n in [4u32, 0, 0, 0, 0] {
+        b.extend(n.to_le_bytes());
+    }
+    let mut field = [0u8; 20];
+    field[..name.len()].copy_from_slice(name.as_bytes());
+    b.extend(field);
+    b.extend(name.bytes());
+    b
+}
+
+/// A release whose core appends `core_bytes` at osos offset `at`, with Album Artists and Album Art.
+fn release(dir: &Path, at: u32, core_bytes: &str) -> Release {
+    let dir = dir.join("release");
+    fs::create_dir_all(dir.join("extensions")).unwrap();
+    fs::write(dir.join("release.json"), r#"{"format": 1, "version": "0.2", "core": {"name": "RainbOS", "description": "Fixes."}}"#)
+        .unwrap();
+    let core = format!(
+        r#"{{"format": 1, "name": "RainbOS core", "description": "Fixes.", "stock_sha256": "{}",
+            "writes": [{{"image": "osos", "offset": "{at:#x}", "data": "{core_bytes}", "expect": "new"}}]}}"#,
+        model().stock_sha256
+    );
+    fs::write(dir.join("rainbos-core.json"), core).unwrap();
+    for (id, name) in [("album-artists", "Album Artists"), ("album-art", "Album Art")] {
+        let manifest = format!(r#"{{"name": "{id}", "display_name": "{name}", "description": "A feature.", "where": "Music"}}"#);
+        fs::write(dir.join(format!("extensions/{id}.json")), manifest).unwrap();
+        fs::write(dir.join(format!("extensions/{id}.rbx")), rbx(id)).unwrap();
+    }
+    release::read(&dir).unwrap()
+}
+
+/// A player: its firmware area in a file and its data volume in a folder.
+struct FakeDisk {
+    area: PathBuf,
+    volume: PathBuf,
+    opened: bool,
+    mounted: bool,
+}
+
+impl FakeDisk {
+    fn new(dir: &Path, area: &[u8]) -> FakeDisk {
+        let disk = FakeDisk { area: dir.join("area.bin"), volume: dir.join("volume"), opened: false, mounted: false };
+        fs::write(&disk.area, area).unwrap();
+        fs::create_dir_all(&disk.volume).unwrap();
+        disk
+    }
+}
+
+impl Disk for FakeDisk {
+    fn name(&self) -> String {
+        "fake".into()
+    }
+    fn open_firmware(&mut self) -> Result<(Box<dyn BlockDevice>, Option<Vec<u8>>), String> {
+        self.opened = true;
+        let file = fs::OpenOptions::new().read(true).write(true).open(&self.area).unwrap();
+        Ok((Box::new(FileDevice::whole(file).unwrap()), None))
+    }
+    fn volume(&mut self) -> Result<PathBuf, String> {
+        self.mounted = true;
+        Ok(self.volume.clone())
+    }
+}
+
+fn request<'a>(release: &'a Release, stock: &'a [u8], extensions: &'a [String], remove_rockbox: bool) -> Request<'a> {
+    Request { player: PLAYER, stock, release, extensions, remove_rockbox }
+}
+
+fn ids(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+fn backups(state: &Path) -> Vec<PathBuf> {
+    let dir = state.join("backups").join(PLAYER);
+    let mut out: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().unwrap() == "bin").collect();
+    out.sort();
+    out
+}
+
+fn files_under(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for e in fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            out.extend(files_under(&p));
+        } else {
+            out.push(p.to_string_lossy().into_owned());
+        }
+    }
+    out.sort();
+    out
+}
+
+/// An iTunesDB with no tracks: mhbd, one mhsd of type 1, an mhlt counting 0.
+fn empty_itunesdb(volume: &Path) {
+    let mut db = vec![0u8; 0x68 + 0x60 + 0x5c];
+    for (at, tag, header, total) in [(0, b"mhbd", 0x68, db.len()), (0x68, b"mhsd", 0x60, 0x60 + 0x5c), (0xc8, b"mhlt", 0x5c, 0)] {
+        db[at..at + 4].copy_from_slice(tag);
+        db[at + 4..at + 8].copy_from_slice(&(header as u32).to_le_bytes());
+        db[at + 8..at + 12].copy_from_slice(&(total as u32).to_le_bytes());
+    }
+    db[0x68 + 12] = 1;
+    fs::create_dir_all(volume.join("iPod_Control/iTunes")).unwrap();
+    fs::write(volume.join("iPod_Control/iTunes/iTunesDB"), db).unwrap();
+}
+
+#[test]
+fn installs_the_core_and_exactly_the_chosen_extensions_with_a_backup_in_the_store() {
+    let dir = folder("whole");
+    let (stock, state) = (synthetic::stock(), dir.join("state"));
+    let rel = release(&dir, 0x1000, "c0ffee00");
+    let mut disk = FakeDisk::new(&dir, &stock);
+    empty_itunesdb(&disk.volume);
+    // What an earlier install left: an extension no longer wanted and a copy cut off part way.
+    fs::create_dir_all(disk.volume.join("RainbOS/ext")).unwrap();
+    fs::write(disk.volume.join("RainbOS/ext/up-next.rbx"), b"old").unwrap();
+    fs::write(disk.volume.join("RainbOS/ext/long-names.rbx.tmp"), b"half").unwrap();
+    fs::write(disk.volume.join("RainbOS/notes.txt"), b"the core's own file").unwrap();
+
+    let chosen = ids(&["album-artists", "album-art"]);
+    let req = request(&rel, &stock, &chosen, false);
+    assert_eq!(install::steps(&req).len(), 6);
+    let mut seen = Vec::new();
+    let done = install::run(&mut disk, &model(), &state, &req, &mut |n| seen.push(n)).unwrap();
+
+    assert_eq!(seen, [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!((done.version.as_str(), done.rockbox, done.art_problem.as_deref()), ("0.2", false, None));
+    let area = fs::read(&disk.area).unwrap();
+    let osos = parse(&area).unwrap().find("osos").unwrap().data();
+    assert_eq!(&area[osos][0x1000..], [0xc0, 0xff, 0xee, 0x00]);
+    assert!(!state.join("intent.json").exists());
+
+    assert_eq!(backups(&state), [done.backup.clone()]);
+    let (saved, record) = backup::load(&done.backup).unwrap();
+    assert_eq!((saved, record.source.as_str()), (stock, "fake"));
+
+    let v = &disk.volume;
+    let s = |p: &str| v.join(p).to_string_lossy().into_owned();
+    assert_eq!(
+        files_under(&v.join("RainbOS")),
+        [s("RainbOS/art/covers.bin"), s("RainbOS/ext/album-art.rbx"), s("RainbOS/ext/album-artists.rbx"), s("RainbOS/notes.txt"), s("RainbOS/version.txt")]
+    );
+    assert_eq!(fs::read(v.join("RainbOS/ext/album-artists.rbx")).unwrap(), rbx("album-artists"));
+    assert_eq!(volume::version(v).as_deref(), Some("0.2"));
+    assert_eq!(&fs::read(v.join("RainbOS/art/covers.bin")).unwrap()[..4], b"RBA1");
+}
+
+#[test]
+fn a_core_that_does_not_fit_stops_before_writing_anything_and_says_why() {
+    let dir = folder("too-big");
+    let (stock, state) = (synthetic::stock(), dir.join("state"));
+    let rel = release(&dir, 0x2000, "c0ffee00");
+    let mut disk = FakeDisk::new(&dir, &stock);
+    let chosen = ids(&["album-artists"]);
+
+    let err = install::run(&mut disk, &model(), &state, &request(&rel, &stock, &chosen, false), &mut |_| {}).unwrap_err();
+
+    assert!(err.starts_with("RainbOS 0.2 doesn't fit in this iPod's firmware area: osos would be 0x2004 bytes"), "{err}");
+    assert!(err.contains("Nothing was written to your iPod. A copy of its software is saved on this Mac at"), "{err}");
+    assert_eq!(fs::read(&disk.area).unwrap(), stock);
+    assert!(!disk.mounted && files_under(&disk.volume).is_empty());
+    assert_eq!(backups(&state).len(), 1);
+}
+
+#[test]
+fn a_refused_write_stops_before_writing_anything_and_says_why() {
+    let dir = folder("refused");
+    let state = dir.join("state");
+    // Rockbox's loader at the end of osos, which the install would remove without being told it may.
+    let mut player = synthetic::stock();
+    player[0x4600 + 0x800..0x4600 + 0x80f].copy_from_slice(b"Loading Rockbox");
+    player[0x4200 + 24..0x4200 + 28].copy_from_slice(&0x800u32.to_le_bytes());
+    let sum = byte_sum(&player[0x4600..0x5600]);
+    player[0x4200 + 28..0x4200 + 32].copy_from_slice(&sum.to_le_bytes());
+    let (stock, rel) = (synthetic::stock(), release(&dir, 0x1000, "c0ffee00"));
+    let mut disk = FakeDisk::new(&dir, &player);
+    let chosen = ids(&["album-artists"]);
+
+    let err = install::run(&mut disk, &model(), &state, &request(&rel, &stock, &chosen, false), &mut |_| {}).unwrap_err();
+
+    assert!(err.starts_with("The write was refused: the player has a Rockbox boot loader"), "{err}");
+    assert!(err.contains("Nothing was written to your iPod."), "{err}");
+    assert_eq!(fs::read(&disk.area).unwrap(), player);
+    assert!(!disk.mounted && !state.join("intent.json").exists());
+
+    let done = install::run(&mut disk, &model(), &state, &request(&rel, &stock, &chosen, true), &mut |_| {}).unwrap();
+    assert!(!done.rockbox);
+    assert_eq!(backups(&state).len(), 2);
+}
+
+#[test]
+fn refuses_a_feature_the_release_lacks_before_opening_the_player() {
+    let dir = folder("unknown");
+    let (stock, rel) = (synthetic::stock(), release(&dir, 0x1000, "c0ffee00"));
+    let mut disk = FakeDisk::new(&dir, &stock);
+    let chosen = ids(&["crossfeed"]);
+    let err = install::run(&mut disk, &model(), &dir.join("state"), &request(&rel, &stock, &chosen, false), &mut |_| {})
+        .unwrap_err();
+    assert_eq!(err, "RainbOS 0.2 has no feature called crossfeed. Nothing was written to your iPod.");
+    assert!(!disk.opened);
+}

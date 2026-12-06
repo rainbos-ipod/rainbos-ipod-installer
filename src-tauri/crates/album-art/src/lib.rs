@@ -129,13 +129,14 @@ pub fn build(volume: &Path) -> Result<(Vec<u8>, Summary), String> {
 }
 
 /// Builds covers.bin and writes it to `volume`'s `RainbOS/art/`, through a temporary name and a rename, so the
-/// player never reads half a file.
+/// player never reads half a file. The temporary name is the real one with `.tmp` added, as for every file the
+/// installer writes under `RainbOS/`, so the next install deletes one left behind.
 pub fn write(volume: &Path) -> Result<Summary, String> {
     let (bytes, summary) = build(volume)?;
     let out = volume.join(COVERS_PATH);
     let dir = out.parent().unwrap();
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let tmp = dir.join("covers.tmp");
+    let tmp = dir.join("covers.bin.tmp");
     std::fs::write(&tmp, &bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &out).map_err(|e| format!("{}: {e}", out.display()))?;
     Ok(summary)

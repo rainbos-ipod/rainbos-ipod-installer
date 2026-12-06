@@ -1762,6 +1762,7 @@ dependencies = [
 name = "installer-core"
 version = "0.1.0"
 dependencies = [
+ "album-art",
  "firmware-format",
  "injector",
  "plist",
