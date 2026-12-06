@@ -254,6 +254,11 @@ one ([strings and menu items](strings-and-menu-items.md)), so a title needs no h
 screen is found and checked. Rows are text with Apple's arrow. The highlight returns to the top when the count
 changes.
 
+**Amended 2026-12-06 by [ticket 0053](../../issues/initial-research/0053-a-list-opened-from-a-list.md).** A list
+opened from a list no longer replaces it: pushing `0x2610` over itself leaves the wheel dead, so the core alternates
+it with Albums' `0x260f` and two more of Apple's browse screens, and keeps each level's list to restore on Menu. See
+[the nested-list findings](nested-lists.md).
+
 ## Corrections to earlier findings
 
 - [The TCmd findings](tcmd-bytecode.md) and [the menu-item findings](menu-item-extension-code.md) called `0x83c` the
