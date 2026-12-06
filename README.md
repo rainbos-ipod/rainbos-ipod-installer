@@ -74,6 +74,12 @@ and rereads it, then mounts the music volume and copies the chosen extensions in
 says what happened. The steps to try it on the development player are in
 [ticket 0062](issues/installer-app/0062-install-for-real.md#resolution).
 
+Updating is real. A player that already has RainbOS opens on Features with its extensions ticked, and those new
+in the release; one the person removed stays off. Each shows the memory it took at the player's last start or why
+it didn't load, and the player's crash reports follow the list. When only extensions change, the firmware area is
+left alone: no backup, no write prompt, only `RainbOS/ext` and its records. The steps to try it are in
+[ticket 0064](issues/installer-app/0064-update-a-player-that-already-has-rainbos.md#resolution).
+
 Recovering an interrupted install is real. When the intent record names an unfinished write for the player that is
 plugged in, the Connect step shows the Unfinished screen. Put it back as it was asks for confirmation, then macOS's
 write prompt, writes back the backup the install started from, rereads it, clears the intent record and deletes the
