@@ -80,6 +80,21 @@ describe("what the iPod and caption say about the player", () => {
     expect(captions[3]).toMatch(/Finder.*Cancel/);
   });
 
+  it("says to eject the iPod after an install, and where to find each feature", () => {
+    const release = {
+      version: "0.2",
+      core: { name: "RainbOS", description: "" },
+      extensions: [
+        { ...ext("album-artists", "Album Artists", "Artists"), where: "Music › Album Artists" },
+        { ...ext("gapless", "Gapless", "Repeat", "Settings"), where: "Settings › Gapless" },
+      ],
+    };
+    const s = screenFor(at({ phase: "done", release, chosen: ["album-artists", "gapless"] }), null);
+    expect(s.caption).toBe(
+      "Done. Eject it in Finder and unplug it; it restarts with RainbOS. Album Artists: Music › Album Artists. Gapless: Settings › Gapless.",
+    );
+  });
+
   it("says what replacing Rockbox's loader costs", () => {
     expect(screenFor(at({ phase: "rockbox", player: { ...player, rockbox: true } }), null).caption).toMatch(/Rockbox/);
   });

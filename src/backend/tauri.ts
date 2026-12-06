@@ -14,6 +14,7 @@ export const BUILT: readonly Command[] = [
   "openLink",
   "watchDrops",
   "readRelease",
+  "install",
 ];
 
 export const tauriBackend: Backend = {

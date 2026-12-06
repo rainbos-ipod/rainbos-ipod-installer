@@ -1,12 +1,13 @@
 //! The seam's commands, answered from `installer-core`.
 
 use crate::stock::{self, StockCheck, StockFile};
-use installer_core::attached::MacOs;
+use installer_core::attached::{MacDisk, MacOs};
+use installer_core::install::{self, Installed};
 use installer_core::intent;
 use installer_core::model::Model;
 use installer_core::release::{self, Release};
-use installer_core::watch::{Report, Watcher};
-use serde::Serialize;
+use installer_core::watch::{Report, UsbDisk, Watcher};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -55,7 +56,18 @@ struct Subscribers {
     channels: HashMap<u32, Channel<Option<Report>>>,
     next: u32,
     current: Option<Report>,
+    /// The attached player's disk, which an install opens.
+    disk: Option<UsbDisk>,
     started: bool,
+}
+
+impl Subscribers {
+    fn publish(&mut self, report: Option<Report>) {
+        self.current = report.clone();
+        for c in self.channels.values() {
+            let _ = c.send(report.clone());
+        }
+    }
 }
 
 const LOOK_EVERY: Duration = Duration::from_secs(1);
@@ -74,13 +86,8 @@ pub fn watch_player(on_change: Channel<Option<Report>>, watchers: State<Watchers
         std::thread::spawn(move || {
             let mut watcher = Watcher::new(MacOs, Model::ipod_4g_mono(), intent::state_dir());
             loop {
-                watcher.poll(&mut |report| {
-                    let mut s = shared.lock().expect("the watchers' lock");
-                    s.current = report.clone();
-                    for c in s.channels.values() {
-                        let _ = c.send(report.clone());
-                    }
-                });
+                watcher.poll(&mut |report| shared.lock().expect("the watchers' lock").publish(report));
+                shared.lock().expect("the watchers' lock").disk = watcher.disk().cloned();
                 std::thread::sleep(LOOK_EVERY);
             }
         });
@@ -214,6 +221,88 @@ pub fn read_release() -> Result<ReleaseView, String> {
     release::read(&dir).map(ReleaseView::from).map_err(|e| e.to_string())
 }
 
+/// The seam's `InstallRequest`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallRequest {
+    pub player_id: String,
+    pub stock_path: String,
+    pub extensions: Vec<String>,
+    pub remove_rockbox: bool,
+}
+
+/// The seam's `Progress`: `done` of `steps` finished.
+#[derive(Debug, Clone, Serialize)]
+pub struct Progress {
+    pub steps: Vec<String>,
+    pub done: usize,
+}
+
+/// The seam's `Outcome`.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Outcome {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl Outcome {
+    fn from(result: Result<(), String>) -> Outcome {
+        match result {
+            Ok(()) => Outcome { ok: true, message: None },
+            Err(m) => Outcome { ok: false, message: Some(m) },
+        }
+    }
+}
+
+/// The player as it is after an install: RainbOS at the release's version, and Rockbox's loader only if kept.
+fn after_install(mut report: Report, done: &Installed) -> Report {
+    report.player.rainbos = Some(done.version.clone());
+    report.player.rockbox = done.rockbox;
+    report
+}
+
+/// Backs up, builds, writes and copies the extensions onto the attached player, streaming progress, then
+/// reports the player as it is now to every window that watches. The write asks macOS for permission first.
+#[tauri::command]
+pub async fn install(request: InstallRequest, on_progress: Channel<Progress>, watchers: State<'_, Watchers>) -> Result<Outcome, String> {
+    let shared = Arc::clone(&watchers.0);
+    tauri::async_runtime::spawn_blocking(move || Outcome::from(install_now(&request, &on_progress, &shared)))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn install_now(request: &InstallRequest, on_progress: &Channel<Progress>, shared: &Mutex<Subscribers>) -> Result<(), String> {
+    let model = Model::ipod_4g_mono();
+    let (report, disk) = {
+        let s = shared.lock().expect("the watchers' lock");
+        (s.current.clone(), s.disk.clone())
+    };
+    let (Some(report), Some(disk)) = (report.filter(|r| r.player.id == request.player_id), disk) else {
+        return Err("Your iPod isn't connected any more. Nothing was written to it.".into());
+    };
+    let stock = stock::load(Path::new(&request.stock_path), &model)?;
+    let release = release::read(&release_dir()?).map_err(|e| e.to_string())?;
+    let req = install::Request {
+        player: &request.player_id,
+        stock: &stock,
+        release: &release,
+        extensions: &request.extensions,
+        remove_rockbox: request.remove_rockbox,
+    };
+    let steps: Vec<String> = install::steps(&req).into_iter().map(String::from).collect();
+    let mut progress = |done| {
+        let _ = on_progress.send(Progress { steps: steps.clone(), done });
+    };
+    let mut mac = MacDisk::new(&disk.bsd, model.clone());
+    let done = install::run(&mut mac, &model, &intent::state_dir(), &req, &mut progress)?;
+    if let Some(why) = &done.art_problem {
+        eprintln!("album art was not made: {why}");
+    }
+    shared.lock().expect("the watchers' lock").publish(Some(after_install(report, &done)));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,5 +365,35 @@ mod tests {
         assert_eq!(artists.name, "Album Artists");
         assert!(!artists.description.is_empty());
         assert_eq!(artists.menu_item, Some(super::MenuItem { menu: "Music".into(), after: "Artists".into(), label: "Album Artists".into() }));
+    }
+
+    #[test]
+    fn an_install_speaks_the_seams_shapes_and_reports_the_player_with_rainbos() {
+        let request: InstallRequest = serde_json::from_value(json!({
+            "playerId": "ipod-0a1b", "stockPath": "/Users/k/Downloads/iPod_4.3.1.1.ipsw",
+            "extensions": ["album-artists"], "removeRockbox": true,
+        }))
+        .unwrap();
+        assert_eq!((request.player_id.as_str(), request.extensions.len(), request.remove_rockbox), ("ipod-0a1b", 1, true));
+        assert_eq!(serde_json::to_value(Outcome::from(Ok(()))).unwrap(), json!({"ok": true}));
+        assert_eq!(serde_json::to_value(Outcome::from(Err("Stopped.".into()))).unwrap(), json!({"ok": false, "message": "Stopped."}));
+
+        let before = Report {
+            player: installer_core::watch::Player {
+                id: "ipod-0a1b".into(),
+                name: "Kim's iPod".into(),
+                model: "iPod".into(),
+                capacity: "20 GB".into(),
+                software: "3.1.1".into(),
+                rainbos: None,
+                rockbox: true,
+            },
+            refusal: None,
+            reading: false,
+        };
+        let done = Installed { backup: PathBuf::from("b.bin"), version: "0.2".into(), rockbox: false, art_problem: None };
+        let after = after_install(before.clone(), &done);
+        assert_eq!((after.player.rainbos.as_deref(), after.player.rockbox), (Some("0.2"), false));
+        assert_eq!(after.player.name, before.player.name);
     }
 }

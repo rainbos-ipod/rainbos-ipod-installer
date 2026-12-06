@@ -77,6 +77,12 @@ function reviewCaption(s: State): string {
   return parts.join(" ");
 }
 
+function doneCaption(chosen: Extension[]): string {
+  const done = "Done. Eject it in Finder and unplug it; it restarts with RainbOS.";
+  // Where values read as places ("Settings › Gapless") or as scopes ("Everywhere"), so each follows its name.
+  return [done, ...chosen.map((e) => `${e.name}: ${e.where}.`)].join(" ");
+}
+
 const stepLabel = (s: State) => {
   const p = s.progress;
   return p ? p.steps[Math.min(p.done, p.steps.length - 1)] : "Starting…";
@@ -133,6 +139,6 @@ export function screenFor(s: State, peek: string | null): Screen {
     case "done":
       return s.restored
         ? { title: "iPod", rows: MAIN_MENU.slice(0, 3).map((label) => ({ label })), caption: "Back as it was. Eject it in Finder and unplug it." }
-        : { title: "Music", rows: onScreen(menu("Music", chosen, null)), caption: "Done. Eject it in Finder and unplug it; it restarts with RainbOS." };
+        : { title: "Music", rows: onScreen(menu("Music", chosen, null)), caption: doneCaption(chosen) };
   }
 }

@@ -19,6 +19,7 @@ pub fn run() {
             commands::check_stock,
             commands::open_link,
             commands::read_release,
+            commands::install,
         ])
         .run(tauri::generate_context!())
         .expect("the installer's window opens");

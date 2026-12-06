@@ -78,6 +78,11 @@ impl<M: Mac> Watcher<M> {
         Watcher { mac, model, state_dir, seen: None }
     }
 
+    /// The disk of the player attached now, which an install opens.
+    pub fn disk(&self) -> Option<&UsbDisk> {
+        self.seen.as_ref().map(|(d, _)| d)
+    }
+
     /// The report for the player attached now, or `None`.
     pub fn current(&self) -> Option<Report> {
         self.seen.as_ref().map(|(_, r)| r.clone())

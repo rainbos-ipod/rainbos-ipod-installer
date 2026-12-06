@@ -79,6 +79,12 @@ pub fn find(downloads: &Path, model: &Model, memory_dir: &Path) -> Option<StockF
     candidates.into_iter().find(|p| stock::check(p, model).is_ok()).map(|p| file(&p, false))
 }
 
+/// The stock binary in the file at `path`, or what was wrong with it in the person's words. The install reads
+/// Apple's file again, since it may have changed since it was checked.
+pub fn load(path: &Path, model: &Model) -> Result<Vec<u8>, String> {
+    stock::check(path, model).map_err(|e| refusal(path, &e, model))
+}
+
 /// Whether `url` is one of the model entry's links to Apple's software, the only links the app opens.
 pub fn is_apple_link(url: &str, model: &Model) -> bool {
     model.stock_downloads.iter().any(|d| d.url == url)
