@@ -9,6 +9,19 @@ export default function Action({ state, installer }: { state: State; installer: 
   switch (state.phase) {
     case "waiting":
       return <span className="animate-pulse text-zinc-400">Waiting for your iPod…</span>;
+    case "reading":
+      return <span className="animate-pulse text-zinc-400">Reading your iPod…</span>;
+    case "rockbox":
+      return (
+        <div className="flex gap-3">
+          <button className={quiet} onClick={installer.tryAnother}>
+            Try another iPod
+          </button>
+          <button className={main} onClick={installer.replaceRockbox}>
+            Replace Rockbox's loader
+          </button>
+        </div>
+      );
     case "refused":
       return (
         <button className={quiet} onClick={installer.tryAnother}>

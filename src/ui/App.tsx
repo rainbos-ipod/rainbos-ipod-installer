@@ -1,7 +1,7 @@
 // The installer's window: header, the big iPod with its caption, the feature list beside it on the features and
 // review steps, and the main button.
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { Backend } from "../backend/seam";
+import type { Backend, Player } from "../backend/seam";
 import { createInstaller } from "../flow/installer";
 import Action from "./Action";
 import { CornerStripes, Steps, Wordmark } from "./Chrome";
@@ -23,7 +23,7 @@ export default function App({ backend }: { backend: Backend }) {
       <header className="grid grid-cols-3 items-center px-8 pt-3 pb-8 text-sm text-zinc-400">
         <Wordmark />
         <Steps phase={state.phase} />
-        <span className="text-right">{state.player ? `${state.player.name} · ${state.player.model}` : "No iPod connected"}</span>
+        <PlayerLabel player={state.player} />
       </header>
 
       <main className="flex flex-1 items-start justify-center gap-16 px-8">
@@ -40,5 +40,20 @@ export default function App({ backend }: { backend: Backend }) {
         <Action state={state} installer={installer} />
       </footer>
     </div>
+  );
+}
+
+/** The attached player as it really is: its name and model, then its capacity and Apple's software version. */
+function PlayerLabel({ player }: { player: Player | null }) {
+  if (!player) return <span className="text-right">No iPod connected</span>;
+  return (
+    <span className="flex flex-col items-end">
+      <span>
+        {player.name} · {player.model}
+      </span>
+      <span className="text-xs text-zinc-500">
+        {player.capacity} · Apple software {player.software}
+      </span>
+    </span>
   );
 }

@@ -6,7 +6,12 @@ mod commands;
 
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![commands::supported_model])
+        .manage(commands::Watchers::default())
+        .invoke_handler(tauri::generate_handler![
+            commands::supported_model,
+            commands::watch_player,
+            commands::unwatch_player
+        ])
         .run(tauri::generate_context!())
         .expect("the installer's window opens");
 }

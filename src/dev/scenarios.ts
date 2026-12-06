@@ -1,7 +1,17 @@
 // Development only. The pretend players and Macs the mock can stand for, one per situation the screens must
 // handle. Pick one with the switch at the bottom of the window, or with ?scenario= in the address.
 
-export type Scenario = "fresh-found" | "fresh-none" | "wrong-file" | "update" | "interrupted" | "unknown" | "rockbox";
+export type Scenario =
+  | "fresh-found"
+  | "fresh-none"
+  | "wrong-file"
+  | "update"
+  | "interrupted"
+  | "unknown"
+  | "rockbox"
+  | "earlier-build"
+  | "unexpected-layout"
+  | "unreadable";
 
 export const SCENARIOS: { id: Scenario; label: string }[] = [
   { id: "fresh-found", label: "First install, Apple's file already in Downloads" },
@@ -11,6 +21,9 @@ export const SCENARIOS: { id: Scenario; label: string }[] = [
   { id: "interrupted", label: "Last install was interrupted" },
   { id: "unknown", label: "An iPod we don't support" },
   { id: "rockbox", label: "Rockbox is on the iPod" },
+  { id: "earlier-build", label: "The iPod has older Apple software" },
+  { id: "unexpected-layout", label: "The iPod's disk isn't laid out as expected" },
+  { id: "unreadable", label: "The iPod can't be read" },
 ];
 
 export function isScenario(s: string | null): s is Scenario {

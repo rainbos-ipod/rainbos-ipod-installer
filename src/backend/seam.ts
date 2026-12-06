@@ -20,17 +20,24 @@ export type Player = {
   software: string;
   /** The RainbOS version on the player, or null when it runs Apple's software as Apple made it. */
   rainbos: string | null;
+  /** Rockbox's loader is on the player. Installing removes it, so the person is asked first. */
+  rockbox: boolean;
 };
 
 /** Why the installer won't write to a player. Each has its own words on screen. */
 export type Refusal =
   | { kind: "unsupported-model" }
-  | { kind: "rockbox" }
   | { kind: "earlier-build" }
-  | { kind: "unexpected-layout"; detail: string };
+  | { kind: "unexpected-layout"; detail: string }
+  /** Read access was declined, or the disk failed a read, as it does while Finder offers to restore it. */
+  | { kind: "unreadable"; detail: string };
 
-/** What the back end reports when a player arrives: the player, and a refusal when it can't be installed on. */
-export type PlayerReport = { player: Player; refusal: Refusal | null };
+/**
+ * What the back end reports when a player arrives: the player, and a refusal when it can't be installed on. A
+ * supported player is first reported with `reading` while its software is read, which is when macOS asks for
+ * permission, and then again with what was found.
+ */
+export type PlayerReport = { player: Player; refusal: Refusal | null; reading?: boolean };
 
 /** An unfinished install that the intent record remembers for this player. */
 export type Unfinished = { startedAt: string };
@@ -77,6 +84,8 @@ export type InstallRequest = {
   stockPath: string;
   /** Every extension the player should have afterwards; installed ones missing here are removed. */
   extensions: string[];
+  /** The person agreed to replace Rockbox's loader on this player. */
+  removeRockbox: boolean;
 };
 
 export type Unsubscribe = () => void;
