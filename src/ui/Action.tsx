@@ -110,7 +110,9 @@ export default function Action({ state, installer }: { state: State; installer: 
       );
     case "installing": {
       const p = state.progress;
-      const share = p ? p.done / p.steps.length : 0;
+      // A step that counts moves the bar through its own share as it goes.
+      const within = p?.count?.total ? p.count.done / p.count.total : 0;
+      const share = p ? Math.min(1, (p.done + within) / p.steps.length) : 0;
       return (
         <div className="h-2 w-96 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-valuenow={Math.round(share * 100)}>
           <div className="h-full bg-indigo-400 transition-all duration-700" style={{ width: `${share * 100}%` }} />

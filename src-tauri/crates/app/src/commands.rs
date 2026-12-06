@@ -234,11 +234,38 @@ pub struct InstallRequest {
     pub remove_rockbox: bool,
 }
 
-/// The seam's `Progress`: `done` of `steps` finished.
+/// The seam's `Progress`: `done` of `steps` finished, and the step under way's count when it has one.
 #[derive(Debug, Clone, Serialize)]
 pub struct Progress {
     pub steps: Vec<String>,
     pub done: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<Count>,
+}
+
+/// The seam's `Count`: `done` of `total` of what a step counts, such as albums.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Count {
+    pub done: usize,
+    pub total: usize,
+    pub unit: String,
+}
+
+/// The seam's `Art`: what the album art came to.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum ArtView {
+    Made { with_art: usize, without_art: usize },
+    Failed { problem: String },
+}
+
+impl From<&install::Art> for ArtView {
+    fn from(a: &install::Art) -> ArtView {
+        match a {
+            install::Art::Made { with_art, without_art } => ArtView::Made { with_art: *with_art, without_art: *without_art },
+            install::Art::Failed(p) => ArtView::Failed { problem: p.clone() },
+        }
+    }
 }
 
 /// The seam's `Outcome`.
@@ -247,16 +274,21 @@ pub struct Outcome {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub art: Option<ArtView>,
 }
 
 impl Outcome {
-    fn from(result: Result<(), String>) -> Outcome {
+    fn from<T>(result: Result<T, String>) -> Outcome {
         match result {
-            Ok(()) => Outcome { ok: true, message: None },
-            Err(m) => Outcome { ok: false, message: Some(m) },
+            Ok(_) => Outcome { ok: true, message: None, art: None },
+            Err(m) => Outcome { ok: false, message: Some(m), art: None },
         }
     }
 }
+
+/// How often a step's count is sent at most, so thousands of albums don't flood the window.
+const COUNT_EVERY: Duration = Duration::from_millis(100);
 
 /// The player as it is after an install: RainbOS at the release's version, its `osos` as written, and Rockbox's
 /// loader only if kept.
@@ -308,8 +340,11 @@ pub async fn core_is_current(player_id: String, stock_path: String, watchers: St
 #[tauri::command]
 pub async fn install(request: InstallRequest, on_progress: Channel<Progress>, watchers: State<'_, Watchers>) -> Result<Outcome, String> {
     let shared = Arc::clone(&watchers.0);
-    tauri::async_runtime::spawn_blocking(move || Outcome::from(install_now(&request, &on_progress, &shared)))
-        .await
+    tauri::async_runtime::spawn_blocking(move || match install_now(&request, &on_progress, &shared) {
+        Ok(art) => Outcome { art: art.as_ref().map(ArtView::from), ..Outcome::from(Ok(())) },
+        Err(m) => Outcome::from::<()>(Err(m)),
+    })
+    .await
         .map_err(|e| e.to_string())
 }
 
@@ -322,7 +357,11 @@ fn attached(shared: &Mutex<Subscribers>, id: &str) -> Result<(Report, UsbDisk), 
     }
 }
 
-fn install_now(request: &InstallRequest, on_progress: &Channel<Progress>, shared: &Mutex<Subscribers>) -> Result<(), String> {
+fn install_now(
+    request: &InstallRequest,
+    on_progress: &Channel<Progress>,
+    shared: &Mutex<Subscribers>,
+) -> Result<Option<install::Art>, String> {
     let model = Model::ipod_4g_mono();
     let (report, disk) = attached(shared, &request.player_id)?;
     let stock = stock::load(Path::new(&request.stock_path), &model)?;
@@ -336,16 +375,24 @@ fn install_now(request: &InstallRequest, on_progress: &Channel<Progress>, shared
         osos_on_player: osos_on_player(&report),
     };
     let steps: Vec<String> = install::steps(&model, &req).into_iter().map(String::from).collect();
-    let mut progress = |done| {
-        let _ = on_progress.send(Progress { steps: steps.clone(), done });
+    let mut last_count: Option<std::time::Instant> = None;
+    let mut progress = |p: install::Progress| {
+        if let Some((read, of)) = p.count {
+            if read < of && last_count.is_some_and(|t| t.elapsed() < COUNT_EVERY) {
+                return;
+            }
+            last_count = Some(std::time::Instant::now());
+        }
+        let count = p.count.map(|(done, total)| Count { done, total, unit: "albums".into() });
+        let _ = on_progress.send(Progress { steps: steps.clone(), done: p.done, count });
     };
     let mut mac = MacDisk::new(&disk.bsd, model.clone());
     let done = install::run(&mut mac, &model, &intent::state_dir(), &req, &mut progress)?;
-    if let Some(why) = &done.art_problem {
+    if let Some(install::Art::Failed(why)) = &done.art {
         eprintln!("album art was not made: {why}");
     }
     shared.lock().expect("the watchers' lock").publish(Some(after_install(report, &done)));
-    Ok(())
+    Ok(done.art)
 }
 
 /// The seam's `Unfinished`.
@@ -397,7 +444,7 @@ fn restore_now(player_id: &str, on_progress: &Channel<Progress>, shared: &Mutex<
     let (report, disk) = attached(shared, player_id)?;
     let steps: Vec<String> = recover::STEPS.iter().map(|s| s.to_string()).collect();
     let mut progress = |done| {
-        let _ = on_progress.send(Progress { steps: steps.clone(), done });
+        let _ = on_progress.send(Progress { steps: steps.clone(), done, count: None });
     };
     let mut mac = MacDisk::new(&disk.bsd, model.clone());
     let done = recover::run(&mut mac, &model, &intent::state_dir(), player_id, &mut progress)?;
@@ -481,7 +528,13 @@ mod tests {
         .unwrap();
         assert_eq!((request.player_id.as_str(), request.extensions.len(), request.remove_rockbox), ("ipod-0a1b", 1, true));
         assert_eq!(serde_json::to_value(Outcome::from(Ok(()))).unwrap(), json!({"ok": true}));
-        assert_eq!(serde_json::to_value(Outcome::from(Err("Stopped.".into()))).unwrap(), json!({"ok": false, "message": "Stopped."}));
+        assert_eq!(serde_json::to_value(Outcome::from::<()>(Err("Stopped.".into()))).unwrap(), json!({"ok": false, "message": "Stopped."}));
+        let made = Outcome { art: Some(ArtView::from(&install::Art::Made { with_art: 1, without_art: 780 })), ..Outcome::from(Ok(())) };
+        assert_eq!(serde_json::to_value(made).unwrap(), json!({"ok": true, "art": {"kind": "made", "withArt": 1, "withoutArt": 780}}));
+        let failed = ArtView::from(&install::Art::Failed("no iTunesDB".into()));
+        assert_eq!(serde_json::to_value(failed).unwrap(), json!({"kind": "failed", "problem": "no iTunesDB"}));
+        let counting = Progress { steps: vec![], done: 5, count: Some(Count { done: 3, total: 781, unit: "albums".into() }) };
+        assert_eq!(serde_json::to_value(counting).unwrap()["count"], json!({"done": 3, "total": 781, "unit": "albums"}));
 
         let before = Report {
             player: installer_core::watch::Player {
@@ -502,7 +555,7 @@ mod tests {
             osos_sha256: "new".into(),
             version: "0.2".into(),
             rockbox: false,
-            art_problem: None,
+            art: Some(install::Art::Made { with_art: 1, without_art: 780 }),
         };
         let after = after_install(before.clone(), &done);
         assert_eq!((after.player.rainbos.as_deref(), after.player.rockbox), (Some("0.2"), false));

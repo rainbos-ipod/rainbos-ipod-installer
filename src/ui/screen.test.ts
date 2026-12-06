@@ -104,6 +104,22 @@ describe("what the iPod and caption say about the player", () => {
     expect(screenFor(update, null).caption).toBe("Updates to RainbOS 0.2. Adds Up Next. Removes Album Artists.");
   });
 
+  it("shows the album art's count on the iPod and in the caption while it is made", () => {
+    const steps = ["Adding features to your iPod", "Making album art"];
+    const s = screenFor(at({ phase: "installing", progress: { steps, done: 1, count: { done: 312, total: 781, unit: "albums" } } }), null);
+    expect(s.rows.map((r) => r.label)).toEqual(["Making album art", "312 of 781 albums"]);
+    expect(s.bar).toBeCloseTo(312 / 781);
+    expect(s.caption).toBe("Making album art: 312 of 781 albums.");
+  });
+
+  it("says after an install how many albums got art, or why none was made", () => {
+    const release = { version: "0.2", core: { name: "RainbOS", description: "" }, extensions: [] };
+    const made = screenFor(at({ phase: "done", release, art: { kind: "made", withArt: 1, withoutArt: 780 } }), null);
+    expect(made.caption).toMatch(/1 of 781 albums got art\. The other 780 have no picture in their music files\.$/);
+    const failed = screenFor(at({ phase: "done", release, art: { kind: "failed", problem: "no iTunesDB" } }), null);
+    expect(failed.caption).toMatch(/Album art wasn't made: no iTunesDB\.$/);
+  });
+
   it("says why a pointed-at feature didn't load at the player's last start", () => {
     const release = { version: "0.2", core: { name: "RainbOS", description: "" }, extensions: [{ ...ext("up-next", "Up Next", "Audiobooks"), description: "Queues songs.", where: "Music" }] };
     const notes = [{ id: "up-next", file: "UP-NEXT.RBX", refused: "memory: no room for its 4516 bytes", memory: null }];

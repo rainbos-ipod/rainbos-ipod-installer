@@ -1,10 +1,11 @@
 // What the big iPod's own screen shows, and the caption under it, for each moment of the flow.
-import type { Extension } from "../backend/seam";
+import type { Art, Extension } from "../backend/seam";
 import { reviewSummary, type State } from "../flow/installer";
 
 /** A line on the iPod's screen; `plain` for a line that leads nowhere, which has no arrow. */
 export type Row = { label: string; highlight?: boolean; isNew?: boolean; plain?: boolean };
-export type Screen = { title: string; rows: Row[]; caption: string };
+/** `bar`, from 0 to 1, draws a progress bar on the iPod's screen under the rows. */
+export type Screen = { title: string; rows: Row[]; caption: string; bar?: number };
 
 const MAIN_MENU = ["Music", "Extras", "Settings", "Shuffle Songs"];
 // Apple's menus in 3.1.1, as docs/research/menus-strings-settings.md and settings-items.md read them.
@@ -86,16 +87,37 @@ function reviewCaption(s: State): string {
   return parts.join(" ");
 }
 
-function doneCaption(chosen: Extension[]): string {
+function artCaption(art: Art | null): string[] {
+  if (!art) return [];
+  if (art.kind === "failed") return [`Album art wasn't made: ${art.problem}.`];
+  const albums = art.withArt + art.withoutArt;
+  const made = `${art.withArt} of ${albums} ${albums === 1 ? "album" : "albums"} got art.`;
+  return art.withoutArt ? [made, `The other ${art.withoutArt} have no picture in their music files.`] : [made];
+}
+
+function doneCaption(chosen: Extension[], art: Art | null): string {
   const done = "Done. Eject it in Finder and unplug it; it restarts with RainbOS.";
   // Where values read as places ("Settings › Gapless") or as scopes ("Everywhere"), so each follows its name.
-  return [done, ...chosen.map((e) => `${e.name}: ${e.where}.`)].join(" ");
+  return [done, ...chosen.map((e) => `${e.name}: ${e.where}.`), ...artCaption(art)].join(" ");
 }
 
 const stepLabel = (s: State) => {
   const p = s.progress;
   return p ? p.steps[Math.min(p.done, p.steps.length - 1)] : "Starting…";
 };
+
+/** The step under way, and on the iPod its count, while a step that counts is under way. */
+function progressScreen(s: State): Screen {
+  const count = s.progress?.count;
+  if (!count) return { title: "Do not disconnect", rows: [], caption: stepLabel(s) };
+  const counted = `${count.done} of ${count.total} ${count.unit}`;
+  return {
+    title: "Do not disconnect",
+    rows: [stepLabel(s), counted].map((label) => ({ label, plain: true })),
+    caption: `${stepLabel(s)}: ${counted}.`,
+    bar: count.total ? count.done / count.total : 1,
+  };
+}
 
 export function screenFor(s: State, peek: string | null): Screen {
   const extensions = s.release?.extensions ?? [];
@@ -118,7 +140,7 @@ export function screenFor(s: State, peek: string | null): Screen {
         caption: "Rockbox's loader is on this iPod. Installing RainbOS replaces it, so Rockbox won't start until you install its loader again. Your music stays.",
       };
     case "interrupted":
-      if (s.restoring) return { title: "Do not disconnect", rows: [], caption: stepLabel(s) };
+      if (s.restoring) return progressScreen(s);
       if (s.confirmingRestore)
         return {
           title: "Unfinished",
@@ -149,12 +171,12 @@ export function screenFor(s: State, peek: string | null): Screen {
       return { title, rows: onScreen(menu(title, shown, peek)), caption };
     }
     case "installing":
-      return { title: "Do not disconnect", rows: [], caption: stepLabel(s) };
+      return progressScreen(s);
     case "failed":
       return { title: "Stopped", rows: [], caption: s.problem ?? "Something went wrong." };
     case "done":
       return s.restored
         ? { title: "iPod", rows: MAIN_MENU.slice(0, 3).map((label) => ({ label })), caption: "Back as it was. Eject it in Finder and unplug it." }
-        : { title: "Music", rows: onScreen(menu("Music", chosen, null)), caption: doneCaption(chosen) };
+        : { title: "Music", rows: onScreen(menu("Music", chosen, null)), caption: doneCaption(chosen, s.art) };
   }
 }

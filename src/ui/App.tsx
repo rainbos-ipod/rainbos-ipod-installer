@@ -28,7 +28,7 @@ export default function App({ backend }: { backend: Backend }) {
 
       <main className="flex flex-1 items-start justify-center gap-16 px-8">
         <div className="flex flex-col items-center">
-          <Ipod scale={1.3} title={screen.title} rows={screen.rows} dim={state.phase === "waiting"} />
+          <Ipod scale={1.3} title={screen.title} rows={screen.rows} bar={screen.bar} dim={state.phase === "waiting"} />
           <p className="mt-6 min-h-24 max-w-sm text-center text-zinc-300" aria-live="polite">
             {screen.caption}
           </p>

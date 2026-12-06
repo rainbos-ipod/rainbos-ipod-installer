@@ -3,7 +3,9 @@ import type { Row } from "./screen";
 
 const LCD = "#c9d3c1";
 
-export default function Ipod({ title, rows, dim, scale = 1 }: { title: string; rows: Row[]; dim: boolean; scale?: number }) {
+type Props = { title: string; rows: Row[]; dim: boolean; scale?: number; bar?: number };
+
+export default function Ipod({ title, rows, dim, scale = 1, bar }: Props) {
   const px = (n: number) => n * scale;
   return (
     <div
@@ -31,6 +33,16 @@ export default function Ipod({ title, rows, dim, scale = 1 }: { title: string; r
             {!r.plain && <span>›</span>}
           </div>
         ))}
+        {bar !== undefined && (
+          <div
+            className="border border-zinc-900"
+            style={{ margin: `${px(4)}px ${px(6)}px`, height: px(7) }}
+            role="progressbar"
+            aria-valuenow={Math.round(bar * 100)}
+          >
+            <div className="h-full bg-zinc-900" style={{ width: `${bar * 100}%` }} />
+          </div>
+        )}
       </div>
       <div
         className="mt-auto grid place-items-center rounded-full bg-white shadow-inner ring-1 ring-zinc-300"

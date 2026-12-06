@@ -197,10 +197,15 @@ fn installs_the_core_and_exactly_the_chosen_extensions_with_a_backup_in_the_stor
     let req = request(&rel, &stock, &chosen, false);
     assert_eq!(install::steps(&model(), &req).len(), 6);
     let mut seen = Vec::new();
-    let done = install::run(&mut disk, &model(), &state, &req, &mut |n| seen.push(n)).unwrap();
+    let done = install::run(&mut disk, &model(), &state, &req, &mut |p| seen.push(p)).unwrap();
 
-    assert_eq!(seen, [0, 1, 2, 3, 4, 5, 6]);
-    assert_eq!((done.version.as_str(), done.rockbox, done.art_problem.as_deref()), ("0.2", false, None));
+    let mut steps: Vec<usize> = seen.iter().map(|p| p.done).collect();
+    steps.dedup();
+    assert_eq!(steps, [0, 1, 2, 3, 4, 5, 6]);
+    // The album art counts the albums it reads while its step is under way; this library has none.
+    assert!(seen.contains(&install::Progress { done: 5, count: Some((0, 0)) }), "{seen:?}");
+    assert_eq!((done.version.as_str(), done.rockbox), ("0.2", false));
+    assert_eq!(done.art, Some(install::Art::Made { with_art: 0, without_art: 0 }));
     let area = fs::read(&disk.area).unwrap();
     let osos = parse(&area).unwrap().find("osos").unwrap().data();
     assert_eq!(&area[osos][0x1000..], [0xc0, 0xff, 0xee, 0x00]);
@@ -440,7 +445,7 @@ fn an_update_that_only_changes_features_leaves_the_firmware_area_alone_and_keeps
     let req = Request { osos_on_player: Some(&osos), ..request(&rel, &stock, &artists, false) };
     assert_eq!(install::steps(&model(), &req), [install::UNCHANGED, install::ADDING]);
     let mut seen = Vec::new();
-    let done = install::run(&mut disk, &model(), &state, &req, &mut |n| seen.push(n)).unwrap();
+    let done = install::run(&mut disk, &model(), &state, &req, &mut |p| seen.push(p.done)).unwrap();
 
     assert_eq!(seen, [0, 1, 2]);
     assert!(!disk.opened, "the firmware area was opened");

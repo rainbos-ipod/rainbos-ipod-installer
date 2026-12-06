@@ -95,6 +95,41 @@ describe("with Apple's file in Downloads", () => {
   });
 });
 
+describe("making album art", () => {
+  it("counts the albums read while the art is made, then says how many got art", async () => {
+    await arrive("fresh-found");
+    installer.useFoundStock();
+    await settle();
+    expect(state().chosen).toContain("album-art");
+    installer.review();
+    installer.install();
+    const counts: number[] = [];
+    const unsubscribe = installer.subscribe(() => {
+      const p = state().progress;
+      if (p?.count && counts[counts.length - 1] !== p.count.done) counts.push(p.count.done);
+    });
+    await settle();
+    unsubscribe();
+    expect(counts[0]).toBe(0);
+    expect(counts[counts.length - 1]).toBe(781);
+    expect(counts).toEqual([...counts].sort((a, b) => a - b));
+    expect(state().phase).toBe("done");
+    expect(state().art).toEqual({ kind: "made", withArt: 412, withoutArt: 369 });
+  });
+
+  it("makes no art and reports none when Album Art isn't chosen", async () => {
+    await arrive("fresh-found");
+    installer.useFoundStock();
+    await settle();
+    installer.toggle("album-art");
+    installer.review();
+    installer.install();
+    await settle();
+    expect(state().progress?.steps).not.toContain("Making album art");
+    expect(state().art).toBeNull();
+  });
+});
+
 describe("with no file yet", () => {
   it("opens Apple's link and accepts the chosen file", async () => {
     const backend = await arrive("fresh-none");

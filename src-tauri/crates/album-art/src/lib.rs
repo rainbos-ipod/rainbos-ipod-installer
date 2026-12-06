@@ -68,43 +68,53 @@ pub fn key(album: &[u16], artist: &[u16]) -> u64 {
 }
 
 /// Builds covers.bin's bytes for the library on `volume`, a mounted player or a folder holding `iPod_Control`.
-pub fn build(volume: &Path) -> Result<(Vec<u8>, Summary), String> {
+/// `progress` is told how many albums, album and artist pairs, have been read of how many, from none to all. Reading
+/// the music files is most of the time, and an album without art has every one of its files read.
+pub fn build(volume: &Path, progress: &mut dyn FnMut(usize, usize)) -> Result<(Vec<u8>, Summary), String> {
     let db_path = volume.join(DB_PATH);
     let db = std::fs::read(&db_path).map_err(|e| format!("{}: {e}", db_path.display()))?;
     let tracks = itunesdb::tracks(&db).map_err(|e| format!("{}: {e}", db_path.display()))?;
     let mut summary = Summary { tracks: tracks.len(), ..Summary::default() };
 
+    // Each album's tracks, in the database's order, so its first track with a picture gives the picture.
+    let mut albums: Vec<(u64, Vec<&itunesdb::Track>)> = Vec::new();
+    let mut album_at: HashMap<u64, usize> = HashMap::new();
+    for t in tracks.iter().filter(|t| !t.album.is_empty()) {
+        let k = key(&t.album, &t.artist);
+        let at = *album_at.entry(k).or_insert_with(|| {
+            albums.push((k, Vec::new()));
+            albums.len() - 1
+        });
+        albums[at].1.push(t);
+    }
+
     let mut entries: BTreeMap<u64, u32> = BTreeMap::new();
-    let mut scanned: Vec<u64> = Vec::new();
     let mut pictures: Vec<Vec<u8>> = Vec::new();
     let mut picture_index: HashMap<Vec<u8>, usize> = HashMap::new();
-    for t in &tracks {
-        if t.album.is_empty() {
-            continue;
-        }
-        let k = key(&t.album, &t.artist);
-        scanned.push(k);
-        if entries.contains_key(&k) {
-            continue;
-        }
-        let file = volume.join(t.path.trim_start_matches(':').replace(':', "/"));
-        let converted = tags::picture(&file).and_then(|p| p.map(|bytes| picture::convert(&bytes)).transpose());
-        match converted {
-            Ok(Some(px)) => {
-                let index = *picture_index.entry(px.clone()).or_insert_with(|| {
-                    pictures.push(px);
-                    pictures.len() - 1
-                });
-                entries.insert(k, index as u32);
+    progress(0, albums.len());
+    for (done, (k, album)) in albums.iter().enumerate() {
+        for t in album {
+            let file = volume.join(t.path.trim_start_matches(':').replace(':', "/"));
+            let converted = tags::picture(&file).and_then(|p| p.map(|bytes| picture::convert(&bytes)).transpose());
+            match converted {
+                Ok(Some(px)) => {
+                    let index = *picture_index.entry(px.clone()).or_insert_with(|| {
+                        pictures.push(px);
+                        pictures.len() - 1
+                    });
+                    entries.insert(*k, index as u32);
+                    break;
+                }
+                Ok(None) => {}
+                Err(e) => summary.problems.push((file, e)),
             }
-            Ok(None) => {}
-            Err(e) => summary.problems.push((file, e)),
         }
+        progress(done + 1, albums.len());
     }
 
     summary.entries = entries.len();
-    for k in scanned {
-        entries.entry(k).or_insert(NO_ART);
+    for (k, _) in &albums {
+        entries.entry(*k).or_insert(NO_ART);
     }
     summary.without_art = entries.len() - summary.entries;
 
@@ -130,9 +140,9 @@ pub fn build(volume: &Path) -> Result<(Vec<u8>, Summary), String> {
 
 /// Builds covers.bin and writes it to `volume`'s `RainbOS/art/`, through a temporary name and a rename, so the
 /// player never reads half a file. The temporary name is the real one with `.tmp` added, as for every file the
-/// installer writes under `RainbOS/`, so the next install deletes one left behind.
-pub fn write(volume: &Path) -> Result<Summary, String> {
-    let (bytes, summary) = build(volume)?;
+/// installer writes under `RainbOS/`, so the next install deletes one left behind. `progress` is as for `build`.
+pub fn write(volume: &Path, progress: &mut dyn FnMut(usize, usize)) -> Result<Summary, String> {
+    let (bytes, summary) = build(volume, progress)?;
     let out = volume.join(COVERS_PATH);
     let dir = out.parent().unwrap();
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;

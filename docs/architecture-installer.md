@@ -323,7 +323,9 @@ artwork, so the installer reads the pictures embedded in the library's music fil
 `RainbOS\art\covers.bin` to the data volume, 48 x 48 pictures already in the screen's format, and the album-art
 extension only reads and blits them. The conversion is the `album-art` crate, run as `rainbow-installer covers`;
 the file follows the library only when the installer runs, so it is rewritten on every run with the extension
-selected. Added 2026-12-05 in
+selected. Reading the music files is most of its time, so the converter reports the albums it has read of how
+many, and the app shows that count on the iPod and in the caption, as the command line prints it; the done step
+says how many albums got art and how many have no picture (ticket 0110). Added 2026-12-05 in
 [ticket 0079](../issues/features/0079-album-artwork-in-the-emulator.md), on the findings of
 [ticket 0050](research/album-art-on-the-4g-mono.md).
 

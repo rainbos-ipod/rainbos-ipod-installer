@@ -1,10 +1,12 @@
 // The installer's flow: which step the window is on and what it knows, moved along by the person's choices and
 // by what the back end reports. It talks to the back end only through the seam, and knows nothing of React.
 import type {
+  Art,
   Backend,
   CrashReport,
   ExtensionNote,
   OnPlayer,
+  Outcome,
   Player,
   PlayerReport,
   Progress,
@@ -62,6 +64,8 @@ export type State = {
   /** On review: the player already holds this release's firmware, so only its features change. */
   coreCurrent: boolean;
   progress: Progress | null;
+  /** What the album art came to, after an install with Album Art. */
+  art: Art | null;
   /** The unfinished install the intent record remembers for this player. */
   unfinished: Unfinished | null;
   /** The person chose to put the saved copy back and is asked to confirm. */
@@ -85,6 +89,7 @@ const initial: State = {
   crashes: [],
   coreCurrent: false,
   progress: null,
+  art: null,
   unfinished: null,
   confirmingRestore: false,
   restoring: false,
@@ -167,10 +172,10 @@ export function createInstaller(backend: Backend) {
     );
   };
 
-  async function run(work: (onProgress: (p: Progress) => void) => Promise<{ ok: true } | { ok: false; message: string }>, done: Partial<State>) {
+  async function run(work: (onProgress: (p: Progress) => void) => Promise<Outcome>, done: Partial<State>) {
     try {
       const outcome = await work((progress) => set({ progress }));
-      if (outcome.ok) set({ phase: "done", restoring: false, confirmingRestore: false, ...done });
+      if (outcome.ok) set({ phase: "done", restoring: false, confirmingRestore: false, art: outcome.art ?? null, ...done });
       else set({ phase: "failed", problem: outcome.message, restoring: false, confirmingRestore: false });
     } catch (e) {
       fail(e);

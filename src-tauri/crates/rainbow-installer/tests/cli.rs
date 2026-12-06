@@ -260,6 +260,7 @@ fn covers_writes_the_album_art_file_to_a_volume() {
     std::fs::write(volume.join("iPod_Control/iTunes/iTunesDB"), db).unwrap();
     let r = cli(&dir, &["covers", "--volume", s(&volume)]);
     assert!(r.ok, "{}", r.out);
+    assert!(r.out.contains("making album art: 0 of 0 albums read"), "{}", r.out);
     assert!(r.out.contains("0 tracks, 0 albums with art, 0 without, 0 pictures"), "{}", r.out);
     let covers = std::fs::read(volume.join("RainbOS/art/covers.bin")).unwrap();
     assert_eq!((&covers[..4], covers.len()), (&b"RBA1"[..], 32));
