@@ -215,11 +215,18 @@ time standing still. Next from a book's last chapter does start the following bo
 is the one that works: going back to the Audiobooks list and selecting the same book again, which seeks to the
 saved bookmark as a new book would.
 
+**Amended 2026-12-06.** With rainbow-emu `e03179f`, which fixed writes ending early, 3.1.1 does write
+`Play Counts`: the `prwp` broadcast's listener `0x4df74` calls `0xe57bc`, which writes it through `0xe55cc` when a
+count or bookmark changed and then saves Preferences. The broadcast comes from the tick `0xa79d8` after a play press
+has read the disk, about 3 s after the press (V, M). A book played 20 s, then a song pressed, left a bookmark of
+30,139 ms; the next boot resumed the book there, directly or after ten songs had played to their end (M), on stock
+and with the core. A book started after songs now plays; the earlier failure was the songs' Preferences save
+hanging the drive. A track chosen after a book has played, a second book or a song, still never starts (M).
+
 ## Not settled
 
 - The cause of the stops near the end of a file, and whether a real player shows them.
-- What triggers the Play Counts write, so a restart can be tested with the player's own bookmark.
-- Why a second book will not start in the emulator after another track, which ticket 0071's check "after another
-  track plays" needs.
+- Why a track chosen after a book has played never starts in the emulator, which a switch between books within one
+  session needs. (The Play Counts write and a book after songs are settled; see the amendment above.)
 - Where the player's final copy of the chapter list lives, for the chapter fix.
 - Whether these hold on the player; ticket 0072 is the player test.

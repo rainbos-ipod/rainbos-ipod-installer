@@ -100,6 +100,16 @@ Breakpoints on Apple's save, `0xe52cc`, stayed silent through a Shuffle change, 
 Play (V). Apple's save is deferred, and when it runs was not traced. Its file is fixed at 0xb3c bytes, so it
 can't hold an extension's value in any case.
 
+**Amended 2026-12-06.** Rerun with rainbow-emu `e03179f`, which fixed the drive ending writes early. Apple writes
+`iPod_Control\Device\Preferences` (`0xe52cc`) and, when a count or bookmark changed, `iPod_Control\iTunes\Play
+Counts` (`0xe55cc`) from one place: the listener `0x4df74` for the `prwp` broadcast calls `0xe57bc`. The tick
+`0xa79d8` broadcasts `prwp` once the flag at library `+0xb50` is set, which `0x43d3c` and `0xbe310` set when a play
+press reads the disk; in every run the writes came about 3 s after the play press (V for the path, M for the
+timing). Changing a setting, Menu, 5 minutes idle and a 4 s hold of Play wrote nothing; rainbow-emu does not show
+the player going to sleep, so whether sleep or shutdown writes too (`0xd3c34` also calls `0xe55cc`) is not known. A
+change made after that save in the same session waits for the next play press that reads the disk. The 0046 window
+above saw no save because it pressed no play; earlier runs that did play lost the save's last sectors to the bug.
+
 ## The extension route
 
 ### The core API 1.2 (built)
@@ -185,4 +195,5 @@ not.
 
 1. **What `0x283f` is** in `0x86b`'s call to member `0x140`.
 2. **When Apple saves Preferences.** Not within 5 s of a change, nor on Menu or a held Play in the emulator.
+   **Amended 2026-12-06:** settled for the emulator; see the amendment above.
 3. **The player.** Everything here ran in the emulator only.
