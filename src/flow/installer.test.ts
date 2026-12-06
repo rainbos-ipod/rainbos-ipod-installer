@@ -258,14 +258,48 @@ describe("with RainbOS already installed", () => {
 });
 
 describe("after an interrupted install", () => {
-  it("offers the saved copy and puts it back", async () => {
-    await arrive("interrupted");
+  it("offers the saved copy for a half-written iPod rather than refusing it", async () => {
+    const backend = createMockBackend("interrupted");
+    const find = vi.spyOn(backend, "findUnfinished");
+    await arrive("interrupted", backend);
     expect(state().phase).toBe("interrupted");
+    expect(state().unfinished?.startedAt).toBe("2026-12-05T21:14:00Z");
+    expect(find).toHaveBeenCalledWith(state().player?.id);
+  });
+
+  it("puts it back only after the person confirms, then goes on afresh", async () => {
+    const backend = await arrive("interrupted");
+    const restore = vi.spyOn(backend, "restoreBackup");
+    installer.restore();
+    expect(restore).not.toHaveBeenCalled();
+    installer.askRestore();
+    expect(state().confirmingRestore).toBe(true);
+    installer.back();
+    expect(state().confirmingRestore).toBe(false);
+    installer.askRestore();
     installer.restore();
     expect(state().restoring).toBe(true);
     await settle();
+    expect(restore).toHaveBeenCalledWith(state().player?.id, expect.any(Function));
     expect(state().phase).toBe("done");
     expect(state().restored).toBe(true);
+    installer.startAgain();
+    await settle();
+    expect(state().phase).toBe("firmware");
+  });
+
+  it("offers the saved copy again when putting it back stops", async () => {
+    const backend = await arrive("interrupted");
+    vi.spyOn(backend, "restoreBackup").mockResolvedValueOnce({ ok: false, message: "Writing the saved copy back stopped." });
+    installer.askRestore();
+    installer.restore();
+    await settle();
+    expect(state().phase).toBe("failed");
+    expect(state().problem).toBe("Writing the saved copy back stopped.");
+    installer.startAgain();
+    await settle();
+    expect(state().phase).toBe("interrupted");
+    expect(state().confirmingRestore).toBe(false);
   });
 });
 

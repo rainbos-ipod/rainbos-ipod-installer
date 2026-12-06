@@ -34,6 +34,18 @@ pub fn new_backup(state_dir: &Path, player: &str) -> Result<PathBuf, String> {
 
 /// `2026-12-06T194402Z` for a time in seconds since 1970.
 fn utc(secs: u64) -> String {
+    let (year, month, day, h, m, s) = civil(secs);
+    format!("{year:04}-{month:02}-{day:02}T{h:02}{m:02}{s:02}Z")
+}
+
+/// `2026-12-06T19:44:02Z`, the ISO 8601 form a browser parses, for a time in seconds since 1970.
+pub fn iso8601(secs: u64) -> String {
+    let (year, month, day, h, m, s) = civil(secs);
+    format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{s:02}Z")
+}
+
+/// Year, month, day, hour, minute and second in UTC for a time in seconds since 1970.
+fn civil(secs: u64) -> (i64, i64, i64, u64, u64, u64) {
     let (days, rest) = ((secs / 86_400) as i64, secs % 86_400);
     // Days to a civil date, after Howard Hinnant's `civil_from_days`.
     let z = days + 719_468;
@@ -45,7 +57,7 @@ fn utc(secs: u64) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}T{:02}{:02}{:02}Z", rest / 3600, rest / 60 % 60, rest % 60)
+    (year, month, day, rest / 3600, rest / 60 % 60, rest % 60)
 }
 
 #[cfg(test)]
@@ -57,6 +69,7 @@ mod tests {
         assert_eq!(utc(0), "1970-01-01T000000Z");
         assert_eq!(utc(1_796_586_242), "2026-12-06T194402Z");
         assert_eq!(utc(951_782_400), "2000-02-29T000000Z");
+        assert_eq!(iso8601(1_796_586_242), "2026-12-06T19:44:02Z");
     }
 
     #[test]

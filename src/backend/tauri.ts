@@ -17,6 +17,8 @@ export const BUILT: readonly Command[] = [
   "readInstalled",
   "coreIsCurrent",
   "install",
+  "findUnfinished",
+  "restoreBackup",
 ];
 
 export const tauriBackend: Backend = {

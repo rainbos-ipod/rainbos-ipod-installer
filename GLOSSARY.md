@@ -60,6 +60,14 @@ backup is the same write with the backup as the image. The
 mechanism differs between a raw write to a firmware partition and a DFU restore, and that difference is
 an implementation fact about the injector rather than a compatibility axis in a design document.
 
+## Intent record
+
+`intent.json` in the installer's state directory, written before the first byte of a firmware write lands and
+removed once the reread matches. It names the write's target, the player's device id when the app writes, and the
+backup the write started from, with that backup's hash. While it exists, nothing but a restore is written. When
+the player it names is plugged in again, the app shows the Unfinished screen and offers to write that backup back
+(ticket 0063). Another player is never offered it.
+
 ## Model entry
 
 The facts about one model that ship inside the installer app on the Mac. It carries how to recognise the

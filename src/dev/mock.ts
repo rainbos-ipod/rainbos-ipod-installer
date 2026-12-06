@@ -59,7 +59,7 @@ const INSTALL_STEPS = [
 
 const UPDATE_STEPS = ["Your iPod's software already has this RainbOS, so it stays as it is", "Adding features to your iPod"];
 
-const RESTORE_STEPS = ["Writing your saved copy back", "Checking what was written"];
+const RESTORE_STEPS = ["Checking the saved copy", "Writing it back to your iPod and checking it", "Tidying up your iPod's music volume"];
 
 const REFUSALS: Partial<Record<Scenario, Refusal>> = {
   "earlier-build": { kind: "earlier-build" },
@@ -106,6 +106,8 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
         }
       : { extensions: [], offered: [], notes: [], crashes: [] };
   let unfinished = scenario === "interrupted";
+  // A firmware area left half written doesn't read as Apple's software, so the player is reported as it would be.
+  if (unfinished) report.refusal = { kind: "unexpected-layout", detail: "its firmware area's directory doesn't parse" };
   let remembered: StockFile | null =
     scenario === "update" ? { path: `/Users/you/Documents/${STOCK_NAME}`, name: STOCK_NAME, remembered: true } : null;
   let wrongOffered = false;
@@ -193,6 +195,8 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
     async restoreBackup(_playerId, onProgress) {
       await walk(RESTORE_STEPS, onProgress);
       unfinished = false;
+      report = { ...report, refusal: null };
+      announce();
       return { ok: true };
     },
   };

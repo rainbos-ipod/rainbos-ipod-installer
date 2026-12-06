@@ -3,12 +3,14 @@
 
 use firmware_format::{byte_sum, parse, synthetic};
 use installer_core::install::{self, Disk, Request};
+use installer_core::recover;
 use installer_core::model::Model;
 use installer_core::release::{self, Release};
 use installer_core::stock::sha256_hex;
 use installer_core::{backup, volume};
 use injector::{BlockDevice, FileDevice};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 const PLAYER: &str = "ipod-0a1b2c3d4e5f";
@@ -78,11 +80,14 @@ struct FakeDisk {
     volume: PathBuf,
     opened: bool,
     mounted: bool,
+    /// The cable is pulled after this many writes, when set.
+    pulled_after: Option<usize>,
 }
 
 impl FakeDisk {
     fn new(dir: &Path, area: &[u8]) -> FakeDisk {
-        let disk = FakeDisk { area: dir.join("area.bin"), volume: dir.join("volume"), opened: false, mounted: false };
+        let disk =
+            FakeDisk { area: dir.join("area.bin"), volume: dir.join("volume"), opened: false, mounted: false, pulled_after: None };
         fs::write(&disk.area, area).unwrap();
         fs::create_dir_all(&disk.volume).unwrap();
         disk
@@ -96,11 +101,40 @@ impl Disk for FakeDisk {
     fn open_firmware(&mut self) -> Result<(Box<dyn BlockDevice>, Option<Vec<u8>>), String> {
         self.opened = true;
         let file = fs::OpenOptions::new().read(true).write(true).open(&self.area).unwrap();
-        Ok((Box::new(FileDevice::whole(file).unwrap()), None))
+        let dev = FileDevice::whole(file).unwrap();
+        Ok(match self.pulled_after {
+            Some(writes) => (Box::new(Pulled { dev, writes }), None),
+            None => (Box::new(dev), None),
+        })
     }
     fn volume(&mut self) -> Result<PathBuf, String> {
         self.mounted = true;
         Ok(self.volume.clone())
+    }
+}
+
+/// A firmware area whose cable is pulled after `writes` writes: every write after that fails.
+struct Pulled {
+    dev: FileDevice,
+    writes: usize,
+}
+
+impl BlockDevice for Pulled {
+    fn len(&self) -> u64 {
+        self.dev.len()
+    }
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        self.dev.read_at(offset, buf)
+    }
+    fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
+        if self.writes == 0 {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the cable was pulled"));
+        }
+        self.writes -= 1;
+        self.dev.write_at(offset, data)
+    }
+    fn sync(&mut self) -> io::Result<()> {
+        self.dev.sync()
     }
 }
 
@@ -250,6 +284,78 @@ fn refuses_a_feature_the_release_lacks_before_opening_the_player() {
     assert!(!disk.opened);
 }
 
+#[test]
+fn an_install_stopped_part_way_is_put_back_as_it_was_for_that_player_only() {
+    let dir = folder("interrupted");
+    let (stock, state) = (synthetic::stock(), dir.join("state"));
+    let rel = release(&dir, 0x1000, "c0ffee00");
+    let mut disk = FakeDisk::new(&dir, &stock);
+    let chosen = ids(&["album-artists"]);
+    // The core's bytes in osos land, and the cable is pulled before the directory is written.
+    disk.pulled_after = Some(1);
+    let err = install::run(&mut disk, &model(), &state, &request(&rel, &stock, &chosen, false), &mut |_| {}).unwrap_err();
+    assert!(err.starts_with("Writing stopped part way"), "{err}");
+    let half = fs::read(&disk.area).unwrap();
+    assert_ne!(half, stock);
+    // What the copy left on the volume when the cable was pulled.
+    fs::create_dir_all(disk.volume.join("RainbOS/ext")).unwrap();
+    fs::write(disk.volume.join("RainbOS/ext/album-artists.rbx.tmp"), b"half").unwrap();
+    fs::write(disk.volume.join("RainbOS/ext/up-next.rbx"), b"kept").unwrap();
+
+    assert!(recover::unfinished(&state, "ipod-ffffffffffff").is_none());
+    let mut other = FakeDisk::new(&folder("interrupted-other"), &stock);
+    let err = recover::run(&mut other, &model(), &state, "ipod-ffffffffffff", &mut |_| {}).unwrap_err();
+    assert!(err.contains("Nothing was written to your iPod"), "{err}");
+    assert!(!other.opened);
+
+    let unfinished = recover::unfinished(&state, PLAYER).expect("the install is unfinished");
+    assert_eq!(backups(&state), [unfinished.backup.clone()]);
+    assert!(unfinished.started_at_unix > 0);
+
+    // A restore that is cut off too stays unfinished, and the next one finishes it.
+    disk.pulled_after = Some(0);
+    let err = recover::run(&mut disk, &model(), &state, PLAYER, &mut |_| {}).unwrap_err();
+    assert!(err.starts_with("Writing the saved copy back stopped"), "{err}");
+    assert_eq!(recover::unfinished(&state, PLAYER).map(|u| u.backup), Some(unfinished.backup.clone()));
+
+    disk.pulled_after = None;
+    let mut seen = Vec::new();
+    let done = recover::run(&mut disk, &model(), &state, PLAYER, &mut |n| seen.push(n)).unwrap();
+    assert_eq!(seen, [0, 1, 2, 3]);
+    assert_eq!(seen.len(), recover::STEPS.len() + 1);
+    assert_eq!(fs::read(&disk.area).unwrap(), stock);
+    assert!(!state.join("intent.json").exists() && recover::unfinished(&state, PLAYER).is_none());
+    assert_eq!(done.firmware.as_ref().map(|f| (f.rockbox, f.stock_osos)), Ok((false, true)));
+    assert_eq!((done.backup, done.tidy_problem), (unfinished.backup, None));
+    let v = &disk.volume;
+    assert_eq!(files_under(&v.join("RainbOS")), [v.join("RainbOS/ext/up-next.rbx").to_string_lossy().into_owned()]);
+    assert_eq!(backups(&state).len(), 1);
+}
+
+#[test]
+fn a_saved_copy_that_no_longer_checks_out_is_not_written_back() {
+    let dir = folder("interrupted-changed");
+    let (stock, state) = (synthetic::stock(), dir.join("state"));
+    let rel = release(&dir, 0x1000, "c0ffee00");
+    let mut disk = FakeDisk::new(&dir, &stock);
+    disk.pulled_after = Some(1);
+    install::run(&mut disk, &model(), &state, &request(&rel, &stock, &ids(&[]), false), &mut |_| {}).unwrap_err();
+    let half = fs::read(&disk.area).unwrap();
+    let saved = recover::unfinished(&state, PLAYER).unwrap().backup;
+    let mut bytes = fs::read(&saved).unwrap();
+    bytes[0x10] ^= 1;
+    fs::write(&saved, bytes).unwrap();
+    disk.pulled_after = None;
+    disk.opened = false;
+
+    let err = recover::run(&mut disk, &model(), &state, PLAYER, &mut |_| {}).unwrap_err();
+
+    assert!(err.contains("no longer hashes") && err.contains("Nothing was written to your iPod"), "{err}");
+    assert!(!disk.opened);
+    assert_eq!(fs::read(&disk.area).unwrap(), half);
+    assert!(recover::unfinished(&state, PLAYER).is_some());
+}
+
 /// Apple's stock binary, a captured firmware area and a release built by `rainbos-4g`'s `tools/release.py`, when
 /// `RAINBOW_STOCK`, `RAINBOW_AREA` and `RAINBOS_RELEASE` name them. The install runs on a copy of the area.
 #[test]
@@ -388,4 +494,31 @@ fn updates_features_on_a_scratch_fat32_volume() {
     assert_eq!(fs::read(disk.volume.join("RainbOS/albumart.set")).unwrap(), b"saved");
     let names: Vec<_> = fs::read_dir(disk.volume.join("RainbOS/ext")).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert_eq!(names, ["album-artists.rbx"]);
+}
+
+/// The same files as above, with the cable pulled part way through the write, then the backup written back.
+#[test]
+fn recovers_a_real_install_stopped_part_way_on_a_copy_of_a_captured_area() {
+    let (Ok(stock), Ok(area), Ok(rel)) =
+        (std::env::var("RAINBOW_STOCK"), std::env::var("RAINBOW_AREA"), std::env::var("RAINBOS_RELEASE"))
+    else {
+        eprintln!("skipped: set RAINBOW_STOCK, RAINBOW_AREA and RAINBOS_RELEASE");
+        return;
+    };
+    let dir = folder("real-interrupted");
+    let (model, state) = (Model::ipod_4g_mono(), dir.join("state"));
+    let stock = installer_core::stock::load(Path::new(&stock), &model).unwrap();
+    let captured = fs::read(&area).unwrap();
+    let rel = release::read(Path::new(&rel)).unwrap();
+    let mut disk = FakeDisk::new(&dir, &captured);
+    disk.pulled_after = Some(1);
+
+    install::run(&mut disk, &model, &state, &request(&rel, &stock, &ids(&["album-artists"]), true), &mut |_| {}).unwrap_err();
+    assert_ne!(fs::read(&disk.area).unwrap(), captured);
+    disk.pulled_after = None;
+    let done = recover::run(&mut disk, &model, &state, PLAYER, &mut |_| {}).unwrap();
+
+    assert_eq!(fs::read(&disk.area).unwrap(), captured);
+    assert_eq!(done.firmware.map(|f| f.rockbox), Ok(true));
+    assert!(recover::unfinished(&state, PLAYER).is_none());
 }

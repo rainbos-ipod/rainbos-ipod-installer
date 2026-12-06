@@ -15,6 +15,7 @@ pub mod on_player;
 pub mod ops;
 pub mod patch;
 pub mod recognise;
+pub mod recover;
 pub mod release;
 pub mod stock;
 pub mod store;
