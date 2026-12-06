@@ -1,0 +1,231 @@
+// The installer's flow: which step the window is on and what it knows, moved along by the person's choices and
+// by what the back end reports. It talks to the back end only through the seam, and knows nothing of React.
+import type { Backend, Player, PlayerReport, Progress, Refusal, Release, StockFile, SupportedModel } from "../backend/seam";
+
+export type Phase =
+  | "waiting" // nothing plugged in
+  | "refused" // a player we can't install on
+  | "interrupted" // a backup from an unfinished install is waiting
+  | "firmware" // we need Apple's file
+  | "features" // choose what to install
+  | "confirm"
+  | "installing"
+  | "done"
+  | "failed"; // an install or restore stopped; nothing more is written
+
+export const STEPS: { label: string; phases: Phase[] }[] = [
+  { label: "Connect", phases: ["waiting", "refused", "interrupted"] },
+  { label: "Apple's software", phases: ["firmware"] },
+  { label: "Features", phases: ["features"] },
+  { label: "Review", phases: ["confirm"] },
+  { label: "Install", phases: ["installing", "failed"] },
+  { label: "Done", phases: ["done"] },
+];
+
+export const stepOf = (phase: Phase) => Math.max(0, STEPS.findIndex((s) => s.phases.includes(phase)));
+
+export type Stock =
+  | { kind: "missing" }
+  | { kind: "found"; file: StockFile } // in Downloads, not yet accepted
+  | { kind: "wrong"; reason: string }
+  | { kind: "ok"; file: StockFile };
+
+export type State = {
+  phase: Phase;
+  model: SupportedModel | null;
+  player: Player | null;
+  refusal: Refusal | null;
+  stock: Stock;
+  release: Release | null;
+  /** Extensions already on the player. */
+  installed: string[];
+  /** Extensions the player should have after the install. */
+  chosen: string[];
+  progress: Progress | null;
+  restoring: boolean;
+  /** True when the last thing done was putting a saved copy back. */
+  restored: boolean;
+  problem: string | null;
+};
+
+const initial: State = {
+  phase: "waiting",
+  model: null,
+  player: null,
+  refusal: null,
+  stock: { kind: "missing" },
+  release: null,
+  installed: [],
+  chosen: [],
+  progress: null,
+  restoring: false,
+  restored: false,
+  problem: null,
+};
+
+export type Installer = ReturnType<typeof createInstaller>;
+
+export function createInstaller(backend: Backend) {
+  let state = initial;
+  const listeners = new Set<() => void>();
+  let current: PlayerReport | null = null;
+  // Bumped whenever the player changes, so answers about an earlier player are dropped.
+  let generation = 0;
+
+  const set = (patch: Partial<State>) => {
+    state = { ...state, ...patch };
+    listeners.forEach((l) => l());
+  };
+
+  const fail = (e: unknown) => set({ phase: "failed", problem: e instanceof Error ? e.message : String(e), restoring: false });
+
+  async function arrived(report: PlayerReport, gen: number) {
+    const { player, refusal } = report;
+    const fresh = { ...initial, model: state.model };
+    if (refusal) return set({ ...fresh, phase: "refused", player, refusal });
+    set({ ...fresh, player });
+    const unfinished = await backend.findUnfinished(player.id);
+    if (gen !== generation) return;
+    if (unfinished) return set({ phase: "interrupted" });
+    const [stock, release, installed] = await Promise.all([
+      backend.findStock(),
+      backend.readRelease(),
+      player.rainbos ? backend.readInstalled(player.id) : Promise.resolve([]),
+    ]);
+    if (gen !== generation) return;
+    const chosen = player.rainbos ? installed : release.extensions.filter((e) => e.ready).map((e) => e.id);
+    // A file the person chose before is still there, so there is nothing to ask for.
+    if (stock?.remembered) return set({ phase: "features", stock: { kind: "ok", file: stock }, release, installed, chosen });
+    set({ phase: "firmware", stock: stock ? { kind: "found", file: stock } : { kind: "missing" }, release, installed, chosen });
+  }
+
+  // The player the person set aside with Try another iPod, ignored until it leaves.
+  let dismissed: string | null = null;
+
+  function onReport(report: PlayerReport | null) {
+    const samePlayer = !!report && report.player.id === current?.player.id;
+    current = report;
+    // A write under way reports its own end, unplugged or not.
+    if (state.phase === "installing" || state.restoring) return;
+    // The same player again changes nothing on screen; Start again looks at it afresh.
+    if (samePlayer && state.phase !== "waiting") return;
+    if (report && report.player.id === dismissed) return;
+    dismissed = null;
+    generation++;
+    if (!report) return set({ ...initial, model: state.model });
+    void arrived(report, generation).catch(fail);
+  }
+
+  async function accept(path: string) {
+    const gen = generation;
+    const check = await backend.checkStock(path);
+    if (gen !== generation) return;
+    set({ stock: check.ok ? { kind: "ok", file: check.file } : { kind: "wrong", reason: check.reason } });
+    return check.ok;
+  }
+
+  const blockers = (id: string) => {
+    const others = state.release?.extensions ?? [];
+    const me = others.find((e) => e.id === id);
+    return others.filter(
+      (o) => o.id !== id && state.chosen.includes(o.id) && (me?.conflicts?.includes(o.id) || o.conflicts?.includes(id)),
+    );
+  };
+
+  async function run(work: (onProgress: (p: Progress) => void) => Promise<{ ok: true } | { ok: false; message: string }>, done: Partial<State>) {
+    try {
+      const outcome = await work((progress) => set({ progress }));
+      if (outcome.ok) set({ phase: "done", restoring: false, ...done });
+      else set({ phase: "failed", problem: outcome.message, restoring: false });
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  return {
+    getState: () => state,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+
+    /** Starts listening for players. Returns the function that stops it. */
+    start() {
+      backend.supportedModel().then((model) => set({ model }), () => {});
+      return backend.watchPlayer(onReport);
+    },
+
+    useFoundStock() {
+      if (state.stock.kind !== "found") return;
+      void accept(state.stock.file.path)
+        .then((ok) => ok && set({ phase: "features" }))
+        .catch(fail);
+    },
+    chooseStockFile() {
+      void backend
+        .chooseStockFile()
+        .then((path) => (path ? accept(path) : undefined))
+        .catch(fail);
+    },
+    getFromApple() {
+      const url = state.model?.downloads[0]?.url;
+      if (url) void backend.openLink(url).catch(fail);
+    },
+    next() {
+      if (state.phase === "firmware" && state.stock.kind === "ok") set({ phase: "features" });
+    },
+    back() {
+      if (state.phase === "features") set({ phase: "firmware" });
+      else if (state.phase === "confirm") set({ phase: "features" });
+    },
+    toggle(id: string) {
+      const ext = state.release?.extensions.find((e) => e.id === id);
+      if (!ext?.ready) return;
+      if (state.chosen.includes(id)) return set({ chosen: state.chosen.filter((c) => c !== id) });
+      if (blockers(id).length) return;
+      set({ chosen: [...state.chosen, id] });
+    },
+    /** Why an extension can't be chosen now, or null when it can. */
+    blockedReason(id: string) {
+      if (state.chosen.includes(id)) return null;
+      const names = blockers(id).map((b) => b.name);
+      return names.length ? `Can't be used with ${names.join(" or ")}.` : null;
+    },
+    review() {
+      if (state.phase === "features") set({ phase: "confirm" });
+    },
+    install() {
+      const { player, stock, phase, chosen } = state;
+      if (phase !== "confirm" || !player || stock.kind !== "ok") return;
+      set({ phase: "installing", progress: null });
+      void run((p) => backend.install({ playerId: player.id, stockPath: stock.file.path, extensions: chosen }, p), { restored: false });
+    },
+    restore() {
+      const { player, phase } = state;
+      if (phase !== "interrupted" || !player || state.restoring) return;
+      set({ restoring: true, progress: null });
+      void run((p) => backend.restoreBackup(player.id, p), { restored: true });
+    },
+    /** From a refusal: wait for a different player rather than judging this one again. */
+    tryAnother() {
+      dismissed = current?.player.id ?? null;
+      generation++;
+      set({ ...initial, model: state.model });
+    },
+    /** From done or a failure: look at the attached player afresh. */
+    startAgain() {
+      generation++;
+      if (!current) return set({ ...initial, model: state.model });
+      void arrived(current, generation).catch(fail);
+    },
+  };
+}
+
+/** What the review step says will change, in feature names. */
+export function reviewSummary(state: State) {
+  const name = (id: string) => state.release?.extensions.find((e) => e.id === id)?.name ?? id;
+  return {
+    adding: state.chosen.filter((id) => !state.installed.includes(id)).map(name),
+    removing: state.installed.filter((id) => !state.chosen.includes(id)).map(name),
+  };
+}

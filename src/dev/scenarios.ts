@@ -1,0 +1,18 @@
+// Development only. The pretend players and Macs the mock can stand for, one per situation the screens must
+// handle. Pick one with the switch at the bottom of the window, or with ?scenario= in the address.
+
+export type Scenario = "fresh-found" | "fresh-none" | "wrong-file" | "update" | "interrupted" | "unknown" | "rockbox";
+
+export const SCENARIOS: { id: Scenario; label: string }[] = [
+  { id: "fresh-found", label: "First install, Apple's file already in Downloads" },
+  { id: "fresh-none", label: "First install, no Apple file yet" },
+  { id: "wrong-file", label: "Picks the wrong file first" },
+  { id: "update", label: "RainbOS already installed" },
+  { id: "interrupted", label: "Last install was interrupted" },
+  { id: "unknown", label: "An iPod we don't support" },
+  { id: "rockbox", label: "Rockbox is on the iPod" },
+];
+
+export function isScenario(s: string | null): s is Scenario {
+  return SCENARIOS.some((x) => x.id === s);
+}

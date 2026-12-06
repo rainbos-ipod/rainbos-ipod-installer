@@ -13,3 +13,5 @@ Firmware_*
 *.img
 *.iso
 patches/**/*.o
+node_modules/
+dist/

@@ -1,0 +1,280 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Backend, PlayerReport } from "../backend/seam";
+import { createMockBackend } from "../dev/mock";
+import type { Scenario } from "../dev/scenarios";
+import { createInstaller, reviewSummary, type Installer } from "./installer";
+
+let installer: Installer;
+let stop: () => void;
+
+function start(backend: Backend) {
+  installer = createInstaller(backend);
+  stop = installer.start();
+  return installer;
+}
+
+const settle = () => vi.runAllTimersAsync();
+
+async function arrive(scenario: Scenario, backend = createMockBackend(scenario)) {
+  start(backend);
+  await settle();
+  return backend;
+}
+
+const state = () => installer.getState();
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => {
+  stop?.();
+  vi.useRealTimers();
+});
+
+describe("with Apple's file in Downloads", () => {
+  it("waits for the iPod, then offers the file it found", async () => {
+    start(createMockBackend("fresh-found"));
+    expect(state().phase).toBe("waiting");
+    await settle();
+    expect(state().phase).toBe("firmware");
+    expect(state().player?.name).toBe("Michael's iPod");
+    expect(state().stock).toMatchObject({ kind: "found", file: { name: "iPod_4.3.1.1.ipsw" } });
+  });
+
+  it("walks from the found file to done, installing what was chosen", async () => {
+    const backend = await arrive("fresh-found");
+    const install = vi.spyOn(backend, "install");
+    installer.useFoundStock();
+    await settle();
+    expect(state().phase).toBe("features");
+    expect(state().chosen).toContain("album-artists");
+    installer.review();
+    expect(state().phase).toBe("confirm");
+    installer.install();
+    expect(state().phase).toBe("installing");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(state().progress?.done).toBe(0);
+    await settle();
+    expect(state().phase).toBe("done");
+    expect(state().progress?.done).toBe(state().progress?.steps.length);
+    expect(install).toHaveBeenCalledWith(
+      expect.objectContaining({ playerId: state().player?.id, stockPath: expect.stringMatching(/iPod_4\.3\.1\.1\.ipsw$/) }),
+      expect.any(Function),
+    );
+    expect(install.mock.calls[0][0].extensions).toEqual(state().chosen);
+  });
+
+  it("goes back from review to features and from features to Apple's software", async () => {
+    await arrive("fresh-found");
+    installer.useFoundStock();
+    await settle();
+    installer.review();
+    installer.back();
+    expect(state().phase).toBe("features");
+    installer.back();
+    expect(state().phase).toBe("firmware");
+    expect(state().stock.kind).toBe("ok");
+    installer.next();
+    expect(state().phase).toBe("features");
+  });
+
+  it("offers the installed features on the same iPod after starting again", async () => {
+    await arrive("fresh-found");
+    installer.useFoundStock();
+    await settle();
+    installer.toggle("album-artists");
+    installer.toggle("quick-scroll");
+    const chosen = state().chosen;
+    installer.review();
+    installer.install();
+    await settle();
+    installer.startAgain();
+    await settle();
+    expect(state().phase).toBe("features");
+    expect(state().player?.rainbos).not.toBeNull();
+    expect(state().chosen).toEqual(chosen);
+  });
+});
+
+describe("with no file yet", () => {
+  it("opens Apple's link and accepts the chosen file", async () => {
+    const backend = await arrive("fresh-none");
+    const openLink = vi.spyOn(backend, "openLink");
+    expect(state().phase).toBe("firmware");
+    expect(state().stock.kind).toBe("missing");
+    installer.getFromApple();
+    await settle();
+    expect(openLink).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/secure-appldnld\.apple\.com\/.*iPod_4\.3\.1\.1\.ipsw$/));
+    installer.chooseStockFile();
+    await settle();
+    expect(state().stock.kind).toBe("ok");
+    installer.next();
+    expect(state().phase).toBe("features");
+  });
+
+  it("stays put when the person cancels the dialog", async () => {
+    const backend = await arrive("fresh-none");
+    vi.spyOn(backend, "chooseStockFile").mockResolvedValue(null);
+    installer.chooseStockFile();
+    await settle();
+    expect(state().phase).toBe("firmware");
+    expect(state().stock.kind).toBe("missing");
+  });
+
+  it("can't move on without the file", async () => {
+    await arrive("fresh-none");
+    installer.next();
+    expect(state().phase).toBe("firmware");
+  });
+});
+
+describe("with the wrong file first", () => {
+  it("refuses it with the reason, stays on the step, then accepts the right one", async () => {
+    await arrive("wrong-file");
+    installer.chooseStockFile();
+    await settle();
+    expect(state().phase).toBe("firmware");
+    expect(state().stock).toMatchObject({ kind: "wrong", reason: expect.stringContaining("iPod_4.3.1.1.ipsw") });
+    installer.chooseStockFile();
+    await settle();
+    expect(state().stock.kind).toBe("ok");
+  });
+});
+
+describe("with RainbOS already installed", () => {
+  it("skips Apple's software and ticks what is on the iPod", async () => {
+    await arrive("update");
+    expect(state().phase).toBe("features");
+    expect(state().stock).toMatchObject({ kind: "ok", file: { remembered: true } });
+    expect(state().installed).toEqual(["album-artists"]);
+    expect(state().chosen).toEqual(["album-artists"]);
+  });
+
+  it("names what is removed and installs without it", async () => {
+    const backend = await arrive("update");
+    const install = vi.spyOn(backend, "install");
+    installer.toggle("album-artists");
+    installer.review();
+    expect(reviewSummary(state())).toEqual({ adding: [], removing: ["Album Artists"] });
+    installer.install();
+    await settle();
+    expect(state().phase).toBe("done");
+    expect(install.mock.calls[0][0].extensions).toEqual([]);
+  });
+});
+
+describe("after an interrupted install", () => {
+  it("offers the saved copy and puts it back", async () => {
+    await arrive("interrupted");
+    expect(state().phase).toBe("interrupted");
+    installer.restore();
+    expect(state().restoring).toBe(true);
+    await settle();
+    expect(state().phase).toBe("done");
+    expect(state().restored).toBe(true);
+  });
+});
+
+describe("refusals", () => {
+  it("refuses an iPod we don't support", async () => {
+    await arrive("unknown");
+    expect(state().phase).toBe("refused");
+    expect(state().refusal).toEqual({ kind: "unsupported-model" });
+    expect(state().player?.model).toBe("iPod photo");
+  });
+
+  it("refuses an iPod with Rockbox", async () => {
+    await arrive("rockbox");
+    expect(state().phase).toBe("refused");
+    expect(state().refusal).toEqual({ kind: "rockbox" });
+  });
+
+  it("waits for another iPod after Try another iPod", async () => {
+    await arrive("rockbox");
+    installer.tryAnother();
+    await settle();
+    expect(state().phase).toBe("waiting");
+  });
+});
+
+describe("choosing features", () => {
+  it("won't choose one that isn't ready", async () => {
+    await arrive("update");
+    const soon = state().release!.extensions.find((e) => !e.ready)!;
+    installer.toggle(soon.id);
+    expect(state().chosen).not.toContain(soon.id);
+  });
+
+  it("won't choose one that conflicts with a chosen one, and says why", async () => {
+    const mock = createMockBackend("update");
+    const release = await mock.readRelease();
+    release.extensions.push({ id: "artists-plus", name: "Artists Plus", description: "", where: "Music", ready: true, conflicts: ["album-artists"] });
+    await arrive("update", { ...mock, readRelease: async () => release });
+    expect(installer.blockedReason("artists-plus")).toBe("Can't be used with Album Artists.");
+    installer.toggle("artists-plus");
+    expect(state().chosen).not.toContain("artists-plus");
+    installer.toggle("album-artists");
+    installer.toggle("artists-plus");
+    expect(state().chosen).toContain("artists-plus");
+    expect(installer.blockedReason("album-artists")).toBe("Can't be used with Artists Plus.");
+  });
+});
+
+describe("a player that comes and goes", () => {
+  function controllable(): Backend & { emit: (r: PlayerReport | null) => void } {
+    let listener: (r: PlayerReport | null) => void = () => {};
+    const base = createMockBackend("fresh-found");
+    return {
+      ...base,
+      watchPlayer(onChange) {
+        listener = onChange;
+        onChange(null);
+        return () => {};
+      },
+      emit: (r) => listener(r),
+    };
+  }
+
+  const report: PlayerReport = {
+    player: { id: "p1", name: "Kim's iPod", model: "iPod 4th generation (mono)", capacity: "40 GB", software: "3.1.1", rainbos: null },
+    refusal: null,
+  };
+
+  it("returns to Connect when the iPod is unplugged", async () => {
+    const backend = controllable();
+    start(backend);
+    backend.emit(report);
+    await settle();
+    expect(state().phase).toBe("firmware");
+    backend.emit(null);
+    expect(state().phase).toBe("waiting");
+    expect(state().player).toBeNull();
+  });
+
+  it("keeps the person's place when the same iPod is reported again", async () => {
+    const backend = controllable();
+    start(backend);
+    backend.emit(report);
+    await settle();
+    installer.useFoundStock();
+    await settle();
+    installer.toggle("album-artists");
+    backend.emit({ ...report });
+    await settle();
+    expect(state().phase).toBe("features");
+    expect(state().chosen).not.toContain("album-artists");
+  });
+
+  it("says what happened when the install fails", async () => {
+    const backend = controllable();
+    backend.install = async () => ({ ok: false, message: "The copy didn't read back as written. Nothing was changed." });
+    start(backend);
+    backend.emit(report);
+    await settle();
+    installer.useFoundStock();
+    await settle();
+    installer.review();
+    installer.install();
+    await settle();
+    expect(state().phase).toBe("failed");
+    expect(state().problem).toBe("The copy didn't read back as written. Nothing was changed.");
+  });
+});

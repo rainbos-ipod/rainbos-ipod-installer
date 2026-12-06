@@ -1,0 +1,146 @@
+// Development only. A pretend player, Mac and release behind the seam, in memory. Nothing here touches a disk.
+// Each scenario decides what the pretend player and Downloads hold; the mock then behaves as the real commands
+// will, including remembering an accepted file and what an install put on the player.
+import type { Backend, PlayerReport, Progress, Release, StockFile } from "../backend/seam";
+import type { Scenario } from "./scenarios";
+
+const STOCK_NAME = "iPod_4.3.1.1.ipsw";
+const DOWNLOADS = "/Users/you/Downloads";
+
+const MODEL = {
+  name: "iPod 4th generation (mono)",
+  build: "RetailOS 3.1.1",
+  downloads: [
+    {
+      label: "iPod 4th generation (mono)",
+      url: "https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2691.20060912.ipDcw/iPod_4.3.1.1.ipsw",
+    },
+  ],
+};
+
+const RELEASE: Release = {
+  version: "0.4",
+  core: { name: "RainbOS", description: "Safe start, and what every feature below needs." },
+  extensions: [
+    {
+      id: "album-artists",
+      name: "Album Artists",
+      description: "Browse by album artist, so compilations and guest spots stop cluttering Artists.",
+      where: "Music › Album Artists",
+      ready: true,
+      menuItem: { menu: "Music", after: "Artists", label: "Album Artists" },
+    },
+    { id: "gapless", name: "Gapless playback", description: "Live albums and mixes play without a pause between tracks.", where: "Settings › Gapless", ready: false },
+    { id: "hold-menu", name: "Hold Menu for Home", description: "Hold Menu on any screen to jump back to the main menu.", where: "Everywhere", ready: false },
+    // Pretend, so the list is long enough to scroll.
+    { id: "quick-scroll", name: "Quick Scroll", description: "Spin fast through a long list and a big letter shows where you are.", where: "Every long list", ready: true },
+    { id: "battery-percent", name: "Battery percentage", description: "Shows the charge as a number at the top of the screen.", where: "Top of the screen", ready: true },
+    { id: "album-shuffle", name: "Album shuffle", description: "Shuffle whole albums, each played in order.", where: "Settings › Shuffle", ready: false },
+    { id: "crossfeed", name: "Crossfeed", description: "Softens hard-panned stereo on headphones.", where: "Settings › Crossfeed", ready: false },
+    { id: "podcast-chapters", name: "Podcast chapters", description: "Chapter titles and episode notes for podcasts.", where: "Podcasts", ready: false },
+  ],
+};
+
+const INSTALL_STEPS = [
+  "Saving a copy of your iPod's software",
+  "Checking the copy",
+  "Preparing RainbOS",
+  "Writing RainbOS to your iPod",
+  "Checking what was written",
+  "Adding features to your iPod",
+];
+
+const RESTORE_STEPS = ["Writing your saved copy back", "Checking what was written"];
+
+export type MockOptions = {
+  /** How long after the app opens the pretend player arrives, as a real one would. */
+  arriveMs?: number;
+  /** How long each install or restore step takes. */
+  stepMs?: number;
+};
+
+export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs = 1100 }: MockOptions = {}): Backend {
+  let report: PlayerReport =
+    scenario === "unknown"
+      ? {
+          player: { id: "mock-kim", name: "Kim's iPod", model: "iPod photo", capacity: "60 GB", software: "1.2.1", rainbos: null },
+          refusal: { kind: "unsupported-model" },
+        }
+      : {
+          player: {
+            id: "mock-michael",
+            name: "Michael's iPod",
+            model: MODEL.name,
+            capacity: "20 GB",
+            software: "3.1.1",
+            rainbos: scenario === "update" ? "0.3" : null,
+          },
+          refusal: scenario === "rockbox" ? { kind: "rockbox" } : null,
+        };
+  let installed = scenario === "update" ? ["album-artists"] : [];
+  let unfinished = scenario === "interrupted";
+  let remembered: StockFile | null =
+    scenario === "update" ? { path: `/Users/you/Documents/${STOCK_NAME}`, name: STOCK_NAME, remembered: true } : null;
+  let wrongOffered = false;
+  const listeners = new Set<(r: PlayerReport | null) => void>();
+  let attached = false;
+
+  const announce = () => listeners.forEach((l) => l(attached ? report : null));
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  async function walk(steps: string[], onProgress: (p: Progress) => void) {
+    for (let done = 0; done <= steps.length; done++) {
+      onProgress({ steps, done });
+      if (done < steps.length) await wait(stepMs);
+    }
+  }
+
+  setTimeout(() => {
+    attached = true;
+    announce();
+  }, arriveMs);
+
+  return {
+    supportedModel: async () => MODEL,
+    watchPlayer(onChange) {
+      listeners.add(onChange);
+      onChange(attached ? report : null);
+      return () => listeners.delete(onChange);
+    },
+    async findStock() {
+      if (remembered) return remembered;
+      return scenario === "fresh-found" ? { path: `${DOWNLOADS}/${STOCK_NAME}`, name: STOCK_NAME, remembered: false } : null;
+    },
+    async chooseStockFile() {
+      if (scenario === "wrong-file" && !wrongOffered) {
+        wrongOffered = true;
+        return `${DOWNLOADS}/iTunes6.dmg`;
+      }
+      return `${DOWNLOADS}/${STOCK_NAME}`;
+    },
+    async checkStock(path) {
+      const name = path.split("/").pop() ?? path;
+      if (name !== STOCK_NAME)
+        return { ok: false, reason: `${name} isn't Apple's software for this iPod. Look for ${STOCK_NAME} in Downloads, or get it from Apple again.` };
+      remembered = { path, name, remembered: true };
+      return { ok: true, file: { path, name, remembered: false } };
+    },
+    async openLink(url) {
+      if (typeof window !== "undefined") window.open(url, "_blank", "noreferrer");
+    },
+    readRelease: async () => structuredClone(RELEASE),
+    readInstalled: async () => [...installed],
+    async install(request, onProgress) {
+      await walk(INSTALL_STEPS, onProgress);
+      installed = [...request.extensions];
+      report = { ...report, player: { ...report.player, rainbos: RELEASE.version } };
+      announce();
+      return { ok: true };
+    },
+    findUnfinished: async () => (unfinished ? { startedAt: "2026-12-05T21:14:00Z" } : null),
+    async restoreBackup(_playerId, onProgress) {
+      await walk(RESTORE_STEPS, onProgress);
+      unfinished = false;
+      return { ok: true };
+    },
+  };
+}
