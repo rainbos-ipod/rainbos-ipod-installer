@@ -16,3 +16,6 @@ tauri = { version = "2", features = [] }
 [features]
 # Tauri's CLI turns this on for a release build, to serve the built front end from inside the app.
 custom-protocol = ["tauri/custom-protocol"]
+
+[dev-dependencies]
+serde_json = "1"

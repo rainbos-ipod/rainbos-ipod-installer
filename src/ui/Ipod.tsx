@@ -12,7 +12,7 @@ export default function Ipod({ title, rows, dim, scale = 1 }: { title: string; r
     >
       <div
         className="w-full overflow-hidden rounded-md font-[Chicago,Geneva,sans-serif] text-zinc-900 ring-2 ring-zinc-400"
-        style={{ height: px(130), fontSize: px(11), background: LCD }}
+        style={{ height: px(130), fontSize: px(11), lineHeight: 1.35, background: LCD }}
         role="img"
         aria-label={[title, ...rows.map((r) => r.label)].filter(Boolean).join(", ") || "iPod screen"}
       >

@@ -4,7 +4,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Backend, Command, PlayerReport, Progress } from "./seam";
 
 /** The commands the Rust side implements so far. Each later ticket adds its own when it makes one real. */
-export const BUILT: readonly Command[] = ["supportedModel"];
+export const BUILT: readonly Command[] = ["supportedModel", "readRelease"];
 
 export const tauriBackend: Backend = {
   supportedModel: () => invoke("supported_model"),

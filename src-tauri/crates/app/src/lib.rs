@@ -6,7 +6,7 @@ mod commands;
 
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![commands::supported_model])
+        .invoke_handler(tauri::generate_handler![commands::supported_model, commands::read_release])
         .run(tauri::generate_context!())
         .expect("the installer's window opens");
 }
