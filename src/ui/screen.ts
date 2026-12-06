@@ -59,7 +59,7 @@ function unfinishedCaption(s: State): string {
     at && !isNaN(at.getTime())
       ? ` on ${at.toLocaleDateString("en-GB", { day: "numeric", month: "long" })} at ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`
       : "";
-  return `The install started${when} stopped part way. We saved your iPod's software before it started, and can put it back as it was.`;
+  return `The install you began${when} stopped part way. We saved your iPod's software just before it, and can put it back as it was.`;
 }
 
 function refusalCaption(s: State): string {
