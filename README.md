@@ -35,7 +35,7 @@ Paths marked *planned* do not exist yet; they are where the named work goes when
 | `tools/` | The device probe and other one-off analysis. |
 | `docs/adr/` | *Planned.* Starts when a decision must be dated and immutable rather than edited in place. |
 | `src/` | The app's screens, in React and TypeScript. `backend/seam.ts` is the one seam of named commands they call, `flow/` moves the window from step to step, `ui/` draws it, and `dev/` holds the mock player and its scenario switch, which only development builds include. `package.json`, `vite.config.ts` and `index.html` at the top level build it. |
-| `src-tauri/` | Rust workspace. `firmware-format` parses and assembles firmware areas, `injector` moves bytes (files, and raw disks through `authopen`), `installer-core` holds model entries, input checks, patch files, release folders, the build, backups and the intent record, `album-art` converts the pictures embedded in a player's music into the album-art extension's `covers.bin`, `rainbow-installer` is the command line, and `app` is the Tauri app, whose commands answer the seam in `src/backend/seam.ts`. Model entries are data files compiled in. |
+| `src-tauri/` | Rust workspace. `firmware-format` parses and assembles firmware areas, `injector` moves bytes (files, and raw disks through `authopen`), `installer-core` holds model entries, input checks, patch files, release folders, the build, backups, the intent record, and finding and recognising an attached player, `album-art` converts the pictures embedded in a player's music into the album-art extension's `covers.bin`, `rainbow-installer` is the command line, and `app` is the Tauri app, whose commands answer the seam in `src/backend/seam.ts`. Model entries are data files compiled in. |
 
 Patch definitions are not kept here. They belong to [../rainbos-4g](../rainbos-4g), which owns the firmware
 work, and reach the installer as files it reads, so this repository holds no catalogue that could disagree with
@@ -62,6 +62,10 @@ The features step reads a RainbOS release folder, which `python3 tools/release.p
 `rainbos-4g` writes to `rainbos-4g/build/release`. Set `RAINBOS_RELEASE` to another folder to read that one
 instead; a development build finds `../rainbos-4g/build/release` by itself. In the Tauri window, choose "Real
 commands where built" in the scenario switch to see it.
+
+Finding the player is real. In the Tauri window, choose "Real commands where built" in the scenario switch and plug
+in a 4G mono in disk mode: the app finds it, asks macOS once for read access, and shows its name, capacity and
+version. Reading is read-only, and a player the app can't install on is refused with its reason.
 
 ## The command line
 

@@ -1,0 +1,414 @@
+//! Watching for a player: what the seam's `watchPlayer` reports as players arrive and leave. The watcher asks
+//! the Mac which iPods are attached, describes a new one from what macOS reports, and for the supported model reads
+//! its partition table and firmware area once, read-only, to judge it. Reading asks the person for permission, so
+//! it happens once per arrival and never for a player that is not the supported model.
+
+use crate::devices;
+use crate::model::Model;
+use crate::recognise::{self, capacity, disk_layout, ipod_model, Refusal};
+use crate::usb::Identity;
+use injector::{BlockDevice, SECTOR};
+use serde::Serialize;
+use std::io;
+use std::path::PathBuf;
+
+/// A player as the seam's `Player` describes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Player {
+    pub id: String,
+    pub name: String,
+    pub model: String,
+    pub capacity: String,
+    pub software: String,
+    /// `Some` when `osos` is neither Apple's nor Apple's with Rockbox's loader. The version is not recorded on
+    /// the player yet, so it is `unknown`.
+    pub rainbos: Option<String>,
+    /// Rockbox's loader is in the firmware area, and an install removes it.
+    pub rockbox: bool,
+}
+
+/// What the seam's `watchPlayer` reports for an attached player.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    pub player: Player,
+    pub refusal: Option<Refusal>,
+    /// True while the player's software is being read, which is when macOS asks for permission.
+    pub reading: bool,
+}
+
+/// An iPod in disk mode, as the USB bus shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsbDisk {
+    /// The whole disk, such as `disk4`.
+    pub bsd: String,
+    pub usb: Identity,
+    pub serial: Option<String>,
+}
+
+/// What macOS says about an attached disk without opening it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Described {
+    pub size: u64,
+    pub name: Option<String>,
+    pub software: Option<String>,
+}
+
+/// The Mac, as far as watching for a player needs it. `attached::MacOs` is the real one.
+pub trait Mac {
+    fn ipods(&self) -> Result<Vec<UsbDisk>, String>;
+    fn describe(&self, disk: &UsbDisk) -> Described;
+    /// Opens the whole disk read-only. On a Mac this asks the person for permission.
+    fn open(&self, disk: &UsbDisk, size: u64) -> Result<Box<dyn BlockDevice>, String>;
+}
+
+pub struct Watcher<M: Mac> {
+    mac: M,
+    model: Model,
+    state_dir: PathBuf,
+    seen: Option<(UsbDisk, Report)>,
+}
+
+impl<M: Mac> Watcher<M> {
+    /// `state_dir` keeps the device ids given to players.
+    pub fn new(mac: M, model: Model, state_dir: PathBuf) -> Self {
+        Watcher { mac, model, state_dir, seen: None }
+    }
+
+    /// The report for the player attached now, or `None`.
+    pub fn current(&self) -> Option<Report> {
+        self.seen.as_ref().map(|(_, r)| r.clone())
+    }
+
+    /// Looks at the Mac once and emits a report for each change: `None` when the player left, and for a new
+    /// supported player a report while it is read, then the report of what was found.
+    pub fn poll(&mut self, emit: &mut dyn FnMut(Option<Report>)) {
+        // A failed look says nothing about the player, so it changes nothing.
+        let Ok(ipods) = self.mac.ipods() else { return };
+        match (ipods.into_iter().next(), &self.seen) {
+            (None, None) => {}
+            (None, Some(_)) => {
+                self.seen = None;
+                emit(None);
+            }
+            (Some(d), Some((was, _))) if *was == d => {}
+            (Some(d), _) => {
+                let report = self.recognise(&d, emit);
+                self.seen = Some((d, report.clone()));
+                emit(Some(report));
+            }
+        }
+    }
+
+    fn recognise(&mut self, d: &UsbDisk, emit: &mut dyn FnMut(Option<Report>)) -> Report {
+        let facts = self.mac.describe(d);
+        let fingerprint = d.serial.clone().unwrap_or_else(|| format!("{}:{}", d.bsd, facts.size));
+        let id = devices::id_for(&self.state_dir, &fingerprint).unwrap_or_else(|_| format!("ipod-{}", d.bsd));
+        let supported = recognise::supported(&d.usb, &self.model);
+        let mut player = Player {
+            id,
+            name: facts.name.clone().unwrap_or_else(|| "iPod".into()),
+            model: if supported { self.model.name.clone() } else { ipod_model(d.usb.product).into() },
+            capacity: capacity(facts.size),
+            software: facts.software.clone().unwrap_or_else(|| "unknown".into()),
+            rainbos: None,
+            rockbox: false,
+        };
+        if !supported {
+            return Report { player, refusal: Some(Refusal::UnsupportedModel), reading: false };
+        }
+        self.seen = Some((d.clone(), Report { player: player.clone(), refusal: None, reading: true }));
+        emit(self.current());
+        let judged = self.read(d, facts.size);
+        // The volume may have mounted while macOS asked for permission, so it can name the player now.
+        let later = self.mac.describe(d);
+        if let Some(name) = later.name.or(facts.name) {
+            player.name = name;
+        }
+        if let Some(software) = later.software.or(facts.software) {
+            player.software = software;
+        }
+        match judged {
+            Ok(f) => {
+                player.rockbox = f.rockbox;
+                player.rainbos = (!f.stock_osos && !f.rockbox).then(|| "unknown".into());
+                if player.software == "unknown" {
+                    player.software = self.model.build.rsplit(' ').next().unwrap_or_default().into();
+                }
+                Report { player, refusal: None, reading: false }
+            }
+            Err(r) => Report { player, refusal: Some(r), reading: false },
+        }
+    }
+
+    fn read(&self, d: &UsbDisk, size: u64) -> Result<recognise::Firmware, Refusal> {
+        let unreadable = |e: String| Refusal::Unreadable { detail: e };
+        let mut disk = self.mac.open(d, size).map_err(unreadable)?;
+        let mut sector0 = vec![0u8; SECTOR];
+        disk.read_at(0, &mut sector0).map_err(|e| unreadable(e.to_string()))?;
+        let layout = disk_layout(&sector0, &self.model)?;
+        let base = layout.firmware.start_lba as u64 * SECTOR as u64;
+        let len = layout.firmware.sectors as u64 * SECTOR as u64;
+        if base + len > disk.len() {
+            return Err(Refusal::UnexpectedLayout { detail: "its firmware area runs past the end of the disk".into() });
+        }
+        let area = injector::read_area(&mut Window { dev: disk.as_mut(), base, len }).map_err(|e| unreadable(e.to_string()))?;
+        recognise::firmware(&area, &self.model)
+    }
+}
+
+/// A read-only window onto one partition of a disk.
+struct Window<'a> {
+    dev: &'a mut dyn BlockDevice,
+    base: u64,
+    len: u64,
+}
+
+impl BlockDevice for Window<'_> {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        self.dev.read_at(self.base + offset, buf)
+    }
+
+    fn write_at(&mut self, _: u64, _: &[u8]) -> io::Result<()> {
+        Err(io::Error::new(io::ErrorKind::PermissionDenied, "recognising a player never writes"))
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stock::sha256_hex;
+    use firmware_format::synthetic;
+    use injector::mem::{MemDevice, Op};
+    use std::cell::RefCell;
+    use std::path::Path;
+    use std::rc::Rc;
+
+    const FW_LBA: u32 = 1;
+
+    fn model() -> Model {
+        let stock = synthetic::stock();
+        let (osos, aupd) = firmware_format::images(&stock).unwrap();
+        Model {
+            stock_osos_sha256: sha256_hex(&stock[osos.data()]),
+            stock_aupd_sha256: sha256_hex(&stock[aupd.extent()]),
+            ..Model::ipod_4g_mono()
+        }
+    }
+
+    /// A whole disk: sector 0, the firmware area at LBA 1, then a FAT32 volume.
+    fn disk(area: &[u8]) -> Vec<u8> {
+        let sectors = (area.len() / SECTOR) as u32;
+        let mut d = vec![0u8; SECTOR];
+        for (n, (kind, start, len)) in [(0u8, FW_LBA, sectors), (0x0b, FW_LBA + sectors, 8)].into_iter().enumerate() {
+            let e = 0x1be + n * 16;
+            d[e + 4] = kind;
+            d[e + 8..e + 12].copy_from_slice(&start.to_le_bytes());
+            d[e + 12..e + 16].copy_from_slice(&len.to_le_bytes());
+        }
+        d[510..512].copy_from_slice(&[0x55, 0xaa]);
+        d.extend_from_slice(area);
+        d.extend(vec![0u8; 8 * SECTOR]);
+        d
+    }
+
+    #[derive(Clone, Default)]
+    struct FakeMac {
+        attached: Rc<RefCell<Vec<UsbDisk>>>,
+        bytes: Rc<RefCell<Vec<u8>>>,
+        described: Rc<RefCell<Described>>,
+        /// What describing says from the second time on, as when the volume mounts while the player is read.
+        later: Rc<RefCell<Option<Described>>>,
+        describes: Rc<RefCell<usize>>,
+        declined: Rc<RefCell<bool>>,
+        opens: Rc<RefCell<usize>>,
+        log: Rc<RefCell<Vec<Op>>>,
+    }
+
+    struct Logged(MemDevice, Rc<RefCell<Vec<Op>>>);
+
+    impl BlockDevice for Logged {
+        fn len(&self) -> u64 {
+            self.0.len()
+        }
+        fn read_at(&mut self, o: u64, b: &mut [u8]) -> io::Result<()> {
+            self.1.borrow_mut().push(Op::Read(o, b.len()));
+            self.0.read_at(o, b)
+        }
+        fn write_at(&mut self, o: u64, d: &[u8]) -> io::Result<()> {
+            self.1.borrow_mut().push(Op::Write(o, d.len()));
+            self.0.write_at(o, d)
+        }
+        fn sync(&mut self) -> io::Result<()> {
+            self.0.sync()
+        }
+    }
+
+    impl Mac for FakeMac {
+        fn ipods(&self) -> Result<Vec<UsbDisk>, String> {
+            Ok(self.attached.borrow().clone())
+        }
+        fn describe(&self, _: &UsbDisk) -> Described {
+            *self.describes.borrow_mut() += 1;
+            match &*self.later.borrow() {
+                Some(d) if *self.describes.borrow() > 1 => d.clone(),
+                _ => self.described.borrow().clone(),
+            }
+        }
+        fn open(&self, _: &UsbDisk, _: u64) -> Result<Box<dyn BlockDevice>, String> {
+            *self.opens.borrow_mut() += 1;
+            if *self.declined.borrow() {
+                return Err("permission declined".into());
+            }
+            Ok(Box::new(Logged(MemDevice::new(self.bytes.borrow().clone()), self.log.clone())))
+        }
+    }
+
+    fn ipod(product: u16) -> UsbDisk {
+        UsbDisk { bsd: "disk4".into(), usb: Identity { vendor: 0x05ac, product, name: "iPod".into() }, serial: Some("000A2700".into()) }
+    }
+
+    fn setup(name: &str, area: Vec<u8>) -> (FakeMac, Watcher<FakeMac>) {
+        let mac = FakeMac::default();
+        *mac.bytes.borrow_mut() = disk(&area);
+        *mac.described.borrow_mut() =
+            Described { size: 20_003_880_960, name: Some("Kim's iPod".into()), software: Some("3.1.1".into()) };
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../target/test-watch-{name}"));
+        (mac.clone(), Watcher::new(mac, model(), dir))
+    }
+
+    fn poll(w: &mut Watcher<FakeMac>) -> Vec<Option<Report>> {
+        let mut out = Vec::new();
+        w.poll(&mut |r| out.push(r));
+        out
+    }
+
+    fn last(reports: &[Option<Report>]) -> Report {
+        reports.last().cloned().flatten().expect("a report")
+    }
+
+    #[test]
+    fn reads_a_supported_player_once_reporting_while_it_reads_and_writes_nothing() {
+        let (mac, mut w) = setup("supported", synthetic::stock());
+        assert!(poll(&mut w).is_empty());
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        let reports = poll(&mut w);
+        assert_eq!(reports.len(), 2);
+        assert!(reports[0].as_ref().unwrap().reading);
+        let r = last(&reports);
+        assert_eq!((r.refusal, r.reading), (None, false));
+        assert_eq!(
+            (r.player.name.as_str(), r.player.capacity.as_str(), r.player.software.as_str(), r.player.model.as_str()),
+            ("Kim's iPod", "20 GB", "3.1.1", "iPod 4th generation (mono)")
+        );
+        assert_eq!((r.player.rainbos, r.player.rockbox), (None, false));
+        assert!(poll(&mut w).is_empty());
+        assert_eq!(*mac.opens.borrow(), 1);
+        assert!(mac.log.borrow().iter().all(|op| matches!(op, Op::Read(..))));
+    }
+
+    #[test]
+    fn keeps_the_players_id_across_visits() {
+        let (mac, mut w) = setup("id", synthetic::stock());
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        let first = last(&poll(&mut w)).player.id;
+        mac.attached.borrow_mut().clear();
+        assert_eq!(poll(&mut w), vec![None]);
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        assert_eq!(last(&poll(&mut w)).player.id, first);
+        assert_eq!(*mac.opens.borrow(), 2);
+    }
+
+    #[test]
+    fn refuses_another_ipod_without_asking_to_read_it() {
+        let (mac, mut w) = setup("other", synthetic::stock());
+        mac.attached.borrow_mut().push(ipod(0x1204));
+        let reports = poll(&mut w);
+        assert_eq!(reports.len(), 1);
+        let r = last(&reports);
+        assert_eq!((r.refusal, r.player.model.as_str()), (Some(Refusal::UnsupportedModel), "iPod photo"));
+        assert_eq!(*mac.opens.borrow(), 0);
+    }
+
+    #[test]
+    fn reports_rockbox_and_a_changed_osos() {
+        let mut rockbox = synthetic::area(0x1400, 0x6000);
+        rockbox[0x5700..0x5700 + 15].copy_from_slice(b"Loading Rockbox");
+        let sum = firmware_format::byte_sum(&rockbox[0x4600..0x4600 + 0x1400]);
+        synthetic::put_entry(&mut rockbox, 0, b"osos", 0, 0x4400, 0x1400, 0x1000, sum);
+        let (mac, mut w) = setup("rockbox", rockbox);
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        let p = last(&poll(&mut w)).player;
+        assert_eq!((p.rockbox, p.rainbos), (true, None));
+
+        let (mac, mut w) = setup("rainbos", synthetic::area(0x1400, 0x6000));
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        let p = last(&poll(&mut w)).player;
+        assert_eq!((p.rockbox, p.rainbos.as_deref()), (false, Some("unknown")));
+    }
+
+    #[test]
+    fn refuses_an_earlier_build_and_an_unexpected_layout() {
+        let mut earlier = synthetic::stock();
+        earlier[0x4200 + 32..0x4200 + 36].copy_from_slice(&0x500au32.to_le_bytes());
+        let (mac, mut w) = setup("earlier", earlier);
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        assert_eq!(last(&poll(&mut w)).refusal, Some(Refusal::EarlierBuild));
+
+        let (mac, mut w) = setup("layout", synthetic::stock());
+        mac.bytes.borrow_mut()[510] = 0;
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        assert!(matches!(last(&poll(&mut w)).refusal, Some(Refusal::UnexpectedLayout { .. })));
+    }
+
+    #[test]
+    fn says_so_when_reading_is_declined() {
+        let (mac, mut w) = setup("declined", synthetic::stock());
+        *mac.declined.borrow_mut() = true;
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        assert_eq!(last(&poll(&mut w)).refusal, Some(Refusal::Unreadable { detail: "permission declined".into() }));
+    }
+
+    #[test]
+    fn names_a_player_whose_volume_mounted_while_it_was_read() {
+        let (mac, mut w) = setup("late", synthetic::stock());
+        *mac.described.borrow_mut() = Described { size: 20_003_880_960, name: None, software: None };
+        *mac.later.borrow_mut() = Some(Described { size: 20_003_880_960, name: Some("Kim's iPod".into()), software: None });
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        let reports = poll(&mut w);
+        assert_eq!(reports[0].as_ref().unwrap().player.name, "iPod");
+        assert_eq!(last(&reports).player.name, "Kim's iPod");
+        // With no SysInfo, the version is the supported build's, which the firmware area proved.
+        assert_eq!(last(&reports).player.software, "3.1.1");
+    }
+
+    #[test]
+    fn serialises_as_the_seam_expects() {
+        let r = Report {
+            player: Player {
+                id: "ipod-1".into(),
+                name: "Kim's iPod".into(),
+                model: "iPod 4th generation (mono)".into(),
+                capacity: "20 GB".into(),
+                software: "3.1.1".into(),
+                rainbos: None,
+                rockbox: true,
+            },
+            refusal: Some(Refusal::UnexpectedLayout { detail: "x".into() }),
+            reading: false,
+        };
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(json["refusal"], serde_json::json!({ "kind": "unexpected-layout", "detail": "x" }));
+        assert_eq!(json["player"]["rockbox"], true);
+        assert_eq!(json["player"]["rainbos"], serde_json::Value::Null);
+    }
+}

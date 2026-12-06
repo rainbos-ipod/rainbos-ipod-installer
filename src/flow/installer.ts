@@ -4,7 +4,9 @@ import type { Backend, Player, PlayerReport, Progress, Refusal, Release, StockFi
 
 export type Phase =
   | "waiting" // nothing plugged in
+  | "reading" // a supported player is being read, while macOS asks for permission
   | "refused" // a player we can't install on
+  | "rockbox" // Rockbox's loader is on the player; installing replaces it, so we ask first
   | "interrupted" // a backup from an unfinished install is waiting
   | "firmware" // we need Apple's file
   | "features" // choose what to install
@@ -14,7 +16,7 @@ export type Phase =
   | "failed"; // an install or restore stopped; nothing more is written
 
 export const STEPS: { label: string; phases: Phase[] }[] = [
-  { label: "Connect", phases: ["waiting", "refused", "interrupted"] },
+  { label: "Connect", phases: ["waiting", "reading", "refused", "rockbox", "interrupted"] },
   { label: "Apple's software", phases: ["firmware"] },
   { label: "Features", phases: ["features"] },
   { label: "Review", phases: ["confirm"] },
@@ -79,10 +81,12 @@ export function createInstaller(backend: Backend) {
 
   const fail = (e: unknown) => set({ phase: "failed", problem: e instanceof Error ? e.message : String(e), restoring: false });
 
-  async function arrived(report: PlayerReport, gen: number) {
+  async function arrived(report: PlayerReport, gen: number, replaceRockbox = false) {
     const { player, refusal } = report;
     const fresh = { ...initial, model: state.model };
+    if (report.reading) return set({ ...fresh, phase: "reading", player });
     if (refusal) return set({ ...fresh, phase: "refused", player, refusal });
+    if (player.rockbox && !replaceRockbox) return set({ ...fresh, phase: "rockbox", player });
     set({ ...fresh, player });
     const unfinished = await backend.findUnfinished(player.id);
     if (gen !== generation) return;
@@ -107,8 +111,8 @@ export function createInstaller(backend: Backend) {
     current = report;
     // A write under way reports its own end, unplugged or not.
     if (state.phase === "installing" || state.restoring) return;
-    // The same player again changes nothing on screen; Start again looks at it afresh.
-    if (samePlayer && state.phase !== "waiting") return;
+    // The same player again changes nothing on screen, unless it has just been read; Start again looks at it afresh.
+    if (samePlayer && state.phase !== "waiting" && (state.phase !== "reading" || report.reading)) return;
     if (report && report.player.id === dismissed) return;
     dismissed = null;
     generation++;
@@ -206,7 +210,8 @@ export function createInstaller(backend: Backend) {
       const { player, stock, phase, chosen } = state;
       if (phase !== "confirm" || !player || stock.kind !== "ok") return;
       set({ phase: "installing", progress: null });
-      void run((p) => backend.install({ playerId: player.id, stockPath: stock.file.path, extensions: chosen }, p), { restored: false });
+      const request = { playerId: player.id, stockPath: stock.file.path, extensions: chosen, removeRockbox: player.rockbox };
+      void run((p) => backend.install(request, p), { restored: false });
     },
     restore() {
       const { player, phase } = state;
@@ -214,7 +219,13 @@ export function createInstaller(backend: Backend) {
       set({ restoring: true, progress: null });
       void run((p) => backend.restoreBackup(player.id, p), { restored: true });
     },
-    /** From a refusal: wait for a different player rather than judging this one again. */
+    /** From the Rockbox question: go on, replacing the loader when RainbOS is installed. */
+    replaceRockbox() {
+      if (state.phase !== "rockbox" || !current) return;
+      generation++;
+      void arrived(current, generation, true).catch(fail);
+    },
+    /** From a refusal or the Rockbox question: wait for a different player rather than judging this one again. */
     tryAnother() {
       dismissed = current?.player.id ?? null;
       generation++;

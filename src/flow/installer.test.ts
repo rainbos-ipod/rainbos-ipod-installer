@@ -60,6 +60,7 @@ describe("with Apple's file in Downloads", () => {
       expect.any(Function),
     );
     expect(install.mock.calls[0][0].extensions).toEqual(state().chosen);
+    expect(install.mock.calls[0][0].removeRockbox).toBe(false);
   });
 
   it("goes back from review to features and from features to Apple's software", async () => {
@@ -236,13 +237,57 @@ describe("refusals", () => {
     expect(state().player?.model).toBe("iPod photo");
   });
 
-  it("refuses an iPod with Rockbox", async () => {
-    await arrive("rockbox");
+  it.each([
+    ["earlier-build", { kind: "earlier-build" }],
+    ["unexpected-layout", { kind: "unexpected-layout", detail: expect.any(String) }],
+    ["unreadable", { kind: "unreadable", detail: expect.any(String) }],
+  ] as const)("refuses an iPod in the %s scenario and writes nothing", async (scenario, refusal) => {
+    const backend = createMockBackend(scenario);
+    const install = vi.spyOn(backend, "install");
+    const restore = vi.spyOn(backend, "restoreBackup");
+    await arrive(scenario, backend);
     expect(state().phase).toBe("refused");
-    expect(state().refusal).toEqual({ kind: "rockbox" });
+    expect(state().refusal).toEqual(refusal);
+    installer.install();
+    installer.restore();
+    await settle();
+    expect(install).not.toHaveBeenCalled();
+    expect(restore).not.toHaveBeenCalled();
   });
 
   it("waits for another iPod after Try another iPod", async () => {
+    await arrive("unknown");
+    installer.tryAnother();
+    await settle();
+    expect(state().phase).toBe("waiting");
+  });
+});
+
+describe("with Rockbox's loader on the iPod", () => {
+  it("asks before going on, and stays put until the person agrees", async () => {
+    await arrive("rockbox");
+    expect(state().phase).toBe("rockbox");
+    expect(state().refusal).toBeNull();
+    installer.next();
+    expect(state().phase).toBe("rockbox");
+  });
+
+  it("goes on once the person agrees, and tells the install to replace the loader", async () => {
+    const backend = await arrive("rockbox");
+    const install = vi.spyOn(backend, "install");
+    installer.replaceRockbox();
+    await settle();
+    expect(state().phase).toBe("firmware");
+    installer.chooseStockFile();
+    await settle();
+    installer.next();
+    installer.review();
+    installer.install();
+    await settle();
+    expect(install.mock.calls[0][0].removeRockbox).toBe(true);
+  });
+
+  it("waits for another iPod when the person declines", async () => {
     await arrive("rockbox");
     installer.tryAnother();
     await settle();
@@ -289,9 +334,30 @@ describe("a player that comes and goes", () => {
   }
 
   const report: PlayerReport = {
-    player: { id: "p1", name: "Kim's iPod", model: "iPod 4th generation (mono)", capacity: "40 GB", software: "3.1.1", rainbos: null },
+    player: { id: "p1", name: "Kim's iPod", model: "iPod 4th generation (mono)", capacity: "40 GB", software: "3.1.1", rainbos: null, rockbox: false },
     refusal: null,
   };
+
+  it("shows the iPod while its software is read, then moves on by itself", async () => {
+    const backend = controllable();
+    start(backend);
+    backend.emit({ ...report, reading: true });
+    await settle();
+    expect(state().phase).toBe("reading");
+    expect(state().player?.name).toBe("Kim's iPod");
+    backend.emit(report);
+    await settle();
+    expect(state().phase).toBe("firmware");
+  });
+
+  it("returns to Connect when the iPod is unplugged while it is read", async () => {
+    const backend = controllable();
+    start(backend);
+    backend.emit({ ...report, reading: true });
+    backend.emit(null);
+    await settle();
+    expect(state().phase).toBe("waiting");
+  });
 
   it("returns to Connect when the iPod is unplugged", async () => {
     const backend = controllable();

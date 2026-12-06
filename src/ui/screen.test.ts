@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Extension } from "../backend/seam";
-import { menu, onScreen } from "./screen";
+import type { Backend, Extension, Player, Refusal } from "../backend/seam";
+import { createInstaller, type State } from "../flow/installer";
+import { menu, onScreen, screenFor } from "./screen";
 
 const ext = (id: string, label: string, after: string, menuName = "Music"): Extension => ({
   id,
@@ -53,5 +54,33 @@ describe("what fits on the iPod's screen", () => {
 
   it("scrolls so a highlighted row below the screen is the last one shown, as the iPod scrolls", () => {
     expect(onScreen(rows(15, 9), 6).map((r) => r.label)).toEqual(["4", "5", "6", "7", "8", "9"]);
+  });
+});
+
+describe("what the iPod and caption say about the player", () => {
+  const player: Player = { id: "p", name: "Kim's iPod", model: "iPod 4th generation (mono)", capacity: "20 GB", software: "3.1.1", rainbos: null, rockbox: false };
+  const at = (patch: Partial<State>) => ({ ...createInstaller({} as Backend).getState(), player, ...patch });
+
+  it("shows the iPod as it is while it is read, and answers Finder's offer to restore it", () => {
+    const s = screenFor(at({ phase: "reading" }), null);
+    expect(s.rows.map((r) => r.label)).toEqual(["Kim's iPod", "20 GB", "Version 3.1.1"]);
+    expect(s.caption).toMatch(/Finder.*restore.*Cancel/);
+  });
+
+  it("gives each refusal its own words", () => {
+    const refusals: Refusal[] = [
+      { kind: "unsupported-model" },
+      { kind: "earlier-build" },
+      { kind: "unexpected-layout", detail: "no FAT32 music volume in its partition table" },
+      { kind: "unreadable", detail: "permission declined" },
+    ];
+    const captions = refusals.map((refusal) => screenFor(at({ phase: "refused", refusal }), null).caption);
+    expect(new Set(captions).size).toBe(refusals.length);
+    expect(captions[2]).toContain("no FAT32 music volume");
+    expect(captions[3]).toMatch(/Finder.*Cancel/);
+  });
+
+  it("says what replacing Rockbox's loader costs", () => {
+    expect(screenFor(at({ phase: "rockbox", player: { ...player, rockbox: true } }), null).caption).toMatch(/Rockbox/);
   });
 });

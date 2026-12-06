@@ -28,7 +28,7 @@ export default function Ipod({ title, rows, dim, scale = 1 }: { title: string; r
             style={{ padding: `${px(1)}px ${px(4)}px`, ...(r.highlight ? { background: "#18181b", color: LCD } : {}) }}
           >
             <span>{r.label}</span>
-            <span>›</span>
+            {!r.plain && <span>›</span>}
           </div>
         ))}
       </div>

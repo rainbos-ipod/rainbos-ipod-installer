@@ -7,10 +7,13 @@ pub mod stock;
 
 pub fn run() {
     tauri::Builder::default()
+        .manage(commands::Watchers::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             commands::supported_model,
+            commands::watch_player,
+            commands::unwatch_player,
             commands::find_stock,
             commands::choose_stock_file,
             commands::check_stock,

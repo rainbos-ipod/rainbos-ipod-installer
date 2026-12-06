@@ -1,7 +1,7 @@
 // Development only. A pretend player, Mac and release behind the seam, in memory. Nothing here touches a disk.
 // Each scenario decides what the pretend player and Downloads hold; the mock then behaves as the real commands
 // will, including remembering an accepted file and what an install put on the player.
-import type { Backend, PlayerReport, Progress, Release, StockFile } from "../backend/seam";
+import type { Backend, PlayerReport, Progress, Refusal, Release, StockFile } from "../backend/seam";
 import type { Scenario } from "./scenarios";
 
 const STOCK_NAME = "iPod_4.3.1.1.ipsw";
@@ -59,18 +59,26 @@ const INSTALL_STEPS = [
 
 const RESTORE_STEPS = ["Writing your saved copy back", "Checking what was written"];
 
+const REFUSALS: Partial<Record<Scenario, Refusal>> = {
+  "earlier-build": { kind: "earlier-build" },
+  "unexpected-layout": { kind: "unexpected-layout", detail: "no FAT32 music volume in its partition table" },
+  unreadable: { kind: "unreadable", detail: "macOS didn't give read access" },
+};
+
 export type MockOptions = {
   /** How long after the app opens the pretend player arrives, as a real one would. */
   arriveMs?: number;
   /** How long each install or restore step takes. */
   stepMs?: number;
+  /** How long reading a supported player takes, password prompt included. */
+  readMs?: number;
 };
 
-export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs = 1100 }: MockOptions = {}): Backend {
+export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs = 1100, readMs = 1500 }: MockOptions = {}): Backend {
   let report: PlayerReport =
     scenario === "unknown"
       ? {
-          player: { id: "mock-kim", name: "Kim's iPod", model: "iPod photo", capacity: "60 GB", software: "1.2.1", rainbos: null },
+          player: { id: "mock-kim", name: "Kim's iPod", model: "iPod photo", capacity: "60 GB", software: "1.2.1", rainbos: null, rockbox: false },
           refusal: { kind: "unsupported-model" },
         }
       : {
@@ -79,10 +87,11 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
             name: "Michael's iPod",
             model: MODEL.name,
             capacity: "20 GB",
-            software: "3.1.1",
+            software: scenario === "earlier-build" ? "3.1" : "3.1.1",
             rainbos: scenario === "update" ? "0.3" : null,
+            rockbox: scenario === "rockbox",
           },
-          refusal: scenario === "rockbox" ? { kind: "rockbox" } : null,
+          refusal: REFUSALS[scenario] ?? null,
         };
   let installed = scenario === "update" ? ["album-artists"] : [];
   let unfinished = scenario === "interrupted";
@@ -91,8 +100,11 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
   let wrongOffered = false;
   const listeners = new Set<(r: PlayerReport | null) => void>();
   let attached = false;
+  // A supported player is reported while it is read, as the real one is.
+  let reading = report.refusal?.kind !== "unsupported-model";
 
-  const announce = () => listeners.forEach((l) => l(attached ? report : null));
+  const now = () => (attached ? (reading ? { ...report, refusal: null, reading: true } : report) : null);
+  const announce = () => listeners.forEach((l) => l(now()));
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   async function walk(steps: string[], onProgress: (p: Progress) => void) {
     for (let done = 0; done <= steps.length; done++) {
@@ -104,13 +116,18 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
   setTimeout(() => {
     attached = true;
     announce();
+    if (reading)
+      setTimeout(() => {
+        reading = false;
+        announce();
+      }, readMs);
   }, arriveMs);
 
   return {
     supportedModel: async () => MODEL,
     watchPlayer(onChange) {
       listeners.add(onChange);
-      onChange(attached ? report : null);
+      onChange(now());
       return () => listeners.delete(onChange);
     },
     async findStock() {

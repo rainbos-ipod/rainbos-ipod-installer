@@ -11,6 +11,12 @@ directory_version = 0x500b
 # SHA-256 of Apple's Firmware-4.3.1.1, the stock binary inside iPod_4.3.1.1.ipsw and iPod_10.3.1.1.ipsw.
 stock_sha256 = "5b5ce4e560ce03859a2ec30ca7f36ada01dd68e15ce0ca62b3bf847158378d58"
 
+# SHA-256 of the stock binary's two images, so a player can be judged before the person supplies that binary:
+# osos's data, which tells a player running Apple's software as Apple made it, and aupd's extent, leading block
+# included, which tells a player on the supported build wherever its directory places aupd.
+stock_osos_sha256 = "e6068744c2922845029591b54834b5447425701441daee1a7f11cfc5ba4bbd2a"
+stock_aupd_sha256 = "613708d647f05886b59aad9e653e1c3522ea5a8e255914c8203047b337188ac5"
+
 # The firmware area is this MBR entry of the player's disk.
 firmware_partition = 0
 

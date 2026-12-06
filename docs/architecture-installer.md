@@ -194,6 +194,23 @@ not relied on, because a freshly restored or rebuilt drive may not have it. No f
 any of this: the 4G mono's single build carries drivers for two PortalPlayer chips, so chip family predicts
 nothing useful, and no decision here keys on it.
 
+**How the app does it**, built in
+[ticket 0059](../issues/installer-app/0059-find-and-recognise-a-real-ipod.md). The app looks at the I/O Registry
+once a second for an iPod in disk mode, Apple's vendor id with a product id in the iPods' `0x12xx` range and a
+disk under it, so no one types a disk name. A player whose USB identity is not the model entry's is refused there,
+without opening its disk. For the supported model the app opens the whole disk read-only through `authopen`, which
+is the one password prompt, and reads the partition table and the firmware area. The partition table must hold the
+firmware area in the entry's MBR entry, and the FAT32 music volume is found wherever the table starts it, as long
+as it lies after the firmware area, rather than assumed at the stock offset. The firmware area is then judged
+against two hashes in the model entry, `stock_osos_sha256` and `stock_aupd_sha256`, so recognising a player needs
+no stock binary: the directory version and `aupd` decide the build, as above; an `osos` that is Apple's means no
+RainbOS; and Rockbox's loader is found as the command line finds it. The name comes from the iTunesDB's master
+playlist, which is the name Finder shows, with the volume label as the fallback; the version from `SysInfo`, or
+from the build the area proved when `SysInfo` is missing; the capacity from `diskutil`. The player's device id
+is given on first contact and kept in `devices.json` in the state directory, keyed by a hash of the USB serial
+number, never the number itself. Nothing in this path can write: the descriptor is read-only and the partition
+window the area is read through refuses writes.
+
 ## The write
 
 1. Read the player's whole firmware area into a file on the Mac. That read is also the backup.
@@ -334,6 +351,12 @@ A Rockbox chain loader in the area we are about to overwrite. We know exactly wh
 it costs, so the screen says so and asks, rather than refusing. v1 refuses to write until that consent is
 given, which is the position reached in
 [ticket 0008](../issues/initial-research/0008-rockbox-coexistence-on-disk-mode-models-what-the-loader-owns-and.md).
+
+The app asks on the Connect step, confirmed in
+[ticket 0059](../issues/installer-app/0059-find-and-recognise-a-real-ipod.md) over the prototype, which refused: the
+iPod's screen says Rockbox, the caption says what replacing the loader costs, and the person chooses Replace
+Rockbox's loader or Try another iPod. The install request carries `removeRockbox`, which is the command line's
+`--remove-rockbox`.
 
 ## Warnings only
 

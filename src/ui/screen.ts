@@ -2,7 +2,8 @@
 import type { Extension } from "../backend/seam";
 import { reviewSummary, type State } from "../flow/installer";
 
-export type Row = { label: string; highlight?: boolean; isNew?: boolean };
+/** A line on the iPod's screen; `plain` for a line that leads nowhere, which has no arrow. */
+export type Row = { label: string; highlight?: boolean; isNew?: boolean; plain?: boolean };
 export type Screen = { title: string; rows: Row[]; caption: string };
 
 const MAIN_MENU = ["Music", "Extras", "Settings", "Shuffle Songs"];
@@ -57,12 +58,12 @@ function refusalCaption(s: State): string {
   switch (r.kind) {
     case "unsupported-model":
       return `This ${s.player?.model ?? "iPod"} can't run RainbOS yet. It needs an iPod 4th generation with a black-and-white screen.`;
-    case "rockbox":
-      return "Rockbox is on this iPod. Remove it with Rockbox's installer, then plug in again.";
     case "earlier-build":
       return `This iPod has older Apple software. Update it to ${s.model?.build ?? "the latest version"} in Finder first, then plug it in again.`;
     case "unexpected-layout":
       return `This iPod's software isn't laid out the way we expect (${r.detail}), so we won't change it.`;
+    case "unreadable":
+      return `We couldn't read this iPod (${r.detail}). If Finder offers to restore it, choose Cancel. Then unplug it and plug it in again.`;
   }
 }
 
@@ -87,8 +88,20 @@ export function screenFor(s: State, peek: string | null): Screen {
   switch (s.phase) {
     case "waiting":
       return { title: "", rows: [], caption: "Plug in your iPod. If nothing happens, hold Menu + centre until the Apple logo, then centre + Play." };
+    case "reading":
+      return {
+        title: "About",
+        rows: s.player ? [s.player.name, s.player.capacity, `Version ${s.player.software}`].map((label) => ({ label, plain: true })) : [],
+        caption: "Reading your iPod's software. macOS asks for your password first. If Finder offers to restore the iPod, choose Cancel.",
+      };
     case "refused":
       return { title: "Not supported", rows: [], caption: refusalCaption(s) };
+    case "rockbox":
+      return {
+        title: "Rockbox",
+        rows: [],
+        caption: "Rockbox's loader is on this iPod. Installing RainbOS replaces it, so Rockbox won't start until you install its loader again. Your music stays.",
+      };
     case "interrupted":
       return s.restoring
         ? { title: "Do not disconnect", rows: [], caption: stepLabel(s) }
