@@ -6,18 +6,47 @@ export type Row = { label: string; highlight?: boolean; isNew?: boolean };
 export type Screen = { title: string; rows: Row[]; caption: string };
 
 const MAIN_MENU = ["Music", "Extras", "Settings", "Shuffle Songs"];
-const MUSIC_MENU = ["Playlists", "Artists", "Albums", "Songs", "Podcasts", "Genres"];
+// Apple's menus in 3.1.1, as docs/research/menus-strings-settings.md and settings-items.md read them.
+const MENUS: Record<string, string[]> = {
+  Music: ["Playlists", "Artists", "Albums", "Songs", "Podcasts", "Genres", "Composers", "Audiobooks"],
+  Settings: [
+    "About",
+    "Main Menu",
+    "Shuffle",
+    "Repeat",
+    "Backlight Timer",
+    "Audiobooks",
+    "EQ",
+    "Sound Check",
+    "Contrast",
+    "Clicker",
+    "Date & Time",
+    "Contacts",
+    "Language",
+    "Legal",
+    "Reset All Settings",
+  ],
+};
+/** How many menu rows the drawing's screen holds under the title. */
+export const SCREEN_ROWS = 6;
 
-/** Apple's Music menu with the menu items of the given extensions added, the peeked one highlighted. */
-export function musicMenu(extensions: Extension[], peek: string | null): Row[] {
-  const rows: Row[] = MUSIC_MENU.map((label) => ({ label }));
-  const added = extensions.filter((e) => e.menuItem?.menu === "Music");
+/** Apple's menu with the menu items of the given extensions added, the peeked one highlighted. */
+export function menu(name: string, extensions: Extension[], peek: string | null): Row[] {
+  const rows: Row[] = (MENUS[name] ?? []).map((label) => ({ label }));
+  const added = extensions.filter((e) => e.menuItem?.menu === name);
   for (const e of added) {
     const at = rows.findIndex((r) => r.label === e.menuItem!.after);
     rows.splice(at < 0 ? rows.length : at + 1, 0, { label: e.menuItem!.label, isNew: true });
   }
   const lit = added.find((e) => e.id === peek) ?? (peek ? undefined : added[0]);
   return rows.map((r) => (lit && r.label === lit.menuItem!.label ? { ...r, highlight: true } : r));
+}
+
+/** The rows that fit on the screen: the top of the menu, scrolled as the iPod scrolls to show the highlighted row. */
+export function onScreen(rows: Row[], fit = SCREEN_ROWS): Row[] {
+  const lit = rows.findIndex((r) => r.highlight);
+  const top = Math.max(0, lit - fit + 1);
+  return rows.slice(top, top + fit);
 }
 
 const list = (names: string[]) =>
@@ -75,12 +104,14 @@ export function screenFor(s: State, peek: string | null): Screen {
       const f = extensions.find((e) => e.id === peek);
       if (f && !f.ready) return { title: "Soon", rows: [], caption: `${f.name} isn't ready yet.` };
       const shown = f && !chosen.includes(f) ? [...chosen, f] : chosen;
+      // The menu the pointed-at feature adds to, or Music.
+      const title = f?.menuItem && MENUS[f.menuItem.menu] ? f.menuItem.menu : "Music";
       const caption = f
         ? `${f.description} (${f.where})`
         : s.phase === "confirm"
           ? reviewCaption(s)
           : "Point at a feature to see what it does and where it shows up.";
-      return { title: "Music", rows: musicMenu(shown, peek), caption };
+      return { title, rows: onScreen(menu(title, shown, peek)), caption };
     }
     case "installing":
       return { title: "Do not disconnect", rows: [], caption: stepLabel(s) };
@@ -89,6 +120,6 @@ export function screenFor(s: State, peek: string | null): Screen {
     case "done":
       return s.restored
         ? { title: "iPod", rows: MAIN_MENU.slice(0, 3).map((label) => ({ label })), caption: "Back as it was. Eject it in Finder and unplug it." }
-        : { title: "Music", rows: musicMenu(chosen, null), caption: "Done. Eject it in Finder and unplug it; it restarts with RainbOS." };
+        : { title: "Music", rows: onScreen(menu("Music", chosen, null)), caption: "Done. Eject it in Finder and unplug it; it restarts with RainbOS." };
   }
 }

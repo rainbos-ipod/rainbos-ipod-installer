@@ -298,6 +298,19 @@ file. When it does not match, the builder shows the bytes it found in the person
 is linked at a fixed address, so the builder refuses overlapping writes but does not yet allocate space between
 features. That waits for a second patch that writes into the image.
 
+**A release is a folder**, settled 2026-12-06 in
+[ticket 0061](../issues/installer-app/0061-list-features-from-a-real-release.md). `rainbos-4g`'s
+`tools/release.py` builds the core and every extension and writes `release.json` (format, version, and the core's
+card: "RainbOS" and one line for the person), `rainbos-core.json`, and in `extensions/` each container
+`<name>.rbx` beside its `extension.json`, saved as `<name>.json`. That manifest carries what the selection screen
+shows: `display_name`, `description`, `where` on the iPod, and optionally the `menu_item` it adds to Music or
+Settings (`menu`, `after`, `label`) for the preview to draw, `developer: true` to keep it off the screen, as hello
+is, and the `conflicts` it declares. [`release.rs`](../src-tauri/crates/installer-core/src/release.rs) reads it,
+checks each container's header against its manifest, and adds a conflict both ways for a declared one and for two
+containers that hook one site, which the core's loader would refuse. Writes an extension makes through
+`patch_word` at run time are not in the container, so only a declared conflict covers them. The app reads
+`RAINBOS_RELEASE`, or in a development build `../rainbos-4g/build/release`.
+
 Two things were left unanswered in ticket 0018 on purpose: how a downloaded patch set is verified before it is
 trusted, and where a patch set release comes from and how it is made.
 

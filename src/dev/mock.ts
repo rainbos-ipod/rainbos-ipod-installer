@@ -36,7 +36,14 @@ const RELEASE: Release = {
     { id: "quick-scroll", name: "Quick Scroll", description: "Spin fast through a long list and a big letter shows where you are.", where: "Every long list", ready: true },
     { id: "battery-percent", name: "Battery percentage", description: "Shows the charge as a number at the top of the screen.", where: "Top of the screen", ready: true },
     { id: "album-shuffle", name: "Album shuffle", description: "Shuffle whole albums, each played in order.", where: "Settings › Shuffle", ready: false },
-    { id: "crossfeed", name: "Crossfeed", description: "Softens hard-panned stereo on headphones.", where: "Settings › Crossfeed", ready: false },
+    {
+      id: "crossfeed",
+      name: "Crossfeed",
+      description: "Softens hard-panned stereo on headphones.",
+      where: "Settings › Crossfeed",
+      ready: true,
+      menuItem: { menu: "Settings", after: "Sound Check", label: "Crossfeed" },
+    },
     { id: "podcast-chapters", name: "Podcast chapters", description: "Chapter titles and episode notes for podcasts.", where: "Podcasts", ready: false },
   ],
 };

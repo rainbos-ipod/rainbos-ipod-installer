@@ -10,7 +10,8 @@ the seam had a shape. The 2026-11-27 revision dropped the family vocabulary alto
 
 A released patch set for one model: the core's patch definitions and the extensions, with a manifest naming the
 stock build they were written against. Produced by the firmware repository's build, read by the shell. Never
-contains Apple's firmware bytes. How a downloaded bundle is verified before it is trusted is still open.
+contains Apple's firmware bytes. How a downloaded bundle is verified before it is trusted is still open. Today a
+bundle is a release folder, which `rainbos-4g`'s `tools/release.py` writes and the app reads (ticket 0061).
 
 ## Core
 

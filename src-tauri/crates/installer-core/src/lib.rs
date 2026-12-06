@@ -9,5 +9,6 @@ pub mod intent;
 pub mod model;
 pub mod ops;
 pub mod patch;
+pub mod release;
 pub mod stock;
 pub mod usb;
