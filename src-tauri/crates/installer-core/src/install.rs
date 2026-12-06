@@ -34,6 +34,10 @@ pub struct Request<'a> {
     pub release: &'a Release,
     /// Every extension the player should have afterwards, by id.
     pub extensions: &'a [String],
+    /// Installed extensions the update copies again: newer in the release, or newer on the player when the person
+    /// chose the release's. An extension the player lacks, or whose version there is older, is copied anyway; any
+    /// other is left as it is.
+    pub update: &'a [String],
     /// The person agreed to replace Rockbox's loader.
     pub remove_rockbox: bool,
     /// The SHA-256 of the player's `osos` as read when it arrived, if it was read.
@@ -88,12 +92,23 @@ pub const UNCHANGED: &str = "Your iPod's software already has this RainbOS, so i
 pub const ADDING: &str = "Adding features to your iPod";
 pub const ART: &str = "Making album art";
 
-/// The steps `run` reports, in order.
-pub fn steps(model: &Model, req: &Request) -> Vec<&'static str> {
-    let mut s = if writes_firmware(model, req) { vec![SAVING, CHECKING_COPY, PREPARING, WRITING] } else { vec![UNCHANGED] };
-    s.push(ADDING);
+/// The steps `run` reports, in order. The step that copies extensions names those it updates.
+pub fn steps(model: &Model, req: &Request) -> Vec<String> {
+    let firmware: &[&str] = if writes_firmware(model, req) { &[SAVING, CHECKING_COPY, PREPARING, WRITING] } else { &[UNCHANGED] };
+    let mut s: Vec<String> = firmware.iter().map(|f| f.to_string()).collect();
+    let updated: Vec<&str> = req
+        .update
+        .iter()
+        .filter(|id| req.extensions.contains(id))
+        .filter_map(|id| req.release.extensions.iter().find(|e| &e.id == id).map(|e| e.name.as_str()))
+        .collect();
+    s.push(match updated.as_slice() {
+        [] => ADDING.to_string(),
+        [one] => format!("{ADDING} and updating {one}"),
+        [rest @ .., last] => format!("{ADDING} and updating {} and {last}", rest.join(", ")),
+    });
     if req.extensions.iter().any(|e| e == ALBUM_ART) {
-        s.push(ART);
+        s.push(ART.to_string());
     }
     s
 }
@@ -188,7 +203,7 @@ pub fn run(
     Ok(Installed { backup: Some(backup_path), osos_sha256, version: req.release.version.clone(), rockbox, art })
 }
 
-/// Sets `RainbOS/ext` to the chosen extensions, records the version and what the release offered, and makes the
+/// Sets `RainbOS/ext` to the chosen extensions, copying only those added or updated, records the version and what the release offered, and makes the
 /// album art when Album Art is chosen. Each extension's saved settings, the `.set` files beside `ext`, are kept,
 /// so an extension added back finds them. Reports steps from `done` on, and returns what the album art came to.
 /// Album art that can't be made leaves an earlier `covers.bin` whole, since it is replaced only by a rename.
@@ -201,7 +216,7 @@ fn add_features(
 ) -> Result<Option<Art>, String> {
     let features = |e: String| format!("RainbOS is on your iPod, but adding the features stopped: {e}. Install again to add them.");
     volume::sweep(volume).map_err(features)?;
-    volume::set_extensions(volume, chosen).map_err(features)?;
+    volume::set_extensions(volume, chosen, req.update).map_err(features)?;
     volume::put(volume, volume::VERSION_PATH, format!("{}\n", req.release.version).as_bytes()).map_err(features)?;
     let mut offered = volume::offered(volume);
     for e in &req.release.extensions {

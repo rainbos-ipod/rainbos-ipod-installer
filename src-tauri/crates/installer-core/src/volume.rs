@@ -5,6 +5,8 @@
 //! whole, so a pulled cable never leaves half a file under its real name. The loader loads only names ending in
 //! `.rbx`, so it never loads a temporary file. The next install deletes any left behind.
 
+use crate::release::{container_version, Version};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -69,12 +71,22 @@ fn extension_id(name: &str) -> Option<&str> {
     (ext.eq_ignore_ascii_case(".rbx") && !stem.is_empty()).then_some(stem)
 }
 
-/// Makes `RainbOS/ext` hold exactly `wanted`, each extension's id and its container: copies each in as
-/// `<id>.rbx`, then deletes any other extension there.
-pub fn set_extensions(volume: &Path, wanted: &[(&str, &Path)]) -> Result<(), String> {
+/// Makes `RainbOS/ext` hold exactly `wanted`, each extension's id and its container, and returns the ids it
+/// copied. It copies an extension in as `<id>.rbx` when the volume lacks it, when the volume's has an older version
+/// than the container (no version is older than any), or when `again` names it, as when the person chose the
+/// release's over a newer test build. Any other is left as it is, dates and all. Then it deletes any other extension
+/// there.
+pub fn set_extensions(volume: &Path, wanted: &[(&str, &Path)], again: &[String]) -> Result<Vec<String>, String> {
+    let mut copied = Vec::new();
     for (id, container) in wanted {
         let bytes = fs::read(container).map_err(|e| err(container, e))?;
-        put(volume, &format!("{EXT_DIR}/{id}.rbx"), &bytes)?;
+        let rel = format!("{EXT_DIR}/{id}.rbx");
+        let there = fs::read(volume.join(&rel)).ok();
+        let stale = there.is_none_or(|t| container_version(&t) < container_version(&bytes));
+        if stale || again.iter().any(|a| a == id) {
+            put(volume, &rel, &bytes)?;
+            copied.push(id.to_string());
+        }
     }
     let dir = volume.join(EXT_DIR);
     let mut entries: Vec<_> = match fs::read_dir(&dir) {
@@ -90,7 +102,17 @@ pub fn set_extensions(volume: &Path, wanted: &[(&str, &Path)]) -> Result<(), Str
             fs::remove_file(entry.path()).map_err(|e| err(&entry.path(), e))?;
         }
     }
-    Ok(())
+    Ok(copied)
+}
+
+/// The version of each extension in `RainbOS/ext`, as its file carries it: `None` for a file built before versions.
+pub fn versions(volume: &Path) -> Result<BTreeMap<String, Option<Version>>, String> {
+    let dir = volume.join(EXT_DIR);
+    let version = |id: &str| fs::read(dir.join(format!("{id}.rbx"))).ok().and_then(|b| container_version(&b));
+    Ok(extensions(volume)?.into_iter().map(|id| {
+        let v = version(&id);
+        (id, v)
+    }).collect())
 }
 
 /// The RainbOS version recorded on `volume`, if any.

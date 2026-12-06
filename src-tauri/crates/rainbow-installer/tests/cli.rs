@@ -229,7 +229,7 @@ fn restore_accepts_the_backup_the_apps_install_saved_in_the_store() {
     };
     let mut disk = FileDisk { area: dir.join("area.bin"), volume: dir.join("volume") };
     std::fs::write(&disk.area, &stock).unwrap();
-    let req = install::Request { player: "ipod-0a1b2c3d4e5f", stock: &stock, release: &release, extensions: &[], remove_rockbox: false, osos_on_player: None };
+    let req = install::Request { player: "ipod-0a1b2c3d4e5f", stock: &stock, release: &release, extensions: &[], update: &[], remove_rockbox: false, osos_on_player: None };
     let done = install::run(&mut disk, &model, &state, &req, &mut |_| {}).unwrap();
     let backup = done.backup.unwrap();
     assert!(backup.starts_with(state.join("backups/ipod-0a1b2c3d4e5f")));

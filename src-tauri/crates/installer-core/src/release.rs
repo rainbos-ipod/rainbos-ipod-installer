@@ -18,6 +18,48 @@ pub const FORMAT: u32 = 1;
 const MAGIC: &[u8; 4] = b"RBX1";
 const HEADER_BYTES: usize = 0x30;
 const HOOK_BYTES: usize = 36;
+/// The trailer after a container's image that carries its version, as `build_ext.py` writes it.
+const VERSION_MAGIC: &[u8; 4] = b"RBXV";
+
+/// An extension's version, `major.minor`, as its `extension.json` gives it and its container carries it. A container
+/// built before versions has none; as an `Option`, `None` sorts before any version, so it counts as older.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Version {
+    pub major: u16,
+    pub minor: u16,
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
+    }
+}
+
+impl std::str::FromStr for Version {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Version, String> {
+        let bad = || format!("{s:?} is not a version such as 1.0");
+        let (major, minor) = s.split_once('.').ok_or_else(bad)?;
+        let num = |n: &str| if n.bytes().all(|b| b.is_ascii_digit()) { n.parse::<u16>().map_err(|_| bad()) } else { Err(bad()) };
+        Ok(Version { major: num(major)?, minor: num(minor)? })
+    }
+}
+
+/// The version a container's bytes carry in their trailer, or `None` when they carry none, as a container built
+/// before versions, or aren't a container at all.
+pub fn container_version(b: &[u8]) -> Option<Version> {
+    if b.len() < HEADER_BYTES || &b[..4] != MAGIC {
+        return None;
+    }
+    let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let at = (word(0x14).checked_mul(HOOK_BYTES)?)
+        .checked_add(word(0x18).checked_mul(4)?)?
+        .checked_add(word(0x08))?
+        .checked_add(HEADER_BYTES)?;
+    let trailer = b.get(at..at.checked_add(8)?)?;
+    let half = |at: usize| u16::from_le_bytes([trailer[at], trailer[at + 1]]);
+    (&trailer[..4] == VERSION_MAGIC).then(|| Version { major: half(4), minor: half(6) })
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Card {
@@ -54,6 +96,8 @@ pub struct Extension {
     pub conflicts: Vec<String>,
     pub sites: Vec<Site>,
     pub container: PathBuf,
+    /// The version its container carries.
+    pub version: Option<Version>,
 }
 
 #[derive(Debug, Clone)]
@@ -95,6 +139,7 @@ struct Manifest {
     developer: bool,
     #[serde(default)]
     conflicts: Vec<String>,
+    version: Option<String>,
 }
 
 fn err(path: &Path, what: impl fmt::Display) -> ReleaseError {
@@ -105,8 +150,8 @@ fn read_text(path: &Path) -> Result<String, ReleaseError> {
     fs::read_to_string(path).map_err(|e| err(path, e))
 }
 
-/// The container's name and hook sites, from its header.
-fn container(path: &Path) -> Result<(String, Vec<Site>), ReleaseError> {
+/// The container's name and hook sites, from its header, and its version.
+fn container(path: &Path) -> Result<(String, Vec<Site>, Option<Version>), ReleaseError> {
     let b = fs::read(path).map_err(|e| err(path, e))?;
     let bad = || err(path, "not an extension container");
     if b.len() < HEADER_BYTES || &b[..4] != MAGIC {
@@ -124,7 +169,7 @@ fn container(path: &Path) -> Result<(String, Vec<Site>), ReleaseError> {
             Site { name: text(&b[at..at + 24]), address: word(at + 24) }
         })
         .collect();
-    Ok((text(&b[0x1c..0x30]), sites))
+    Ok((text(&b[0x1c..0x30]), sites, container_version(&b)))
 }
 
 /// Reads the release in `dir`.
@@ -165,9 +210,14 @@ pub fn read(dir: &Path) -> Result<Release, ReleaseError> {
         }
         let m: Manifest = serde_json::from_str(&read_text(&json_path)?)
             .map_err(|e| err(&json_path, format!("not an extension.json the installer can show: {e}")))?;
-        let (name, sites) = container(&rbx_path)?;
+        let (name, sites, version) = container(&rbx_path)?;
         if name != m.name || name != stem {
             return Err(err(&rbx_path, format!("holds the extension {name:?}, not {stem:?}")));
+        }
+        let declared = m.version.as_deref().map(str::parse::<Version>).transpose().map_err(|e| err(&json_path, e))?;
+        if declared != version {
+            let show = |v: Option<Version>| v.map_or("no version".to_string(), |v| format!("version {v}"));
+            return Err(err(&rbx_path, format!("holds {}, but {stem}.json gives {}", show(version), show(declared))));
         }
         if m.developer {
             continue;
@@ -182,6 +232,7 @@ pub fn read(dir: &Path) -> Result<Release, ReleaseError> {
                 conflicts: Vec::new(),
                 sites,
                 container: rbx_path,
+                version,
             },
             m.conflicts,
         ));

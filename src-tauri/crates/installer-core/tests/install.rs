@@ -5,7 +5,7 @@ use firmware_format::{byte_sum, parse, synthetic};
 use installer_core::install::{self, Disk, Request};
 use installer_core::recover;
 use installer_core::model::Model;
-use installer_core::release::{self, Release};
+use installer_core::release::{self, container_version, Release, Version};
 use installer_core::stock::sha256_hex;
 use installer_core::{backup, volume};
 use injector::{BlockDevice, FileDevice};
@@ -47,6 +47,28 @@ fn rbx(name: &str) -> Vec<u8> {
     b.extend(field);
     b.extend(name.bytes());
     b
+}
+
+/// A container naming `name` with a 4-byte image and the trailer carrying `version`, as `build_ext.py` writes it.
+fn rbx_at(name: &str, (major, minor): (u16, u16)) -> Vec<u8> {
+    let mut b = rbx(name);
+    b.truncate(0x34);
+    b.extend(b"RBXV");
+    b.extend(major.to_le_bytes());
+    b.extend(minor.to_le_bytes());
+    b
+}
+
+/// The release `versioned` makes, with Album Artists and Album Art at the given versions.
+fn with_versions(dir: &Path, version: &str, artists: (u16, u16), art: (u16, u16)) -> Release {
+    versioned(dir, version, 0x1000, "c0ffee00");
+    let folder = dir.join(format!("release-{version}"));
+    for (id, (major, minor)) in [("album-artists", artists), ("album-art", art)] {
+        let manifest = format!(r#"{{"name": "{id}", "version": "{major}.{minor}", "display_name": "{id}", "description": "A feature.", "where": "Music"}}"#);
+        fs::write(folder.join(format!("extensions/{id}.json")), manifest).unwrap();
+        fs::write(folder.join(format!("extensions/{id}.rbx")), rbx_at(id, (major, minor))).unwrap();
+    }
+    release::read(&folder).unwrap()
 }
 
 /// A release whose core appends `core_bytes` at osos offset `at`, with Album Artists and Album Art.
@@ -139,7 +161,7 @@ impl BlockDevice for Pulled {
 }
 
 fn request<'a>(release: &'a Release, stock: &'a [u8], extensions: &'a [String], remove_rockbox: bool) -> Request<'a> {
-    Request { player: PLAYER, stock, release, extensions, remove_rockbox, osos_on_player: None }
+    Request { player: PLAYER, stock, release, extensions, update: &[], remove_rockbox, osos_on_player: None }
 }
 
 fn ids(list: &[&str]) -> Vec<String> {
@@ -526,4 +548,61 @@ fn recovers_a_real_install_stopped_part_way_on_a_copy_of_a_captured_area() {
     assert_eq!(fs::read(&disk.area).unwrap(), captured);
     assert_eq!(done.firmware.map(|f| f.rockbox), Ok(true));
     assert!(recover::unfinished(&state, PLAYER).is_none());
+}
+
+fn modified(path: &Path) -> std::time::SystemTime {
+    fs::metadata(path).unwrap().modified().unwrap()
+}
+
+#[test]
+fn an_update_copies_only_added_and_updated_extensions_and_leaves_the_rest_as_they_are() {
+    let dir = folder("versions");
+    let (stock, state) = (synthetic::stock(), dir.join("state"));
+    let first = with_versions(&dir, "0.2", (1, 0), (1, 0));
+    let mut disk = FakeDisk::new(&dir, &stock);
+    let both = ids(&["album-artists", "album-art"]);
+    install::run(&mut disk, &model(), &state, &request(&first, &stock, &both, false), &mut |_| {}).unwrap();
+    let area = fs::read(&disk.area).unwrap();
+    let ext = disk.volume.join("RainbOS/ext");
+    let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    for id in &both {
+        fs::File::options().write(true).open(ext.join(format!("{id}.rbx"))).unwrap().set_modified(long_ago).unwrap();
+    }
+
+    disk.opened = false;
+    let fixed = with_versions(&dir, "0.3", (1, 1), (1, 0));
+    let update = ids(&["album-artists"]);
+    let osos = osos_sha(&area);
+    let req = Request { osos_on_player: Some(&osos), update: &update, ..request(&fixed, &stock, &both, false) };
+    assert_eq!(
+        install::steps(&model(), &req),
+        [install::UNCHANGED, "Adding features to your iPod and updating album-artists", install::ART]
+    );
+    install::run(&mut disk, &model(), &state, &req, &mut |_| {}).unwrap();
+
+    assert!(!disk.opened, "the firmware area was opened");
+    assert_eq!(fs::read(ext.join("album-artists.rbx")).unwrap(), rbx_at("album-artists", (1, 1)));
+    assert_ne!(modified(&ext.join("album-artists.rbx")), long_ago);
+    assert_eq!(modified(&ext.join("album-art.rbx")), long_ago, "the unchanged extension was copied again");
+}
+
+#[test]
+fn copies_over_a_file_with_no_version_and_keeps_a_newer_one_unless_asked() {
+    let dir = folder("older-and-newer");
+    let rel = with_versions(&dir, "0.2", (1, 0), (1, 0));
+    let volume = dir.join("volume");
+    let ext = volume.join("RainbOS/ext");
+    fs::create_dir_all(&ext).unwrap();
+    // Album Artists from before versions, and a developer's newer test build of Album Art.
+    fs::write(ext.join("album-artists.rbx"), rbx("album-artists")).unwrap();
+    fs::write(ext.join("album-art.rbx"), rbx_at("album-art", (1, 2))).unwrap();
+    let v = |major, minor| Some(Version { major, minor });
+    let on = volume::versions(&volume).unwrap();
+    assert_eq!(on.into_iter().collect::<Vec<_>>(), [("album-art".into(), v(1, 2)), ("album-artists".into(), None)]);
+
+    let wanted: Vec<(&str, &Path)> = rel.extensions.iter().map(|e| (e.id.as_str(), e.container.as_path())).collect();
+    assert_eq!(volume::set_extensions(&volume, &wanted, &[]).unwrap(), ["album-artists"]);
+    assert_eq!(container_version(&fs::read(ext.join("album-art.rbx")).unwrap()), v(1, 2));
+    assert_eq!(volume::set_extensions(&volume, &wanted, &ids(&["album-art"])).unwrap(), ["album-art"]);
+    assert!(volume::versions(&volume).unwrap().values().all(|&x| x == v(1, 0)));
 }

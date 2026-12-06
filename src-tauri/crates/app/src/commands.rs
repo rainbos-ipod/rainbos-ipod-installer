@@ -166,6 +166,9 @@ pub struct Extension {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub menu_item: Option<MenuItem>,
     pub conflicts: Vec<String>,
+    /// The version its container carries; none for one built before versions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -192,6 +195,7 @@ impl From<Release> for ReleaseView {
                     ready: true,
                     menu_item: e.menu_item.map(|m| MenuItem { menu: m.menu, after: m.after, label: m.label }),
                     conflicts: e.conflicts,
+                    version: e.version.map(|v| v.to_string()),
                 })
                 .collect(),
         }
@@ -231,6 +235,9 @@ pub struct InstallRequest {
     pub player_id: String,
     pub stock_path: String,
     pub extensions: Vec<String>,
+    /// Installed extensions to copy again from the release; see `install::Request::update`.
+    #[serde(default)]
+    pub update: Vec<String>,
     pub remove_rockbox: bool,
 }
 
@@ -329,6 +336,7 @@ pub async fn core_is_current(player_id: String, stock_path: String, watchers: St
         stock: &stock,
         release: &release,
         extensions: &[],
+        update: &[],
         remove_rockbox: false,
         osos_on_player: osos_on_player(&report),
     };
@@ -371,10 +379,11 @@ fn install_now(
         stock: &stock,
         release: &release,
         extensions: &request.extensions,
+        update: &request.update,
         remove_rockbox: request.remove_rockbox,
         osos_on_player: osos_on_player(&report),
     };
-    let steps: Vec<String> = install::steps(&model, &req).into_iter().map(String::from).collect();
+    let steps = install::steps(&model, &req);
     let mut last_count: Option<std::time::Instant> = None;
     let mut progress = |p: install::Progress| {
         if let Some((read, of)) = p.count {
@@ -472,6 +481,7 @@ mod tests {
             conflicts: conflicts.iter().map(|c| c.to_string()).collect(),
             sites: vec![],
             container: PathBuf::from("album-artists.rbx"),
+            version: None,
         }
     }
 
@@ -488,7 +498,10 @@ mod tests {
                     Some(MenuItem { menu: "Music".into(), after: "Artists".into(), label: "Album Artists".into() }),
                     &[],
                 ),
-                extension("quick-scroll", "Quick Scroll", None, &["long-names"]),
+                Extension {
+                    version: Some(installer_core::release::Version { major: 1, minor: 2 }),
+                    ..extension("quick-scroll", "Quick Scroll", None, &["long-names"])
+                },
             ],
         };
         let shown = serde_json::to_value(ReleaseView::from(release)).unwrap();
@@ -502,7 +515,7 @@ mod tests {
                      "where": "Music › Album Artists", "ready": true,
                      "menuItem": {"menu": "Music", "after": "Artists", "label": "Album Artists"}, "conflicts": []},
                     {"id": "quick-scroll", "name": "Quick Scroll", "description": "Does a thing.",
-                     "where": "Music › Album Artists", "ready": true, "conflicts": ["long-names"]},
+                     "where": "Music › Album Artists", "ready": true, "conflicts": ["long-names"], "version": "1.2"},
                 ],
             })
         );
@@ -513,6 +526,7 @@ mod tests {
         let Some(dir) = std::env::var_os("RAINBOS_RELEASE") else { return };
         let shown = release::read(Path::new(&dir)).map(ReleaseView::from).unwrap();
         assert!(shown.extensions.iter().all(|e| e.id != "hello"));
+        assert!(shown.extensions.iter().all(|e| e.version.is_some()), "every extension carries its version");
         let artists = shown.extensions.iter().find(|e| e.id == "album-artists").expect("Album Artists is listed");
         assert_eq!(artists.name, "Album Artists");
         assert!(!artists.description.is_empty());
@@ -523,9 +537,10 @@ mod tests {
     fn an_install_speaks_the_seams_shapes_and_reports_the_player_with_rainbos() {
         let request: InstallRequest = serde_json::from_value(json!({
             "playerId": "ipod-0a1b", "stockPath": "/Users/k/Downloads/iPod_4.3.1.1.ipsw",
-            "extensions": ["album-artists"], "removeRockbox": true,
+            "extensions": ["album-artists"], "update": ["album-artists"], "removeRockbox": true,
         }))
         .unwrap();
+        assert_eq!(request.update, ["album-artists"]);
         assert_eq!((request.player_id.as_str(), request.extensions.len(), request.remove_rockbox), ("ipod-0a1b", 1, true));
         assert_eq!(serde_json::to_value(Outcome::from(Ok(()))).unwrap(), json!({"ok": true}));
         assert_eq!(serde_json::to_value(Outcome::from::<()>(Err("Stopped.".into()))).unwrap(), json!({"ok": false, "message": "Stopped."}));

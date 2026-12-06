@@ -1,7 +1,7 @@
 //! Reading a release folder as `rainbos-4g`'s `tools/release.py` writes it. The containers here are made up:
 //! a header and hooks with no Apple instruction in them.
 
-use installer_core::release::{self, MenuItem};
+use installer_core::release::{self, MenuItem, Version};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -163,4 +163,38 @@ fn refuses_a_folder_that_is_not_a_release() {
     fs::write(dir.join("rainbos-core.json"), "{}").unwrap();
     let e = release::read(&dir).unwrap_err().to_string();
     assert!(e.contains("rainbos-core.json"), "{e}");
+}
+
+/// A container with the version trailer `build_ext.py` adds after the image.
+fn versioned(name: &str, version: (u16, u16)) -> Vec<u8> {
+    let mut b = rbx(name, &[("site", 0x1000)]);
+    b.extend(b"RBXV");
+    b.extend(version.0.to_le_bytes());
+    b.extend(version.1.to_le_bytes());
+    b
+}
+
+#[test]
+fn reads_each_extensions_version_from_its_container_and_none_from_one_built_before_versions() {
+    let dir = folder("versions");
+    fs::write(dir.join("extensions/a.json"), plain("a", "A", r#", "version": "1.10""#)).unwrap();
+    fs::write(dir.join("extensions/a.rbx"), versioned("a", (1, 10))).unwrap();
+    add(&dir, "b", &plain("b", "B", ""), &[]);
+    let r = release::read(&dir).unwrap();
+    let a = Version { major: 1, minor: 10 };
+    assert_eq!(r.extensions.iter().map(|e| e.version).collect::<Vec<_>>(), [Some(a), None]);
+    assert_eq!(a.to_string(), "1.10");
+    // None is older than any version, and versions compare as numbers.
+    assert!(None < Some(Version { major: 0, minor: 0 }) && Some(Version { major: 1, minor: 9 }) < Some(a));
+    assert_eq!(release::container_version(&rbx("b", &[])), None);
+    assert_eq!(release::container_version(b"RBX1"), None);
+}
+
+#[test]
+fn refuses_a_container_whose_version_is_not_its_manifests() {
+    let dir = folder("version-differs");
+    fs::write(dir.join("extensions/a.json"), plain("a", "A", r#", "version": "1.1""#)).unwrap();
+    fs::write(dir.join("extensions/a.rbx"), versioned("a", (1, 0))).unwrap();
+    let e = release::read(&dir).unwrap_err().to_string();
+    assert!(e.contains("a.rbx") && e.contains("holds version 1.0, but a.json gives version 1.1"), "{e}");
 }

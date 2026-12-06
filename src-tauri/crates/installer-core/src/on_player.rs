@@ -5,6 +5,7 @@
 
 use crate::volume;
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -19,6 +20,8 @@ const CRASHES_SHOWN: usize = 3;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct OnPlayer {
     pub extensions: Vec<String>,
+    /// Each installed extension's version, as its file carries it, or `None` for one built before versions.
+    pub versions: BTreeMap<String, Option<String>>,
     pub offered: Vec<String>,
     pub notes: Vec<Note>,
     pub crashes: Vec<Crash>,
@@ -57,7 +60,9 @@ pub struct Crash {
 pub fn read(volume: &Path) -> Result<OnPlayer, String> {
     let extensions = volume::extensions(volume)?;
     let text = |rel: &str| fs::read_to_string(volume.join(rel)).unwrap_or_default();
+    let versions = volume::versions(volume)?.into_iter().map(|(id, v)| (id, v.map(|v| v.to_string()))).collect();
     Ok(OnPlayer {
+        versions,
         notes: notes(&text(LOAD_PATH), &text(HEAP_PATH), &extensions),
         offered: volume::offered(volume),
         crashes: crashes(volume),
@@ -197,6 +202,7 @@ mod tests {
 
         let read = read(&v).unwrap();
         assert_eq!(read.extensions, ids(&["album-artists"]));
+        assert_eq!(read.versions, BTreeMap::from([("album-artists".to_string(), None)]));
         assert_eq!(read.offered, ids(&["album-artists", "gapless"]));
         assert_eq!(read.notes.len(), 1);
         assert_eq!(read.notes[0].id, None, "gapless isn't installed");
