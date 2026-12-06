@@ -109,7 +109,10 @@ export interface Backend {
   readRelease(): Promise<Release>;
   /** The extensions already on the player. Ticket 0064. */
   readInstalled(playerId: string): Promise<string[]>;
-  /** Backs up, builds, writes and copies the extensions, asking for write access first. Ticket 0062. */
+  /**
+   * Backs up, builds, writes and copies the extensions, asking for write access first. Ticket 0062. Before it
+   * resolves ok, `watchPlayer` reports the player again with RainbOS at the release's version.
+   */
   install(request: InstallRequest, onProgress: (p: Progress) => void): Promise<Outcome>;
   /** The intent record's unfinished install for this player, or null. Ticket 0063. */
   findUnfinished(playerId: string): Promise<Unfinished | null>;

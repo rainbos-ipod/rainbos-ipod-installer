@@ -252,6 +252,24 @@ therefore changes 50,688 bytes: the Rockbox loader's end of `osos` and the direc
 `0x367800`. Both layouts and the move between them were tested on the player the same day: Apple's layout and the
 moved one boot, and the running firmware wrote nothing after `aupd` in either.
 
+**How the app does it**, built in [ticket 0062](../issues/installer-app/0062-install-for-real.md). Install on the
+review step runs `installer-core`'s `install::run`, which the command line's own pieces make up: it opens the
+firmware area for writing, the one write prompt, after unmounting the disk; saves the backup in the backup store,
+`backups/<device id>/<time>.bin` in the state directory, read twice and read back after saving, then loads it again
+to check its hash; builds from Apple's file, the backup and the release's core; and writes with the intent record
+set and rereads. Then it closes the disk, mounts the music volume again and writes RainbOS's files. A build that
+doesn't fit or a refused write stops before the first byte lands and says why; a write that stops part way leaves
+the intent record for the restore. The intent record's target is the player's device id. The command line's
+`restore --backup` accepts a backup from the store as it is.
+
+**RainbOS's files on the music volume.** Everything RainbOS writes there is under `RainbOS/`: the extensions in
+`RainbOS/ext/`, `RainbOS/version.txt` with the release's version, and `RainbOS/art/covers.bin` when Album Art is
+chosen. Each file is written as its real name with `.tmp` added, synced, and renamed into place, so a pulled cable
+never leaves half a file under its real name; the loader loads only names ending in `.rbx`, so it never loads a
+temporary file. Each install first deletes any `.tmp` file under `RainbOS/`, then copies the chosen extensions and
+deletes any other `.rbx` in `RainbOS/ext/`, so the folder holds exactly what was chosen. This follows RepriseOS
+v0.5.0, which cleans up abandoned uploads on the next transfer and keeps its firmware files in one folder.
+
 ## Where patches come from, and what the user is shown
 
 Rules from [ticket 0018](../issues/initial-research/0018-bundle-format-and-trust-what-a-package-carries-when-the-image-is.md).
@@ -383,8 +401,9 @@ Apple's restore through iTunes or Finder is the last resort. It wipes the disk a
 The confirmation screen says both before the first write. The product owner's position is that nobody patches
 firmware on this without holding their music somewhere else.
 
-The installer does not track which RainbOS version is installed, on the player or on the Mac, and support for
-people asking for help is not part of this initiative.
+The installer records the release version it installed in `RainbOS/version.txt` on the music volume, and the
+watcher reports it for a player whose `osos` is not Apple's. Support for people asking for help is not part of
+this initiative.
 
 ## The injector
 
@@ -421,10 +440,6 @@ the injector.
 - Whether Finder's "needs to be restored" dialog is what blocks disk reads on a 4G in disk mode. One read failed
   while it was likely open and the retry worked after it was dismissed; test it with the dialog left open on
   purpose. See [write and recovery](research/write-and-recovery-path.md#measured-on-the-development-player-2026-12-03).
-- The backup store. The command line from ticket 0032 takes explicit paths, with each backup's SHA-256 in a sidecar.
-  Its one intent record is already in the store's place, `~/Library/Application Support/Rainbow iPod Installer/`,
-  and while it exists the command line refuses every backup and write and allows only a restore. The store under `~/Library/Application Support/`, keyed by a generated device id,
-  waits for the app, along with how a returning player is recognised without its serial number.
 - Whether disk mode still answers with a missing or bad directory, which the restore promise rests on.
 - How a downloaded patch set is verified, and where a patch set release comes from, both left open in 0018.
 - Whether `aupd` moves, which now depends only on how large the core grows, since extensions live in the heap
