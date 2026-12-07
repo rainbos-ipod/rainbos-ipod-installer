@@ -11,14 +11,23 @@ image offset. Confidence is **M** (measured in the emulator), **V** (verified by
 
 ## Answer
 
-**3.1.1 has iTunes 4.9's podcast support but shows nothing beyond titles.** Music > Podcasts lists shows, a show
-lists its episodes by title, and an episode plays alone ("1 of 1") on the ordinary Now Playing screen (M). An AAC
-episode's chapter track gives tick marks on the progress bar and Next and Previous by chapter, as for audiobooks
-(M). Chapter names, descriptions and subtitles appear on no screen (M), and the image holds no English "Chapter",
-"Description" or "Episode" string (V).
+> **Corrected by ticket 0140.** The first version of this file said that 3.1.1 shows no chapter names and no
+> descriptions. That was wrong: the test library lacked the podcast flag iTunes writes at `mhit +0xa7`. With it,
+> stock 3.1.1 plays an episode on a podcast Now Playing whose first Select shows the current chapter's title above
+> the bar and whose second shows the show notes, as the player does
+> ([below](#the-podcast-now-playing-ticket-0140)). Claims below that rested on the old test library are corrected
+> in place.
 
-**Two things in the database cost memory and show nothing.** The importer keeps every description (kind 14) whole
-in the heap and every chapter list from the database (kind 17) with its names, and no screen reads either (M). The
+**3.1.1 has iTunes 4.9's podcast support, with chapter titles and show notes on Now Playing.** Music > Podcasts
+lists shows, a show lists its episodes by title, and an episode plays alone ("1 of 1") (M). An episode whose `mhit
++0xa7` is 1, as iTunes writes on every episode, plays on the podcast Now Playing: title, show and release date; the
+first Select shows the bar in chapter segments with the current chapter's title just above it, and the second the
+show notes: title, release date, length and description (M, ticket 0140). Without the flag the same episode plays
+on the song Now Playing and shows neither. An AAC episode's chapter track gives tick marks and Next and Previous by
+chapter, as for audiobooks (M), but no title (M). Subtitles appear on no screen.
+
+**What the database holds for them.** The importer keeps every description (kind 14) whole in the heap and every
+chapter list from the database (kind 17) with its names, and the podcast Now Playing reads both (M, ticket 0140). The
 database on the development player carries 40 episodes with 87,854 bytes of descriptions, the longest 8,648 bytes,
 and three chapter lists of 8 or 9 named chapters (V, from the copy in `~/ipod-research/4g-mono/0037/db`).
 
@@ -43,7 +52,8 @@ also gives back the heap the descriptions take.
 In rainbow-emu, a testlib library rewritten with a type 3 section holding two shows and three episodes shows Music >
 Podcasts > "Rainbow Cast", "Second Show"; "Rainbow Cast" > "Episode with chapters", "Episode two"; and Now Playing
 with "1 of 1", the title, artist and album, and no other row (M). Select cycles Now Playing through the scrubber
-and the rating, as for songs.
+and the rating, as for songs. (Corrected by 0140: that library had no podcast flag at `mhit +0xa7`; with it the
+episode plays on the podcast Now Playing.)
 
 ### Track strings
 
@@ -60,17 +70,17 @@ The `mhod` switch at `0xb6c14` keeps kinds 1 to 10, 12, 13, 14 and 17 and skips 
 | 200 to 204 | ZenPod's own | skipped |
 
 **Descriptions (M).** A 607-character description was stored whole, not cut at 255, in a pool that packs every
-track's description; a 518-character longer description cost 1,592 bytes more heap at 12 s. A read watchpoint on
-the track's `+0x54` handle and on the stored string saw no read while browsing Podcasts, playing the episode and
-cycling Now Playing. So the device's 88 KB of descriptions cost roughly 90 to 130 KB of heap at every boot (I, from
-that ratio) and are never shown.
+track's description; a 518-character longer description cost 1,592 bytes more heap at 12 s. So the device's 88 KB
+of descriptions cost roughly 90 to 130 KB of heap at every boot (I, from that ratio). A read watchpoint on the
+track's `+0x54` handle saw no read while cycling the song Now Playing; the podcast Now Playing's show notes show
+them (corrected by 0140).
 
 **Chapters from the database (M).** Kind 17 is a `sean` atom of `chap` atoms (start in ms, then a `name` atom
 with a UTF-16BE title) and a `hedr` (V, decoded from the device's three). On a 10-minute MP3 episode with five
 database chapters, Now Playing drew the four ticks at 2, 4, 6 and 8 minutes, but Next and Previous did not move by
 chapter: Next at 0:02 and 0:04 left it playing on, and Previous twice left the episode (M). Ticket 0135 found the cause in the test library: its `hedr` said the chapters had no names, and
 with iTunes' `hedr` Next and Previous do move by chapter ([below](#the-database-chapter-object-ticket-0135)). The names, "DB chapter
-2" and so on, were in RAM after the import (M) and on no screen.
+2" and so on, were in RAM after the import (M); the podcast Now Playing shows them (corrected by 0140).
 
 ### Chapters from the file
 
@@ -88,8 +98,8 @@ codes can hide in compare chains).
 - **The database.** Podcasts arrived with iTunes 4.9 (June 2005), and so did the type 3 section and the `mhyp` and
   `mhip` podcast fields above. iTunes writes per episode: kind 14 (description, often long HTML-free text), 15 and
   16 (URLs), 18 (subtitle, a short summary), 9 (category), 8 (comment), and on `mhit` the flags at `+0xa5` (skip when
-  shuffling) and `+0xa6` (remember position) and a media type of 4 at `+0xd0`, which 3.1.1 does not read (testlib's
-  notes). Kind 17 chapter lists are what iTunes writes for chaptered episodes and books; whether iTunes 4.9 did, or
+  shuffling), `+0xa6` (remember position) and `+0xa7` (podcast, which 3.1.1 reads, ticket 0140), the release date at
+  `+0x8c`, and a media type of 4 at `+0xd0`, which 3.1.1 does not read. Kind 17 chapter lists are what iTunes writes for chaptered episodes and books; whether iTunes 4.9 did, or
   only later versions, is not settled (G). The development player's database, from ZenPod, has kinds 14, 15, 16
   and 18 on all 40 episodes, 9 on 40, 8 on 33, and 17 on three (V).
 - **AAC files.** Enhanced podcasts are AAC with a chapter `text` track (titles, and optionally URLs and pictures in
@@ -120,8 +130,8 @@ Using the list mechanism from [ticket 0045](apple-list-screens.md#proposal) and 
   (`0xb6e34`) could record only the `mhod`'s file offset in the `iTunesDB` (4 bytes a track, or a small table) and
   skip the string, giving back the 90 KB or more the device's descriptions take, and the Description list would read
   the text from the database file when opened. The same hook on the default path (`0xb6ec4`) could note kind 18.
-- **Now Playing.** Showing the current chapter's name on Now Playing is not a list; it needs a Now Playing hook,
-  like the core's Up Next row. It is the most visible gain and the hardest.
+- **Now Playing.** Stock 3.1.1 already shows the current chapter's name and the show notes on the podcast Now Playing
+  for a database list (ticket 0140), so nothing is needed there.
 
 Nothing here needs the host: the data is in the database and files the sync tool already writes.
 
@@ -170,6 +180,36 @@ not iTunes' `0, 1`. With `0, 1`, stock 3.1.1 moves by database chapter on the MP
 answers every name with 0 units. The names are the `text` samples of the chapter track in the file. 3.1.1 also has
 script natives over these calls, unused by any stock screen: `0x6bb00` the current chapter, `0x6bb34` its name,
 `0x6bba8` a start and `0x6bc30` the count.
+
+## The podcast Now Playing (ticket 0140)
+
+Read by disassembly and measured in rainbow-emu on 2026-12-07, with `rainbos-4g/research/0140-podcasts`.
+
+**What iTunes writes that testlib did not (V).** Every one of the 40 episodes in the development player's database
+(the 0037 copy and `~/ipod-research/4g-mono/db-backups/iTunesDB-20261207-141107`) has, within the `0xf4` bytes of
+`mhit` the importer reads: `+0xa4` to `+0xa7` all 1, the release date at `+0x8c`, `+0xb2` 2, and media type 4 at
+`+0xd0`. testlib wrote `+0xa5`, `+0xa6` and `+0xd0` only. Its kind 17 lists already had iTunes' layout. The
+`mhit` header there is `0x270` bytes; the importer reads `0xf4` and skips the rest (`0xb6b1c`).
+
+**The importer (V).** With the header in a buffer at `sp + 0x424`, it copies `mhit +0xa7` to track `+0xa6` bit 0
+(`0xb6a50` to `0xb6a64`), `+0xa5` to bit 1 and `+0xa6` to bit 2, and the release date `+0x8c` to track `+0xac`
+(`0xb6ad8`). `+0xa4` and `+0xb2` are not copied.
+
+**The test (V, M).** When a track starts, `0xe0e5c` calls `0x922b4(list, index)`, which takes the track of the
+playing list's item and returns its `+0xa6` bit 0 (`0x92310`), and stores the answer at `+0x999` of Now Playing's
+object (`0xe0e60`). At `0xe0e7c` it tests that byte and builds Now Playing from view `0x3313` when it is set and
+`0x3312`, the song Now Playing, when it is clear. A read watchpoint on the episodes' track `+0xa6` saw reads only
+at the start of playback (`0x92314`, and `0xe1e30` and `0xe1e44` for bits 1 and 2), none at either Select (M).
+`0x4cff0` reads the same bit for the playing track, through `[[object] + 4] + 0x2a8`, and was not called then.
+
+**What shows (M).** On testlib's "Long Description" (`--podcasts`, 600 s, a kind 17 list of four), the podcast Now
+Playing shows "1 of 1", the title, the show, the release date "1/01/26", and the bar in four segments; the first
+Select shows "Opening" just above the bar; the second the show notes: the title, the release date, the length
+"10:00" and the description as written, HTML tags and all, with a scroll bar. Setting only `+0xa7` on 0135's disk
+gave the same on the MP3 "Database chapters" ("Intro" above the bar). The release date line is blank when `+0x8c`
+is 0. On an AAC episode with a chapter track and no kind 17 list, the segments show and the title line is empty,
+as `0xdc848` answers every name with 0 units. iTunes writes kind 17 for chaptered `.m4a` episodes: all three of the
+device's lists are on `.m4a` files.
 
 ## Not settled
 
