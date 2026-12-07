@@ -109,7 +109,7 @@ export default function Action({ state, installer }: { state: State; installer: 
           <button
             className={`${pill} bg-emerald-500 text-zinc-900 enabled:hover:bg-emerald-400 disabled:bg-white/10 disabled:text-zinc-400`}
             onClick={installer.install}
-            disabled={!button.enabled}
+            disabled={!button.enabled || state.repairingMusic}
           >
             {button.label}
           </button>

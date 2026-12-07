@@ -1,7 +1,7 @@
 // Development only. A pretend player, Mac and release behind the seam, in memory. Nothing here touches a disk.
 // Each scenario decides what the pretend player and Downloads hold; the mock then behaves as the real commands
 // will, including remembering an accepted file and what an install put on the player.
-import type { Backend, OnPlayer, PlayerReport, Progress, Refusal, Release, StockFile } from "../backend/seam";
+import type { Backend, MusicCheck, OnPlayer, PlayerReport, Progress, Refusal, Release, StockFile } from "../backend/seam";
 import type { Scenario } from "./scenarios";
 
 const STOCK_NAME = "iPod_4.3.1.1.ipsw";
@@ -128,7 +128,7 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
             model: MODEL.name,
             capacity: "20 GB",
             software: scenario === "earlier-build" ? "3.1" : "3.1.1",
-            rainbos: scenario === "update" ? "0.3" : null,
+            rainbos: scenario === "update" ? "0.3" : scenario === "music-drift" ? RELEASE.version : null,
             rockbox: scenario === "rockbox",
           },
           refusal: REFUSALS[scenario] ?? null,
@@ -143,12 +143,26 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
           notes: [{ id: "album-artists", file: "ALBUM-~1.RBX", refused: null, memory: { block: 5740, heapMost: 13448 } }],
           crashes: [{ name: "0001.txt", summary: "RainbOS 0.3 stopped in Album Artists: data abort at 0x11f30000" }],
         }
-      : { extensions: [], versions: {}, offered: [], notes: [], crashes: [] };
+      : scenario === "music-drift"
+        ? {
+            extensions: ["album-artists", "album-art"],
+            versions: { "album-artists": "1.1", "album-art": "1.0" },
+            offered: RELEASE.extensions.map((e) => e.id),
+            notes: [],
+            crashes: [],
+          }
+        : { extensions: [], versions: {}, offered: [], notes: [], crashes: [] };
+  // The development player on 2026-12-07: lyrics written into the files, then Finder wrote the library with the
+  // sizes from before.
+  let music: MusicCheck =
+    scenario === "music-drift"
+      ? { tracks: 5530, wrongSizes: 5487, missing: 2, unlisted: 3, appleSync: true }
+      : { tracks: 5530, wrongSizes: 0, missing: 0, unlisted: 0, appleSync: false };
   let unfinished = scenario === "interrupted";
   // A firmware area left half written doesn't read as Apple's software, so the player is reported as it would be.
   if (unfinished) report.refusal = { kind: "unexpected-layout", detail: "its firmware area's directory doesn't parse" };
   let remembered: StockFile | null =
-    scenario === "update" ? { path: `/Users/you/Documents/${STOCK_NAME}`, name: STOCK_NAME, remembered: true } : null;
+    scenario === "update" || scenario === "music-drift" ? { path: `/Users/you/Documents/${STOCK_NAME}`, name: STOCK_NAME, remembered: true } : null;
   let wrongOffered = false;
   const listeners = new Set<(r: PlayerReport | null) => void>();
   let attached = false;
@@ -228,6 +242,13 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
     },
     readRelease: async () => structuredClone(RELEASE),
     readInstalled: async () => structuredClone(onPlayer),
+    checkMusic: async () => ({ ...music }),
+    async repairMusic() {
+      const fixed = music.wrongSizes;
+      if (fixed) await wait(stepMs);
+      music = { ...music, wrongSizes: 0 };
+      return { ok: true, fixed };
+    },
     coreIsCurrent: async () => report.player.rainbos === RELEASE.version,
     async install(request, onProgress) {
       const art = request.extensions.includes("album-art");

@@ -15,6 +15,8 @@ export const BUILT: readonly Command[] = [
   "watchDrops",
   "readRelease",
   "readInstalled",
+  "checkMusic",
+  "repairMusic",
   "coreIsCurrent",
   "install",
   "findUnfinished",
@@ -42,6 +44,8 @@ export const tauriBackend: Backend = {
   },
   readRelease: () => invoke("read_release"),
   readInstalled: (playerId) => invoke("read_installed", { playerId }),
+  checkMusic: (playerId) => invoke("check_music", { playerId }),
+  repairMusic: (playerId) => invoke("repair_music", { playerId }),
   coreIsCurrent: (playerId, stockPath) => invoke("core_is_current", { playerId, stockPath }),
   install(request, onProgress) {
     const channel = new Channel<Progress>();

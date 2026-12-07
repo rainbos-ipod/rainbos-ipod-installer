@@ -215,3 +215,37 @@ export function screenFor(s: State, peek: string | null): Screen {
         : { title: "Music", rows: onScreen(menu("Music", chosen, null)), caption: doneCaption(s, chosen) };
   }
 }
+
+/** What the notice about the music library says, and whether it offers the repair; null when there's nothing to say. */
+export type MusicNotice = { lines: string[]; repair: boolean; busy: boolean };
+
+const songs = (n: number) => `${n} ${n === 1 ? "song" : "songs"}`;
+
+/**
+ * The notice about the music library, shown after the iPod is recognised only when its library is out of step with
+ * its music files. Missing and unlisted files are reported and left alone; only the sizes are repaired.
+ */
+export function musicNotice(s: State): MusicNotice | null {
+  const m = s.music;
+  if (!m || s.musicDismissed || !["firmware", "features", "confirm", "done"].includes(s.phase)) return null;
+  if (s.repairingMusic) return { lines: ["Repairing your iPod's music library…"], repair: false, busy: true };
+  const lines: string[] = [];
+  if (s.musicFixed !== null)
+    lines.push(`Repaired ${songs(s.musicFixed)}: they play to the end now. We kept a copy of the old music library on this Mac.`);
+  if (m.wrongSizes)
+    lines.push(
+      `${m.wrongSizes} of ${songs(m.tracks)} may stop early or be skipped: your iPod's music library lists them as smaller than their files.`,
+    );
+  if (s.musicProblem) lines.push(`The repair stopped: ${s.musicProblem}. Your music library is as it was.`);
+  const left: string[] = [];
+  if (m.missing) left.push(`${songs(m.missing)} in the library ${m.missing === 1 ? "has" : "have"} no music file on your iPod`);
+  if (m.unlisted)
+    left.push(`${m.unlisted} music ${m.unlisted === 1 ? "file" : "files"} on your iPod ${m.unlisted === 1 ? "isn't" : "aren't"} in the library`);
+  if (left.length) lines.push(`${left.join(", and ")}. We leave these as they are.`);
+  if (!lines.length) return null;
+  if (m.appleSync && (m.wrongSizes || s.musicFixed))
+    lines.push(
+      "Finder's sync wrote this library after RainbOS was installed. To stop it happening again, turn off \"Automatically sync when this iPod is connected\" in Finder.",
+    );
+  return { lines, repair: m.wrongSizes > 0, busy: false };
+}

@@ -20,6 +20,8 @@ pub fn run() {
             commands::open_link,
             commands::read_release,
             commands::read_installed,
+            commands::check_music,
+            commands::repair_music,
             commands::core_is_current,
             commands::install,
             commands::find_unfinished,

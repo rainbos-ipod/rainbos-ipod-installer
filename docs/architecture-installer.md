@@ -37,7 +37,7 @@ a player, or an image built from one, which is why dumps and stock images live i
 [ticket 0058](../issues/installer-app/0058-the-app-shell-with-the-chosen-design-on-a-mock-player.md). The screens call
 the back end only through the `Backend` interface in `src/backend/seam.ts`, one typed function per command:
 `supportedModel`, `watchPlayer`, `findStock`, `chooseStockFile`, `checkStock`, `openLink`, `readRelease`,
-`readInstalled`, `coreIsCurrent` (added in 0064), `install`, `findUnfinished`, `restoreBackup` and `watchDrops`. Each is a Tauri command of the same
+`readInstalled`, `checkMusic` and `repairMusic` (added in 0139), `coreIsCurrent` (added in 0064), `install`, `findUnfinished`, `restoreBackup` and `watchDrops`. Each is a Tauri command of the same
 name in snake case in the `app` crate, and `watchPlayer`, `install` and `restoreBackup` stream over a Tauri channel.
 `watchDrops`, added in [ticket 0060](../issues/installer-app/0060-get-apple-s-software.md), is the exception: it
 listens to Tauri's own drop event, the only place a dropped file's path is known. The flow in
@@ -290,6 +290,20 @@ full path. `readInstalled` reads the volume (`installer-core::on_player`): the e
 offer record, each extension's refusal from `RainbOS/load.txt` and its memory from `RainbOS/heap.txt` (the core's
 formats from tickets 0100 and 0098), and the newest crash reports in `RainbOS/crashes/`. The features step shows
 them, so a person can see why an extension didn't load.
+
+**The music library's sizes** (ticket 0139). 3.1.1 reads a song's file only as far as the size `iTunesDB` records
+for it (`mhit +0x24`), so a file that grew after the database was written, as when a tool writes lyrics into it and
+a later Finder sync keeps the old sizes, stops early or is skipped. When a player is recognised and gets past the
+refusals, the flow calls `checkMusic`, which `installer-core::music` answers by reading the database through
+`album-art`'s `itunesdb` reader and comparing each track's size with its file's. It also counts tracks whose file is
+missing and files under `iPod_Control/Music` that no track points to, and says whether the database is version
+`0x75`, which Finder's sync writes, and newer than `RainbOS/version.txt`. A notice under the header appears only when
+something is out of step, and offers Repair when sizes differ. `repairMusic` saves the database as it was to
+`backups/<device id>/iTunesDB-<time>` in the state directory, with the same sidecar as a firmware backup, sets each
+size to its file's, and writes the database under a temporary name and renames it. Nothing else in the database
+changes, a database whose sizes match is not written, and missing and unlisted files are reported, never changed.
+The notice suggests turning off Finder's automatic sync when Finder wrote the database after RainbOS was installed.
+A failed check leaves no notice and never holds up an install, and an install waits while a repair runs.
 
 Every change an update makes is shown where the person makes it and again before they confirm (ticket 0120). On
 the features step an installed extension is tagged Installed, an unticked one Remove with its name struck through,

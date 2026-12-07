@@ -35,7 +35,7 @@ Paths marked *planned* do not exist yet; they are where the named work goes when
 | `tools/` | The device probe and other one-off analysis. |
 | `docs/adr/` | *Planned.* Starts when a decision must be dated and immutable rather than edited in place. |
 | `src/` | The app's screens, in React and TypeScript. `backend/seam.ts` is the one seam of named commands they call, `flow/` moves the window from step to step, `ui/` draws it, with each model's iPod drawing in `ui/looks.ts`, and `dev/` holds the mock player and its scenario switch, which only development builds include. `package.json`, `vite.config.ts` and `index.html` at the top level build it. |
-| `src-tauri/` | Rust workspace. `firmware-format` parses and assembles firmware areas, `injector` moves bytes (files, and raw disks through `authopen`), `installer-core` holds model entries, input checks, patch files, release folders, the build, backups and the backup store, the intent record, finding and recognising an attached player, installing a release on one, firmware area and data volume, and recovering an install that stopped part way, `album-art` converts the pictures embedded in a player's music into the album-art extension's `covers.bin`, `rainbow-installer` is the command line, and `app` is the Tauri app, whose commands answer the seam in `src/backend/seam.ts`. Model entries are data files compiled in. |
+| `src-tauri/` | Rust workspace. `firmware-format` parses and assembles firmware areas, `injector` moves bytes (files, and raw disks through `authopen`), `installer-core` holds model entries, input checks, patch files, release folders, the build, backups and the backup store, the intent record, finding and recognising an attached player, installing a release on one, firmware area and data volume, recovering an install that stopped part way, and checking and repairing the music database's file sizes, `album-art` reads a player's `iTunesDB` and converts the pictures embedded in its music into the album-art extension's `covers.bin`, `rainbow-installer` is the command line, and `app` is the Tauri app, whose commands answer the seam in `src/backend/seam.ts`. Model entries are data files compiled in. |
 
 Patch definitions are not kept here. They belong to [../rainbos-4g](../rainbos-4g), which owns the firmware
 work, and reach the installer as files it reads, so this repository holds no catalogue that could disagree with
@@ -112,7 +112,8 @@ fallback mirror are in [RetailOS build identity](docs/research/retailos-build-id
 `cargo test` runs everything that needs no Apple files. Set `RAINBOW_STOCK` to `Firmware-4.3.1.1` and
 `RAINBOW_AREA` to a captured firmware area to add the test that builds from them and rehearses a write and a
 restore on a copy, and set `RAINBOS_RELEASE` as well to add the test that installs that release on a copy. `RAINBOW_STOCK` alone, set to `Firmware-4.3.1.1` or `iPod_4.3.1.1.ipsw`, adds the app's test
-that finds Apple's file in a Downloads folder and accepts it.
+that finds Apple's file in a Downloads folder and accepts it. `RAINBOW_MUSIC_VOLUME`, set to a mounted player's
+volume such as `/Volumes/PLAYLIST`, adds a test that checks its music database's sizes, reading only.
 
 ## Two rules
 

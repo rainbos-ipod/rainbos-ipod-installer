@@ -5,6 +5,7 @@ use installer_core::attached::{self, MacDisk, MacOs};
 use installer_core::install::{self, Installed};
 use installer_core::intent;
 use installer_core::model::Model;
+use installer_core::music;
 use installer_core::on_player::{self, OnPlayer};
 use installer_core::recover::{self, Restored};
 use installer_core::release::{self, Release};
@@ -323,6 +324,83 @@ pub async fn read_installed(player_id: String, watchers: State<'_, Watchers>) ->
     on_player::read(&volume)
 }
 
+/// The seam's `MusicCheck`: how many tracks the music database lists, how many record a size that isn't their
+/// file's, how many files are missing or listed by no track, and whether Apple's sync wrote it after RainbOS.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicCheckView {
+    pub tracks: usize,
+    pub wrong_sizes: usize,
+    pub missing: usize,
+    pub unlisted: usize,
+    pub apple_sync: bool,
+}
+
+impl From<&music::Check> for MusicCheckView {
+    fn from(c: &music::Check) -> Self {
+        MusicCheckView {
+            tracks: c.tracks,
+            wrong_sizes: c.wrong.len(),
+            missing: c.missing.len(),
+            unlisted: c.unlisted.len(),
+            apple_sync: c.apple_sync,
+        }
+    }
+}
+
+/// The seam's `MusicRepair`.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct MusicRepairView {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fixed: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl From<Result<music::Repaired, String>> for MusicRepairView {
+    fn from(r: Result<music::Repaired, String>) -> Self {
+        match r {
+            Ok(done) => MusicRepairView { ok: true, fixed: Some(done.fixed), message: None },
+            Err(m) => MusicRepairView { ok: false, fixed: None, message: Some(m) },
+        }
+    }
+}
+
+fn music_volume(shared: &Mutex<Subscribers>, player_id: &str) -> Result<PathBuf, String> {
+    let (_, disk) = attached(shared, player_id)?;
+    attached::mount_point(&disk.bsd)
+        .ok_or_else(|| "Your iPod's music volume isn't mounted. Unplug it and plug it in again.".to_string())
+}
+
+/// Compares the attached player's music database with its music files. Only reads.
+#[tauri::command]
+pub async fn check_music(player_id: String, watchers: State<'_, Watchers>) -> Result<MusicCheckView, String> {
+    let volume = music_volume(&watchers.0, &player_id)?;
+    tauri::async_runtime::spawn_blocking(move || music::check(&volume).map(|c| MusicCheckView::from(&c)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Sets each track's size in the attached player's music database to its file's, after a backup in the player's
+/// backups folder. Writes nothing when every size matches.
+#[tauri::command]
+pub async fn repair_music(player_id: String, watchers: State<'_, Watchers>) -> Result<MusicRepairView, String> {
+    let volume = match music_volume(&watchers.0, &player_id) {
+        Ok(v) => v,
+        Err(m) => return Ok(MusicRepairView::from(Err(m))),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let done = music::repair(&volume, &intent::state_dir(), &player_id);
+        if let Ok(music::Repaired { backup: Some(b), fixed }) = &done {
+            eprintln!("set {fixed} sizes in the music database; the old one is at {}", b.display());
+        }
+        MusicRepairView::from(done)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// True when the attached player already holds the firmware the release builds from Apple's file at
 /// `stock_path`, so installing changes only its features and never opens the firmware area.
 #[tauri::command]
@@ -576,6 +654,25 @@ mod tests {
         assert_eq!((after.player.rainbos.as_deref(), after.player.rockbox), (Some("0.2"), false));
         assert_eq!(after.player.osos_sha256.as_deref(), Some("new"));
         assert_eq!(after.player.name, before.player.name);
+    }
+
+    #[test]
+    fn the_music_check_and_repair_speak_the_seams_shapes() {
+        let check = music::Check {
+            tracks: 3,
+            wrong: vec![music::Wrong { path: ":iPod_Control:Music:F00:A.mp3".into(), recorded: 1, real: 2 }],
+            missing: vec![":iPod_Control:Music:F00:B.mp3".into()],
+            unlisted: vec![],
+            apple_sync: true,
+        };
+        assert_eq!(
+            serde_json::to_value(MusicCheckView::from(&check)).unwrap(),
+            json!({"tracks": 3, "wrongSizes": 1, "missing": 1, "unlisted": 0, "appleSync": true})
+        );
+        let fixed = MusicRepairView::from(Ok(music::Repaired { fixed: 1, backup: Some(PathBuf::from("iTunesDB-x")) }));
+        assert_eq!(serde_json::to_value(fixed).unwrap(), json!({"ok": true, "fixed": 1}));
+        let failed = MusicRepairView::from(Err("Stopped.".into()));
+        assert_eq!(serde_json::to_value(failed).unwrap(), json!({"ok": false, "message": "Stopped."}));
     }
 
     #[test]
