@@ -68,7 +68,8 @@ that ratio) and are never shown.
 **Chapters from the database (M).** Kind 17 is a `sean` atom of `chap` atoms (start in ms, then a `name` atom
 with a UTF-16BE title) and a `hedr` (V, decoded from the device's three). On a 10-minute MP3 episode with five
 database chapters, Now Playing drew the four ticks at 2, 4, 6 and 8 minutes, but Next and Previous did not move by
-chapter: Next at 0:02 and 0:04 left it playing on, and Previous twice left the episode (M). The names, "DB chapter
+chapter: Next at 0:02 and 0:04 left it playing on, and Previous twice left the episode (M). Ticket 0135 found the cause in the test library: its `hedr` said the chapters had no names, and
+with iTunes' `hedr` Next and Previous do move by chapter ([below](#the-database-chapter-object-ticket-0135)). The names, "DB chapter
 2" and so on, were in RAM after the import (M) and on no screen.
 
 ### Chapters from the file
@@ -124,10 +125,56 @@ Using the list mechanism from [ticket 0045](apple-list-screens.md#proposal) and 
 
 Nothing here needs the host: the data is in the database and files the sync tool already writes.
 
+## The database chapter object (ticket 0135)
+
+Read by disassembly and measured in rainbow-emu on 2026-12-07, on the 0051 podcast library rebuilt by
+`rainbos-4g/research/0135-chapters` (testlib, `poddb.py`, the 0052 probe tool).
+
+**The object (V, M).** The kind 17 case (`0xb6e54`) reads the `mhod`'s body with `0x4d208`, and `0x3d304(length,
+body, &object)` parses it into a tree of atoms (`0x93788`) and wraps it in a 0x44-byte object made by `0x3d290`.
+The importer drops the track's old object with `0x3d8ec` and stores the new one at track `+0xa8`. Layout:
+
+| Offset | What |
+|---|---|
+| `+0x0` | `'chpd'` |
+| `+0x4` | reference count; `0x3d8ec` drops one and frees the object at 0 (`0x3d398`) |
+| `+0x8`, `+0xc` | the `hedr` atom's two data words, byte-swapped by `0x3d834`; `+0xc` bit 0 says the chapters have names, bit 1 sets track `+0x18` bit 6 |
+| `+0x14` | the chapter count, the number of `chap` atoms in the `sean` (`0x93634`) |
+| `+0x18` | the atom tree of the kind 17 body |
+| `+0x1c`, `+0x20` | lookup trees built on first use |
+| `+0x2c` to `+0x40` | a cache of the last chapter found by time |
+
+Each `chap` atom is `{size, 'chap', start ms, children 1, 0}` followed by a `name` atom `{size, 'name', 1, 0, 0,
+units (16 bits), UTF-16BE}`; the `sean` holds the `chap`s in order and then the `hedr`. The functions an extension
+can call, all with the object first:
+
+| Function | Does |
+|---|---|
+| `0x3d67c(object)` | the chapter count, `+0x14` |
+| `0x3d638(object, n)` | chapter n's start in ms, n from 1 |
+| `0x3d198(object, ms, 'name', 0, bytes, buffer)` | the name of the chapter playing at `ms` into `buffer` as a 16-bit count of units and the units, in the CPU's byte order, at most `bytes`; returns 0, or `-50` when `+0xc` bit 0 is clear |
+
+The development player's three lists are 8 or 9 chapters with `hedr` data `0, 1` (V), so their names are readable.
+
+**Next and Previous (V, M).** Holding the episode, the audio object (`[preferences + 4]`) keeps a copy of the
+track's object at `+0x1700`. Next and Previous run `0xa8a2c(audio, forward, &flag)`, which needs `[audio + 0x2994]`
+bit 7, takes the count from `0xa80ac`, the current chapter from `0xa81a8` and the target's start and name from
+`0xa8114`, and seeks with `0xa9c14(audio, ms)`. Each of those three takes the database object when `[audio +
+0x2ac]` bit 29 is set and the AAC table (`0xdc728`, `0xdc848`, `0xdc8a4`, through `0xdc76c` and the table at
+`0x103c99c8`) otherwise. On the MP3, `0xa8114` filled the start, 120,000 ms, and then returned `-50` from the name
+lookup, so `0xa8a2c` gave up and Next fell through to the track (M). The 0051 library's `hedr` had data `0, 0`,
+not iTunes' `0, 1`. With `0, 1`, stock 3.1.1 moves by database chapter on the MP3: Next from 0:03 to 2:02 and
+4:02, Previous twice back to 0:02 (M). Nothing needs hooking for lists iTunes writes.
+
+**AAC chapter names (V, M).** None are in RAM. `0xdc76c` copies only the chapter track's starts, and `0xdc848`
+answers every name with 0 units. The names are the `text` samples of the chapter track in the file. 3.1.1 also has
+script natives over these calls, unused by any stock screen: `0x6bb00` the current chapter, `0x6bb34` its name,
+`0x6bba8` a start and `0x6bc30` the count.
+
 ## Not settled
 
-- Which object `0x3d304` builds at track `+0xa8`, and how to walk it to a chapter's name and time.
-- Why Next does not jump to database chapters on an MP3, and whether an AAC file with both a chapter track and a
-  kind 17 list uses one or the other.
+- Whether an AAC file with both a chapter track and a kind 17 list uses the list: the player's chapter calls take
+  the database object when the audio object's `+0x2ac` bit 29 is set (V), and that bit was set for the MP3 with a
+  list and clear for the AAC file without one (M); where it is set is not traced.
 - Whether a database with type 2 before type 3, as early iTunes 4.9 may have written, loses the show grouping.
 - Whether the `mhit` unplayed flag draws a bullet on 3.1.1; testlib wrote none.
