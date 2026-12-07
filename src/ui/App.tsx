@@ -37,7 +37,7 @@ export default function App({ backend }: { backend: Backend }) {
             bar={screen.bar}
             dim={state.phase === "waiting"}
           />
-          <p className="mt-6 min-h-24 max-w-sm text-center text-zinc-300" aria-live="polite">
+          <p className="mt-6 min-h-24 w-96 text-center text-zinc-300" aria-live="polite">
             {screen.caption}
           </p>
         </div>
