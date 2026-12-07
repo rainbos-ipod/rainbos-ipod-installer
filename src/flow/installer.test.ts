@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Backend, PlayerReport } from "../backend/seam";
 import { createMockBackend } from "../dev/mock";
 import type { Scenario } from "../dev/scenarios";
-import { screenFor } from "../ui/screen";
+import { musicNotice, screenFor } from "../ui/screen";
 import { changeOf, compareVersions, createInstaller, installButton, reviewSummary, type Installer } from "./installer";
 
 let installer: Installer;
@@ -723,5 +723,97 @@ describe("a player that comes and goes", () => {
     await settle();
     expect(state().phase).toBe("failed");
     expect(state().problem).toBe("The copy didn't read back as written. Nothing was changed.");
+  });
+});
+
+describe("the music library's sizes", () => {
+  it("checks the library when the iPod is recognised and offers to repair the sizes that differ", async () => {
+    const backend = await arrive("music-drift");
+    expect(state().phase).toBe("features");
+    expect(state().music).toMatchObject({ tracks: 5530, wrongSizes: 5487 });
+    const notice = musicNotice(state())!;
+    expect(notice.repair).toBe(true);
+    expect(notice.lines[0]).toMatch(/5487 of 5530 songs/);
+
+    const repair = vi.spyOn(backend, "repairMusic");
+    const check = vi.spyOn(backend, "checkMusic");
+    installer.repairMusic();
+    expect(state().repairingMusic).toBe(true);
+    expect(musicNotice(state())).toMatchObject({ busy: true, repair: false });
+    await settle();
+    expect(repair).toHaveBeenCalledWith(state().player?.id);
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(state()).toMatchObject({ repairingMusic: false, musicFixed: 5487, music: { wrongSizes: 0 } });
+    expect(musicNotice(state())!.lines[0]).toMatch(/Repaired 5487 songs/);
+    expect(musicNotice(state())!.repair).toBe(false);
+  });
+
+  it("reports missing and unlisted files without offering to change them, and suggests turning off Finder's sync", async () => {
+    await arrive("music-drift");
+    const lines = musicNotice(state())!.lines.join(" ");
+    expect(lines).toMatch(/2 songs .* no music file/);
+    expect(lines).toMatch(/3 music files .* aren't in the library/);
+    expect(lines).toMatch(/Finder/);
+    installer.repairMusic();
+    await settle();
+    expect(state().music).toMatchObject({ missing: 2, unlisted: 3 });
+  });
+
+  it("shows no notice and repairs nothing when the sizes match", async () => {
+    const backend = createMockBackend("update");
+    const repair = vi.spyOn(backend, "repairMusic");
+    await arrive("update", backend);
+    expect(state().music).toMatchObject({ wrongSizes: 0, missing: 0, unlisted: 0 });
+    expect(musicNotice(state())).toBeNull();
+    installer.repairMusic();
+    await settle();
+    expect(repair).not.toHaveBeenCalled();
+  });
+
+  it("hides the notice once closed, and while installing", async () => {
+    await arrive("music-drift");
+    installer.review();
+    await settle();
+    installer.install();
+    expect(state().phase).toBe("installing");
+    expect(musicNotice(state())).toBeNull();
+    await settle();
+    expect(musicNotice(state())).not.toBeNull();
+    installer.dismissMusic();
+    expect(musicNotice(state())).toBeNull();
+  });
+
+  it("goes on without a notice when the library can't be checked", async () => {
+    const backend = createMockBackend("music-drift");
+    backend.checkMusic = async () => {
+      throw new Error("no iTunesDB");
+    };
+    await arrive("music-drift", backend);
+    expect(state().phase).toBe("features");
+    expect(musicNotice(state())).toBeNull();
+  });
+
+  it("says why when the repair stops, and offers it again", async () => {
+    const backend = createMockBackend("music-drift");
+    backend.repairMusic = async () => ({ ok: false, message: "the volume is read-only" });
+    await arrive("music-drift", backend);
+    installer.repairMusic();
+    await settle();
+    const notice = musicNotice(state())!;
+    expect(notice.lines.join(" ")).toMatch(/the volume is read-only/);
+    expect(notice.repair).toBe(true);
+    expect(state().music?.wrongSizes).toBe(5487);
+  });
+
+  it("won't install while the library is being repaired", async () => {
+    const backend = await arrive("music-drift");
+    const install = vi.spyOn(backend, "install");
+    installer.review();
+    await settle();
+    installer.repairMusic();
+    installer.install();
+    expect(install).not.toHaveBeenCalled();
+    expect(state().phase).toBe("confirm");
+    await settle();
   });
 });

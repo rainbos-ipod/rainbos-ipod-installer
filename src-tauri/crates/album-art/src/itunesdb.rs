@@ -1,8 +1,10 @@
-//! The tracks of an iTunesDB, as far as covers need them: album, artist and file.
+//! The tracks of an iTunesDB, as far as covers and the installer's size check need them: album, artist, file and
+//! the file's size as the database records it.
 //!
 //! The database is a tree of chunks, each a four-byte tag, its header length at `+4` and, for most, its total
-//! length at `+8`. `mhbd` holds `mhsd` sections; section type 1 (`+0x0c`) holds an `mhlt` whose `+8` counts the
-//! `mhit` track records after it. A track's strings are `mhod` chunks after its header, `+0x0c` their kind: 2 the
+//! length at `+8`. `mhbd` holds `mhsd` sections, and its version, which says which program wrote it, at `+0x10`;
+//! section type 1 (`+0x0c`) holds an `mhlt` whose `+8` counts the `mhit` track records after it. A track's file size
+//! in bytes is at `+0x24` in its `mhit`, and 3.1.1 reads no further into the file than that. A track's strings are `mhod` chunks after its header, `+0x0c` their kind: 2 the
 //! path, 3 the album, 4 the artist. A string's length in bytes is at `+0x1c` and its UTF-16LE units at `+0x28`.
 
 pub struct Track {
@@ -11,7 +13,13 @@ pub struct Track {
     pub artist: Vec<u16>,
     /// The path as the database stores it, such as `:iPod_Control:Music:F00:ABCD.mp3`.
     pub path: String,
+    /// The file's size as the database records it.
+    pub size: u32,
+    /// Where in the database that size is, so it can be set.
+    pub size_at: usize,
 }
+
+pub const SIZE_FIELD: usize = 0x24;
 
 const KIND_PATH: u32 = 2;
 const KIND_ALBUM: u32 = 3;
@@ -32,6 +40,12 @@ fn expect(b: &[u8], at: usize, tag: &[u8; 4]) -> Result<(), String> {
             String::from_utf8_lossy(tag))),
         None => Err(short(at)),
     }
+}
+
+/// The database's version, `mhbd`'s `+0x10`: Apple's Finder sync writes 0x75.
+pub fn version(db: &[u8]) -> Result<u32, String> {
+    expect(db, 0, b"mhbd")?;
+    u32_at(db, 0x10)
 }
 
 pub fn tracks(db: &[u8]) -> Result<Vec<Track>, String> {
@@ -61,7 +75,8 @@ fn read_track_list(db: &[u8], at: usize, out: &mut Vec<Track>) -> Result<(), Str
         expect(db, at, b"mhit")?;
         let (header, total, strings) =
             (u32_at(db, at + 4)? as usize, u32_at(db, at + 8)? as usize, u32_at(db, at + 12)?);
-        let mut t = Track { album: Vec::new(), artist: Vec::new(), path: String::new() };
+        let size = u32_at(db, at + SIZE_FIELD)?;
+        let mut t = Track { album: Vec::new(), artist: Vec::new(), path: String::new(), size, size_at: at + SIZE_FIELD };
         let mut m = at + header;
         for _ in 0..strings {
             expect(db, m, b"mhod")?;

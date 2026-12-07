@@ -6,6 +6,7 @@ export type Scenario =
   | "fresh-none"
   | "wrong-file"
   | "update"
+  | "music-drift"
   | "interrupted"
   | "unknown"
   | "rockbox"
@@ -18,6 +19,7 @@ export const SCENARIOS: { id: Scenario; label: string }[] = [
   { id: "fresh-none", label: "First install, no Apple file yet" },
   { id: "wrong-file", label: "Picks the wrong file first" },
   { id: "update", label: "RainbOS already installed" },
+  { id: "music-drift", label: "Finder wrote the music library with old file sizes" },
   { id: "interrupted", label: "Last install was interrupted" },
   { id: "unknown", label: "An iPod we don't support" },
   { id: "rockbox", label: "Rockbox is on the iPod" },

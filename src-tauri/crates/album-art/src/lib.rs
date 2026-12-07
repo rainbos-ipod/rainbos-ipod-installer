@@ -23,7 +23,7 @@
 //! The key is FNV-1a, 64-bit, over the bytes of the album's UTF-16LE units, one zero unit, and the artist's units,
 //! each string cut to its first 255 units as the firmware's string pool hands it to Now Playing.
 
-mod itunesdb;
+pub mod itunesdb;
 mod picture;
 mod tags;
 
@@ -32,7 +32,8 @@ use std::path::{Path, PathBuf};
 
 /// Where the file goes on the player's data volume.
 pub const COVERS_PATH: &str = "RainbOS/art/covers.bin";
-const DB_PATH: &str = "iPod_Control/iTunes/iTunesDB";
+/// The music database on the player's data volume.
+pub const DB_PATH: &str = "iPod_Control/iTunes/iTunesDB";
 const HEADER: usize = 32;
 const ENTRY: usize = 12;
 /// The most units of a string the firmware keeps for Now Playing.

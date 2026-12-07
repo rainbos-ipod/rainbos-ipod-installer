@@ -1,7 +1,8 @@
 //! The backup store: the backups the app takes, in the state directory under `backups/<device id>/`, one folder
-//! per player, named by the id the installer gave it on first contact. Each backup is a file the command line's
-//! `backup` would write, with its sidecar, so `restore --backup` takes it as it is. Backups are never overwritten
-//! or removed.
+//! per player, named by the id the installer gave it on first contact. Each firmware backup is a file the command
+//! line's `backup` would write, with its sidecar, so `restore --backup` takes it as it is. A music database's backup,
+//! taken before its sizes are repaired, sits beside them as `iTunesDB-<time>` with the same sidecar. Backups are
+//! never overwritten or removed.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,12 +19,22 @@ pub fn dir(state_dir: &Path, player: &str) -> Result<PathBuf, String> {
 /// A path for a new backup of `player`, named by the time in UTC, such as `2026-12-06T194402Z.bin`, in a folder
 /// that exists. No file is there yet.
 pub fn new_backup(state_dir: &Path, player: &str) -> Result<PathBuf, String> {
+    new_file(state_dir, player, "", ".bin")
+}
+
+/// A path for a new backup of `player`'s music database, such as `iTunesDB-2026-12-06T194402Z`, beside its
+/// firmware backups.
+pub fn new_database_backup(state_dir: &Path, player: &str) -> Result<PathBuf, String> {
+    new_file(state_dir, player, "iTunesDB-", "")
+}
+
+fn new_file(state_dir: &Path, player: &str, prefix: &str, suffix: &str) -> Result<PathBuf, String> {
     let dir = dir(state_dir, player)?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let stamp = utc(SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
     let mut n = 1;
     loop {
-        let name = if n == 1 { format!("{stamp}.bin") } else { format!("{stamp}-{n}.bin") };
+        let name = if n == 1 { format!("{prefix}{stamp}{suffix}") } else { format!("{prefix}{stamp}-{n}{suffix}") };
         let path = dir.join(name);
         if !path.exists() && !crate::backup::sidecar(&path).exists() {
             return Ok(path);

@@ -118,6 +118,26 @@ export type OnPlayer = {
   crashes: CrashReport[];
 };
 
+/**
+ * The music library on the player against its music files. 3.1.1 plays a song only as far as the size the library
+ * records, so a song whose file grew after the library was written stops early or is skipped.
+ */
+export type MusicCheck = {
+  /** The songs the library lists. */
+  tracks: number;
+  /** Songs whose recorded size isn't their file's; the repair sets these. */
+  wrongSizes: number;
+  /** Songs whose file isn't on the player. Reported, never changed. */
+  missing: number;
+  /** Music files on the player no song points to. Reported, never changed. */
+  unlisted: number;
+  /** Apple's sync (Finder) wrote the library after RainbOS was installed. */
+  appleSync: boolean;
+};
+
+/** How a repair of the library's sizes ended: how many it set, or why it stopped. */
+export type MusicRepair = { ok: true; fixed: number } | { ok: false; message: string };
+
 export type InstallRequest = {
   playerId: string;
   stockPath: string;
@@ -163,6 +183,13 @@ export interface Backend {
    * resolves ok, `watchPlayer` reports the player again with RainbOS at the release's version.
    */
   install(request: InstallRequest, onProgress: (p: Progress) => void): Promise<Outcome>;
+  /** Compares the player's music library with its music files. Only reads. Ticket 0139. */
+  checkMusic(playerId: string): Promise<MusicCheck>;
+  /**
+   * Sets each song's size in the player's music library to its file's, after backing up the library to the player's
+   * backups folder. Writes nothing when every size matches. Ticket 0139.
+   */
+  repairMusic(playerId: string): Promise<MusicRepair>;
   /** The intent record's unfinished install for this player, or null; another player's is never offered. Ticket 0063. */
   findUnfinished(playerId: string): Promise<Unfinished | null>;
   /**

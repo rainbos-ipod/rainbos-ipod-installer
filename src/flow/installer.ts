@@ -5,6 +5,7 @@ import type {
   Backend,
   CrashReport,
   ExtensionNote,
+  MusicCheck,
   OnPlayer,
   Outcome,
   Player,
@@ -81,6 +82,16 @@ export type State = {
   /** True when the last thing done was putting a saved copy back. */
   restored: boolean;
   problem: string | null;
+  /** What the music library check found, or null before it answers or when it couldn't. */
+  music: MusicCheck | null;
+  /** The music library's sizes are being repaired. */
+  repairingMusic: boolean;
+  /** How many sizes the last repair set, or null before one. */
+  musicFixed: number | null;
+  /** Why the last repair stopped. */
+  musicProblem: string | null;
+  /** The person closed the music library's notice. */
+  musicDismissed: boolean;
 };
 
 const initial: State = {
@@ -104,6 +115,11 @@ const initial: State = {
   restoring: false,
   restored: false,
   problem: null,
+  music: null,
+  repairingMusic: false,
+  musicFixed: null,
+  musicProblem: null,
+  musicDismissed: false,
 };
 
 export type Installer = ReturnType<typeof createInstaller>;
@@ -120,7 +136,8 @@ export function createInstaller(backend: Backend) {
     listeners.forEach((l) => l());
   };
 
-  const fail = (e: unknown) => set({ phase: "failed", problem: e instanceof Error ? e.message : String(e), restoring: false });
+  const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  const fail = (e: unknown) => set({ phase: "failed", problem: message(e), restoring: false });
 
   async function arrived(report: PlayerReport, gen: number, replaceRockbox = false) {
     const { player, refusal } = report;
@@ -136,6 +153,8 @@ export function createInstaller(backend: Backend) {
     if (refusal) return set({ ...fresh, phase: "refused", player, refusal });
     if (player.rockbox && !replaceRockbox) return set({ ...fresh, phase: "rockbox", player });
     set({ ...fresh, player });
+    // A check the back end can't make leaves no notice; it never holds up the install.
+    backend.checkMusic(player.id).then((music) => gen === generation && set({ music }), () => {});
     const [stock, release, onPlayer] = await Promise.all([
       backend.findStock(),
       backend.readRelease(),
@@ -267,11 +286,29 @@ export function createInstaller(backend: Backend) {
     },
     install() {
       const { player, stock, phase, chosen } = state;
-      if (phase !== "confirm" || !player || stock.kind !== "ok" || !installButton(state).enabled) return;
+      if (phase !== "confirm" || !player || stock.kind !== "ok" || !installButton(state).enabled || state.repairingMusic) return;
       set({ phase: "installing", progress: null });
       const update = chosen.filter((id) => ["update", "replace"].includes(changeOf(state, id) ?? ""));
       const request = { playerId: player.id, stockPath: stock.file.path, extensions: chosen, update, removeRockbox: player.rockbox };
       void run((p) => backend.install(request, p), { restored: false });
+    },
+    /** Sets the music library's sizes to the files', then checks it again. Not while an install is under way. */
+    repairMusic() {
+      const { player, music, phase, repairingMusic } = state;
+      if (!player || !music?.wrongSizes || repairingMusic || phase === "installing") return;
+      const gen = generation;
+      set({ repairingMusic: true, musicProblem: null });
+      void (async () => {
+        const repaired = await backend.repairMusic(player.id);
+        if (gen !== generation) return;
+        if (!repaired.ok) return set({ repairingMusic: false, musicProblem: repaired.message });
+        const again = await backend.checkMusic(player.id).catch(() => null);
+        if (gen !== generation) return;
+        set({ repairingMusic: false, musicFixed: repaired.fixed, music: again ?? state.music });
+      })().catch((e) => gen === generation && set({ repairingMusic: false, musicProblem: message(e) }));
+    },
+    dismissMusic() {
+      if (!state.repairingMusic) set({ musicDismissed: true });
     },
     /** From the Unfinished screen: ask the person to confirm putting the saved copy back. */
     askRestore() {
