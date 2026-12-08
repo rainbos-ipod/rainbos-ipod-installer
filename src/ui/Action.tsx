@@ -1,4 +1,5 @@
-// The one main button at the bottom, with Back beside it on the features and review steps and when a restore is confirmed.
+// The one main button at the bottom, with Back beside it on the features and review steps, under the warning, and when a restore is confirmed.
+import { useEffect, useState } from "react";
 import { installButton, type Installer, type State } from "../flow/installer";
 
 const pill = "rounded-full px-[1.6rem] py-[0.6rem] text-lg font-semibold shadow-lg disabled:opacity-60";
@@ -94,6 +95,7 @@ export default function Action({ state, installer }: { state: State; installer: 
       );
     case "confirm": {
       const button = installButton(state);
+      if (state.warning) return <Agree state={state} installer={installer} />;
       return (
         <div className="flex items-center gap-4">
           <button className={quiet} onClick={installer.back}>
@@ -135,4 +137,27 @@ export default function Action({ state, installer }: { state: State; installer: 
         </button>
       );
   }
+}
+
+/**
+ * Back and Agree under the warning. Agree is a new button, so the focus and a second click meant for Install don't
+ * land on it, and it waits a moment before it answers.
+ */
+function Agree({ state, installer }: { state: State; installer: Installer }) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setReady(true), 800);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <div className="flex items-center gap-4">
+      <button className={quiet} onClick={installer.back}>
+        Back
+      </button>
+      <span className="max-w-xs text-sm text-zinc-400">Nothing is written to your iPod until you agree.</span>
+      <button className={restore} onClick={installer.agree} disabled={!ready || state.repairingMusic}>
+        Agree and {state.player?.rainbos ? "update" : "install"}
+      </button>
+    </div>
+  );
 }

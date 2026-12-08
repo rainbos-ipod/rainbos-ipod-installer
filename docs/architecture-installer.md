@@ -37,7 +37,7 @@ a player, or an image built from one, which is why dumps and stock images live i
 [ticket 0058](../issues/installer-app/0058-the-app-shell-with-the-chosen-design-on-a-mock-player.md). The screens call
 the back end only through the `Backend` interface in `src/backend/seam.ts`, one typed function per command:
 `supportedModel`, `watchPlayer`, `findStock`, `chooseStockFile`, `checkStock`, `openLink`, `readRelease`,
-`readInstalled`, `checkMusic` and `repairMusic` (added in 0139), `coreIsCurrent` (added in 0064), `install`, `findUnfinished`, `restoreBackup` and `watchDrops`. Each is a Tauri command of the same
+`readInstalled`, `checkMusic` and `repairMusic` (added in 0139), `coreIsCurrent` (added in 0064), `install`, `findUnfinished`, `restoreBackup`, `backupFolder` (added in 0147) and `watchDrops`. Each is a Tauri command of the same
 name in snake case in the `app` crate, and `watchPlayer`, `install` and `restoreBackup` stream over a Tauri channel.
 `watchDrops`, added in [ticket 0060](../issues/installer-app/0060-get-apple-s-software.md), is the exception: it
 listens to Tauri's own drop event, the only place a dropped file's path is known. The flow in
@@ -469,7 +469,14 @@ after the firmware write. The player is then reported as the backup has it.
 
 Apple's restore through iTunes or Finder is the last resort. It wipes the disk and the music with it, and
 [write and recovery](research/write-and-recovery-path.md) records that it may need a period Mac or legacy iTunes.
-The confirmation screen says both before the first write. The product owner's position is that nobody patches
+The confirmation screen says both before the first write. It does so as the warning built in
+[ticket 0147](../issues/distribution/0147-a-warning-before-the-app-writes-to-an-ipod.md): Install on the review step,
+on a first install, an update to a different core, or while `coreIsCurrent` hasn't answered, puts the warning in the
+review list's place instead of writing. It says what changes, names the player's backup folder as `backupFolder`
+gives it, with the home folder as `~`, and gives the way back the app has today: disk mode, then Put it back as it
+was, which the app offers only for an install that stopped part way. Back declines and writes nothing; only Agree
+calls `install`. It is asked every time, never remembered. An update that changes only features writes no firmware
+and is not warned about. The product owner's position is that nobody patches
 firmware on this without holding their music somewhere else.
 
 The installer records the release version it installed in `RainbOS/version.txt` on the music volume, and the

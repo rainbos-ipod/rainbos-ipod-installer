@@ -114,6 +114,24 @@ function reviewCaption(s: State): string {
   return parts.join(" ");
 }
 
+/**
+ * The warning before the iPod's software is written: what changes, where the copy taken first is kept, how to put it
+ * back, and Apple's restore as the last resort. The app puts its copy back only for an install that stopped part
+ * way (ticket 0063), so that is the way back it names.
+ */
+export function writeWarning(s: State): string[] {
+  const name = s.player?.name ?? "your iPod";
+  const version = s.release ? `RainbOS ${s.release.version}` : "RainbOS";
+  const where = s.backupFolder ? `in ${s.backupFolder}` : "in Application Support on this Mac";
+  return [
+    `${s.player?.rainbos ? `This rewrites the software on ${name} as` : `This replaces Apple's software on ${name} with`} ${version}. Your music stays.`,
+    `First we save a copy of its software on this Mac, ${where}. We keep it there.`,
+    "If the install stops part way, for example because the cable comes out, your iPod won't start until that copy is put back.",
+    "To put it back, hold Menu + centre until the Apple logo, then centre + Play. Plug the iPod into this Mac, open this app and choose Put it back as it was.",
+    "Apple's restore in Finder is the last resort. It erases your music, and it may not work for this iPod on a current Mac.",
+  ];
+}
+
 function artCaption(art: Art | null): string[] {
   if (!art) return [];
   if (art.kind === "failed") return [`Album art wasn't made: ${art.problem}.`];

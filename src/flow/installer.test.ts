@@ -50,6 +50,7 @@ describe("with Apple's file in Downloads", () => {
     installer.review();
     expect(state().phase).toBe("confirm");
     installer.install();
+    installer.agree();
     expect(state().phase).toBe("installing");
     await vi.advanceTimersByTimeAsync(1);
     expect(state().progress?.done).toBe(0);
@@ -87,6 +88,7 @@ describe("with Apple's file in Downloads", () => {
     const chosen = state().chosen;
     installer.review();
     installer.install();
+    installer.agree();
     await settle();
     installer.startAgain();
     await settle();
@@ -104,6 +106,7 @@ describe("making album art", () => {
     expect(state().chosen).toContain("album-art");
     installer.review();
     installer.install();
+    installer.agree();
     const counts: number[] = [];
     const unsubscribe = installer.subscribe(() => {
       const p = state().progress;
@@ -125,6 +128,7 @@ describe("making album art", () => {
     installer.toggle("album-art");
     installer.review();
     installer.install();
+    installer.agree();
     await settle();
     expect(state().progress?.steps).not.toContain("Making album art");
     expect(state().art).toBeNull();
@@ -269,6 +273,7 @@ describe("with RainbOS already installed", () => {
     installer.review();
     expect(reviewSummary(state())).toMatchObject({ adding: ["Quick Scroll"], removing: ["Album Artists"] });
     installer.install();
+    installer.agree();
     await settle();
     expect(state().phase).toBe("done");
     expect(install.mock.calls[0][0].extensions).toEqual(["quick-scroll"]);
@@ -281,6 +286,7 @@ describe("with RainbOS already installed", () => {
     // An older RainbOS: the new core is written.
     expect(state().coreCurrent).toBe(false);
     installer.install();
+    installer.agree();
     await settle();
     installer.startAgain();
     await settle();
@@ -348,6 +354,7 @@ describe("what an update removes", () => {
     await settle();
     expect(installButton(state())).toEqual({ label: "Update Michael's iPod", enabled: true });
     installer.install();
+    installer.agree();
     await settle();
     installer.startAgain();
     await settle();
@@ -360,6 +367,7 @@ describe("what an update removes", () => {
     expect(screenFor(state(), null).caption).toBe("Nothing changes: your iPod already has RainbOS 0.4 with these features.");
     const install = vi.spyOn(backend, "install");
     installer.install();
+    installer.agree();
     expect(state().phase).toBe("confirm");
     expect(install).not.toHaveBeenCalled();
 
@@ -449,6 +457,7 @@ describe("what an update updates", () => {
 
     const install = vi.spyOn(backend, "install");
     installer.install();
+    installer.agree();
     await vi.advanceTimersByTimeAsync(1);
     expect(install.mock.calls[0][0]).toMatchObject({ extensions: ["album-artists"], update: ["album-artists"] });
     expect(state().progress?.steps).toContain("Adding features to your iPod and updating Album Artists");
@@ -498,6 +507,7 @@ describe("what an update updates", () => {
     expect(reviewSummary(state())).toMatchObject({ updating: ["Album Artists"], keeping: [] });
     const install = vi.spyOn(backend, "install");
     installer.install();
+    installer.agree();
     await settle();
     expect(install.mock.calls[0][0].update).toEqual(["album-artists"]);
 
@@ -506,6 +516,82 @@ describe("what an update updates", () => {
     installer.toggleReplace("album-artists");
     installer.toggleReplace("album-artists");
     expect(changeOf(state(), "album-artists")).toBe("newer");
+  });
+});
+
+describe("the warning before the iPod's software is written", () => {
+  async function toReview(scenario: Scenario, backend = createMockBackend(scenario)) {
+    await arrive(scenario, backend);
+    if (state().phase === "firmware") installer.useFoundStock();
+    await settle();
+    installer.review();
+    await settle();
+    return { backend, install: vi.spyOn(backend, "install") };
+  }
+
+  it("asks before a first install, names the backup folder, and writes only once the person agrees", async () => {
+    const { install } = await toReview("fresh-found");
+    installer.agree();
+    expect(state().warning).toBe(false);
+    installer.install();
+    expect(state()).toMatchObject({ phase: "confirm", warning: true });
+    await settle();
+    expect(state().backupFolder).toBe("~/Library/Application Support/Rainbow iPod Installer/backups/mock-michael");
+    expect(install).not.toHaveBeenCalled();
+    installer.agree();
+    expect(state()).toMatchObject({ phase: "installing", warning: false });
+    await settle();
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(state().phase).toBe("done");
+  });
+
+  it("writes nothing when the person declines, and asks again at the next install", async () => {
+    const { install } = await toReview("fresh-found");
+    installer.install();
+    installer.back();
+    expect(state()).toMatchObject({ phase: "confirm", warning: false });
+    await settle();
+    expect(install).not.toHaveBeenCalled();
+    installer.install();
+    expect(state().warning).toBe(true);
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it("asks before an update that rewrites the software, and not before one that changes only features", async () => {
+    const { install } = await toReview("update");
+    expect(state().coreCurrent).toBe(false);
+    installer.install();
+    expect(state().warning).toBe(true);
+    installer.agree();
+    await settle();
+    expect(install).toHaveBeenCalledTimes(1);
+    installer.startAgain();
+    await settle();
+    installer.toggle("album-artists");
+    installer.review();
+    await settle();
+    expect(state().coreCurrent).toBe(true);
+    installer.install();
+    expect(state()).toMatchObject({ phase: "installing", warning: false });
+  });
+
+  it("asks while it isn't yet known whether the software changes", async () => {
+    const { backend } = await toReview("update");
+    vi.spyOn(backend, "coreIsCurrent").mockReturnValue(new Promise(() => {}));
+    installer.back();
+    installer.review();
+    expect(state().coreCurrent).toBeNull();
+    installer.install();
+    expect(state().warning).toBe(true);
+  });
+
+  it("still asks when the backup folder can't be named", async () => {
+    const backend = createMockBackend("fresh-found");
+    vi.spyOn(backend, "backupFolder").mockRejectedValue(new Error("no home"));
+    await toReview("fresh-found", backend);
+    installer.install();
+    await settle();
+    expect(state()).toMatchObject({ phase: "confirm", warning: true, backupFolder: null });
   });
 });
 
@@ -575,6 +661,7 @@ describe("refusals", () => {
     expect(state().phase).toBe("refused");
     expect(state().refusal).toEqual(refusal);
     installer.install();
+    installer.agree();
     installer.restore();
     await settle();
     expect(install).not.toHaveBeenCalled();
@@ -609,6 +696,7 @@ describe("with Rockbox's loader on the iPod", () => {
     installer.next();
     installer.review();
     installer.install();
+    installer.agree();
     await settle();
     expect(install.mock.calls[0][0].removeRockbox).toBe(true);
   });
@@ -720,6 +808,7 @@ describe("a player that comes and goes", () => {
     await settle();
     installer.review();
     installer.install();
+    installer.agree();
     await settle();
     expect(state().phase).toBe("failed");
     expect(state().problem).toBe("The copy didn't read back as written. Nothing was changed.");
@@ -775,6 +864,7 @@ describe("the music library's sizes", () => {
     installer.review();
     await settle();
     installer.install();
+    installer.agree();
     expect(state().phase).toBe("installing");
     expect(musicNotice(state())).toBeNull();
     await settle();
@@ -812,6 +902,7 @@ describe("the music library's sizes", () => {
     await settle();
     installer.repairMusic();
     installer.install();
+    installer.agree();
     expect(install).not.toHaveBeenCalled();
     expect(state().phase).toBe("confirm");
     await settle();

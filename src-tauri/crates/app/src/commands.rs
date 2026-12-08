@@ -497,6 +497,22 @@ pub async fn find_unfinished(player_id: String) -> Option<UnfinishedView> {
     recover::unfinished(&intent::state_dir(), &player_id).map(|u| UnfinishedView { started_at: store::iso8601(u.started_at_unix) })
 }
 
+/// The folder on this Mac that holds `player_id`'s backups, for the warning before a write. Refuses an id that isn't
+/// one.
+#[tauri::command]
+pub fn backup_folder(player_id: String) -> Result<String, String> {
+    let dir = store::dir(&intent::state_dir(), &player_id)?;
+    Ok(home_as_tilde(&dir, std::env::var_os("HOME").map(PathBuf::from).as_deref()))
+}
+
+/// `path` with the home folder written as ~, as a person reads it in Finder's Go to Folder.
+fn home_as_tilde(path: &Path, home: Option<&Path>) -> String {
+    match home.filter(|h| !h.as_os_str().is_empty()).and_then(|h| path.strip_prefix(h).ok()) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 /// The player as it is after a restore: as the backup has it, judged as the watcher judges a player.
 fn after_restore(mut report: Report, done: &Restored) -> Report {
     match &done.firmware {
@@ -548,6 +564,16 @@ mod tests {
     use installer_core::patch::Patch;
     use installer_core::release::{Card, Extension, MenuItem};
     use serde_json::json;
+
+    #[test]
+    fn the_backup_folder_is_named_from_the_home_folder() {
+        let home = Path::new("/Users/kim");
+        let dir = store::dir(&home.join("Library/Application Support/Rainbow iPod Installer"), "ipod-0a1b2c").unwrap();
+        assert_eq!(home_as_tilde(&dir, Some(home)), "~/Library/Application Support/Rainbow iPod Installer/backups/ipod-0a1b2c");
+        assert_eq!(home_as_tilde(Path::new("/state/backups/p"), Some(home)), "/state/backups/p");
+        assert_eq!(home_as_tilde(Path::new("/state/backups/p"), None), "/state/backups/p");
+        assert!(backup_folder("../etc".into()).is_err());
+    }
 
     fn extension(id: &str, name: &str, menu_item: Option<MenuItem>, conflicts: &[&str]) -> Extension {
         Extension {
