@@ -9,7 +9,8 @@ This repo uses a local Markdown tracker.
 - Groups are directories: `initial-research/` holds the installer decisions, the firmware direction and the
   RainbOS 4G map with its tickets; `features/` holds research for features after Album Artists, and the RainbOS 4G
   MVP map (0065) with its emulator and player tickets;
-  `installer-app/` holds the tickets that build the installer app.
+  `installer-app/` holds the tickets that build the installer app; `distribution/` holds the tickets that prepare
+  and publish the repositories and releases (from 0130).
 - A map is an issue labelled `wayfinder:map`. Its children list is kept by hand.
 - Tickets are child issues with `parent: NNNN` in frontmatter; a ticket outside any map leaves `parent` empty.
 
