@@ -1,4 +1,5 @@
-// Development only. A pretend player, Mac and release behind the seam, in memory. Nothing here touches a disk.
+// Development only. A pretend player, Mac and release (as if downloaded from GitHub) behind the seam, in memory.
+// Nothing here touches a disk.
 // Each scenario decides what the pretend player and Downloads hold; the mock then behaves as the real commands
 // will, including remembering an accepted file and what an install put on the player.
 import type { Backend, MusicCheck, OnPlayer, PlayerReport, Progress, Refusal, Release, StockFile } from "../backend/seam";
@@ -164,6 +165,8 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
   let remembered: StockFile | null =
     scenario === "update" || scenario === "music-drift" ? { path: `/Users/you/Documents/${STOCK_NAME}`, name: STOCK_NAME, remembered: true } : null;
   let wrongOffered = false;
+  // The offline scenario's first download finds no network, as the real one says it.
+  let offline = scenario === "offline";
   const listeners = new Set<(r: PlayerReport | null) => void>();
   let attached = false;
   // A supported player is reported while it is read, as the real one is.
@@ -240,7 +243,13 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
         window.removeEventListener("drop", drop);
       };
     },
-    readRelease: async () => structuredClone(RELEASE),
+    async readRelease() {
+      if (offline) {
+        offline = false;
+        throw new Error("This Mac couldn't reach GitHub to get RainbOS. Check that it's online, then try again.");
+      }
+      return structuredClone(RELEASE);
+    },
     readInstalled: async () => structuredClone(onPlayer),
     checkMusic: async () => ({ ...music }),
     async repairMusic() {

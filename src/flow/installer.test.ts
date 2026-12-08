@@ -815,6 +815,52 @@ describe("a player that comes and goes", () => {
   });
 });
 
+describe("getting RainbOS from GitHub", () => {
+  const OFFLINE = "This Mac couldn't reach GitHub to get RainbOS. Check that it's online, then try again.";
+
+  it("says it is getting RainbOS while the release downloads, then moves on", async () => {
+    const backend = createMockBackend("fresh-found");
+    let deliver: () => void = () => {};
+    const release = backend.readRelease();
+    backend.readRelease = () => new Promise((resolve) => (deliver = () => resolve(release)));
+    await arrive("fresh-found", backend);
+    expect(state().phase).toBe("fetching");
+    expect(screenFor(state(), null).caption).toMatch(/Getting the newest RainbOS/);
+    deliver();
+    await settle();
+    expect(state().phase).toBe("firmware");
+  });
+
+  it("says why it couldn't, writes nothing, and tries again", async () => {
+    const backend = createMockBackend("fresh-found");
+    const install = vi.spyOn(backend, "install");
+    const read = backend.readRelease;
+    let fails = 1;
+    backend.readRelease = vi.fn(async () => (fails-- > 0 ? Promise.reject(new Error(OFFLINE)) : read()));
+    await arrive("fresh-found", backend);
+    expect(state().phase).toBe("unavailable");
+    expect(state().problem).toBe(OFFLINE);
+    expect(screenFor(state(), null).caption).toBe(`${OFFLINE} Nothing was written to your iPod.`);
+    installer.review();
+    installer.install();
+    expect(install).not.toHaveBeenCalled();
+    installer.startAgain();
+    await settle();
+    expect(backend.readRelease).toHaveBeenCalledTimes(2);
+    expect(state().phase).toBe("firmware");
+    expect(state().problem).toBeNull();
+  });
+
+  it("stands for no network in the mock, then works on the second try", async () => {
+    await arrive("offline");
+    expect(state().phase).toBe("unavailable");
+    expect(state().problem).toMatch(/couldn't reach GitHub/);
+    installer.startAgain();
+    await settle();
+    expect(state().phase).toBe("firmware");
+  });
+});
+
 describe("the music library's sizes", () => {
   it("checks the library when the iPod is recognised and offers to repair the sizes that differ", async () => {
     const backend = await arrive("music-drift");

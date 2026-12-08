@@ -21,6 +21,8 @@ import type {
 export type Phase =
   | "waiting" // nothing plugged in
   | "reading" // a supported player is being read, while macOS asks for permission
+  | "fetching" // the newest RainbOS and its extensions are being downloaded and checked
+  | "unavailable" // RainbOS couldn't be downloaded or wasn't right; nothing was written
   | "refused" // a player we can't install on
   | "rockbox" // Rockbox's loader is on the player; installing replaces it, so we ask first
   | "interrupted" // a backup from an unfinished install is waiting
@@ -32,7 +34,7 @@ export type Phase =
   | "failed"; // an install or restore stopped; nothing more is written
 
 export const STEPS: { label: string; phases: Phase[] }[] = [
-  { label: "Connect", phases: ["waiting", "reading", "refused", "rockbox", "interrupted"] },
+  { label: "Connect", phases: ["waiting", "reading", "refused", "rockbox", "interrupted", "fetching", "unavailable"] },
   { label: "Apple's software", phases: ["firmware"] },
   { label: "Features", phases: ["features"] },
   { label: "Review", phases: ["confirm"] },
@@ -161,15 +163,20 @@ export function createInstaller(backend: Backend) {
     if (unfinished) return set({ ...fresh, phase: "interrupted", player, unfinished });
     if (refusal) return set({ ...fresh, phase: "refused", player, refusal });
     if (player.rockbox && !replaceRockbox) return set({ ...fresh, phase: "rockbox", player });
-    set({ ...fresh, player });
+    set({ ...fresh, phase: "fetching", player });
     // A check the back end can't make leaves no notice; it never holds up the install.
     backend.checkMusic(player.id).then((music) => gen === generation && set({ music }), () => {});
-    const [stock, release, onPlayer] = await Promise.all([
+    const [stock, got, onPlayer] = await Promise.all([
       backend.findStock(),
-      backend.readRelease(),
+      backend.readRelease().then(
+        (release) => ({ release }),
+        (e: unknown) => ({ problem: message(e) }),
+      ),
       player.rainbos ? backend.readInstalled(player.id) : Promise.resolve(null),
     ]);
     if (gen !== generation) return;
+    if ("problem" in got) return set({ phase: "unavailable", problem: got.problem });
+    const { release } = got;
     const known = { release, installed: onPlayer?.extensions ?? [], versions: onPlayer?.versions ?? {}, chosen: choose(release, onPlayer), notes: onPlayer?.notes ?? [], crashes: onPlayer?.crashes ?? [] };
     // A file the person chose before is still there, so there is nothing to ask for.
     if (stock?.remembered) return set({ phase: "features", stock: { kind: "ok", file: stock }, ...known });

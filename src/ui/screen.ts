@@ -178,6 +178,10 @@ export function screenFor(s: State, peek: string | null): Screen {
         rows: s.player ? [s.player.name, s.player.capacity, `Version ${s.player.software}`].map((label) => ({ label, plain: true })) : [],
         caption: "Reading your iPod's software. macOS asks for your password first. If Finder offers to restore the iPod, choose Cancel.",
       };
+    case "fetching":
+      return { title: "RainbOS", rows: [], caption: "Getting the newest RainbOS and its features from GitHub, and checking every file." };
+    case "unavailable":
+      return { title: "RainbOS", rows: [], caption: `${s.problem ?? "RainbOS couldn't be downloaded."} Nothing was written to your iPod.` };
     case "refused":
       return { title: "Not supported", rows: [], caption: refusalCaption(s) };
     case "rockbox":
