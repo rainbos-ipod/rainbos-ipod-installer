@@ -18,8 +18,9 @@ overwritten or removed.
 
 A released patch set for one model: the core's patch definitions and the extensions, with a manifest naming the
 stock build they were written against. Produced by the firmware repository's build, read by the shell. Never
-contains Apple's firmware bytes. How a downloaded bundle is verified before it is trusted is still open. Today a
-bundle is a release folder, which `rainbos-4g`'s `tools/release.py` writes and the app reads (ticket 0061).
+contains Apple's firmware bytes. The app downloads it from GitHub: the firmware release's manifest and core patch,
+and the extensions from the catalog, each checked against the size and SHA-256 listed for it (ticket 0146). In
+development a bundle can still be a release folder, which `rainbos-4g`'s `tools/release.py` writes (ticket 0061).
 
 ## Core
 

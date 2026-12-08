@@ -14,3 +14,4 @@ sha2 = "0.10"
 toml = "0.8"
 plist = "1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+ureq = "2"

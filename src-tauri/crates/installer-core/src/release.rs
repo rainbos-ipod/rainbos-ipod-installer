@@ -153,15 +153,19 @@ fn read_text(path: &Path) -> Result<String, ReleaseError> {
 /// The container's name and hook sites, from its header, and its version.
 fn container(path: &Path) -> Result<(String, Vec<Site>, Option<Version>), ReleaseError> {
     let b = fs::read(path).map_err(|e| err(path, e))?;
-    let bad = || err(path, "not an extension container");
+    parse_container(&b).ok_or_else(|| err(path, "not an extension container"))
+}
+
+/// A container's name, hook sites and version, or `None` when the bytes aren't a container.
+pub(crate) fn parse_container(b: &[u8]) -> Option<(String, Vec<Site>, Option<Version>)> {
     if b.len() < HEADER_BYTES || &b[..4] != MAGIC {
-        return Err(bad());
+        return None;
     }
     let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
     let text = |field: &[u8]| String::from_utf8_lossy(field.split(|&c| c == 0).next().unwrap_or_default()).into_owned();
     let hooks = word(0x14) as usize;
     if hooks > 64 || b.len() < HEADER_BYTES + hooks * HOOK_BYTES {
-        return Err(bad());
+        return None;
     }
     let sites = (0..hooks)
         .map(|i| {
@@ -169,7 +173,7 @@ fn container(path: &Path) -> Result<(String, Vec<Site>, Option<Version>), Releas
             Site { name: text(&b[at..at + 24]), address: word(at + 24) }
         })
         .collect();
-    Ok((text(&b[0x1c..0x30]), sites, container_version(&b)))
+    Some((text(&b[0x1c..0x30]), sites, container_version(b)))
 }
 
 /// Reads the release in `dir`.
@@ -238,6 +242,11 @@ pub fn read(dir: &Path) -> Result<Release, ReleaseError> {
         ));
     }
 
+    Ok(Release { version: raw.version, core: raw.core, core_patch, extensions: with_conflicts(extensions) })
+}
+
+/// The extensions with their conflicts filled in: each declared one, either way, and each pair that hooks one site.
+pub(crate) fn with_conflicts(extensions: Vec<(Extension, Vec<String>)>) -> Vec<Extension> {
     let mut conflicts = vec![Vec::<String>::new(); extensions.len()];
     for (i, (a, declared_a)) in extensions.iter().enumerate() {
         for (b, declared_b) in &extensions[i + 1..] {
@@ -250,7 +259,7 @@ pub fn read(dir: &Path) -> Result<Release, ReleaseError> {
             }
         }
     }
-    let extensions = extensions
+    extensions
         .into_iter()
         .zip(conflicts)
         .map(|((mut e, _), mut c)| {
@@ -258,6 +267,5 @@ pub fn read(dir: &Path) -> Result<Release, ReleaseError> {
             e.conflicts = c;
             e
         })
-        .collect();
-    Ok(Release { version: raw.version, core: raw.core, core_patch, extensions })
+        .collect()
 }

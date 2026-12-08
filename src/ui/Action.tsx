@@ -13,6 +13,14 @@ export default function Action({ state, installer }: { state: State; installer: 
       return <span className="animate-pulse text-zinc-400">Waiting for your iPod…</span>;
     case "reading":
       return <span className="animate-pulse text-zinc-400">Reading your iPod…</span>;
+    case "fetching":
+      return <span className="animate-pulse text-zinc-400">Getting RainbOS…</span>;
+    case "unavailable":
+      return (
+        <button className={main} onClick={installer.startAgain}>
+          Try again
+        </button>
+      );
     case "rockbox":
       return (
         <div className="flex gap-3">

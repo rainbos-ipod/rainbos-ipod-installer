@@ -35,7 +35,7 @@ Paths marked *planned* do not exist yet; they are where the named work goes when
 | `tools/` | The device probe and other one-off analysis. |
 | `docs/adr/` | *Planned.* Starts when a decision must be dated and immutable rather than edited in place. |
 | `src/` | The app's screens, in React and TypeScript. `backend/seam.ts` is the one seam of named commands they call, `flow/` moves the window from step to step, `ui/` draws it, with each model's iPod drawing in `ui/looks.ts`, and `dev/` holds the mock player and its scenario switch, which only development builds include. `package.json`, `vite.config.ts` and `index.html` at the top level build it. |
-| `src-tauri/` | Rust workspace. `firmware-format` parses and assembles firmware areas, `injector` moves bytes (files, and raw disks through `authopen`), `installer-core` holds model entries, input checks, patch files, release folders, the build, backups and the backup store, the intent record, finding and recognising an attached player, installing a release on one, firmware area and data volume, recovering an install that stopped part way, and checking and repairing the music database's file sizes, `album-art` reads a player's `iTunesDB` and converts the pictures embedded in its music into the album-art extension's `covers.bin`, `rainbow-installer` is the command line, and `app` is the Tauri app, whose commands answer the seam in `src/backend/seam.ts`. Model entries are data files compiled in. |
+| `src-tauri/` | Rust workspace. `firmware-format` parses and assembles firmware areas, `injector` moves bytes (files, and raw disks through `authopen`), `installer-core` holds model entries, input checks, patch files, release folders and downloading a release from GitHub, the build, backups and the backup store, the intent record, finding and recognising an attached player, installing a release on one, firmware area and data volume, recovering an install that stopped part way, and checking and repairing the music database's file sizes, `album-art` reads a player's `iTunesDB` and converts the pictures embedded in its music into the album-art extension's `covers.bin`, `rainbow-installer` is the command line, and `app` is the Tauri app, whose commands answer the seam in `src/backend/seam.ts`. Model entries are data files compiled in. |
 
 Patch definitions are not kept here. They belong to [../rainbos-4g](../rainbos-4g), which owns the firmware
 work, and reach the installer as files it reads, so this repository holds no catalogue that could disagree with
@@ -58,10 +58,14 @@ npm run check-release  # builds the release front end and fails if the mock is i
 npx tauri build        # the release app, which calls only the real commands
 ```
 
-The features step reads a RainbOS release folder, which `python3 tools/release.py --stock Firmware-4.3.1.1` in
-`rainbos-4g` writes to `rainbos-4g/build/release`. Set `RAINBOS_RELEASE` to another folder to read that one
-instead; a development build finds `../rainbos-4g/build/release` by itself. In the Tauri window, choose "Real
-commands where built" in the scenario switch to see it.
+The features step shows the newest RainbOS release on GitHub and the extensions catalog's features it supports,
+downloaded, checked and kept in Application Support (ticket 0146, see
+[the architecture](docs/architecture-installer.md#where-patches-come-from-and-what-the-user-is-shown)). The GitHub
+owner is a placeholder until RainbOS is published; set `RAINBOS_GITHUB_OWNER` to try another. For development, a
+local release folder still works: `python3 tools/release.py --stock Firmware-4.3.1.1` in `rainbos-4g` writes
+`rainbos-4g/build/release`, which a development build finds by itself, and `RAINBOS_RELEASE` names another folder,
+or `github` to download in a development build. In the Tauri window, choose "Real commands where built" in the
+scenario switch to see it.
 
 Finding the player is real. In the Tauri window, choose "Real commands where built" in the scenario switch and plug
 in a 4G mono in disk mode: the app finds it, asks macOS once for read access, and shows its name, capacity and

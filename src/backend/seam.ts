@@ -169,7 +169,12 @@ export interface Backend {
   openLink(url: string): Promise<void>;
   /** Reports the path of each file dropped on the window. Ticket 0060. */
   watchDrops(onDrop: (path: string) => void): Unsubscribe;
-  /** The release to install from. Ticket 0061. */
+  /**
+   * The release to install from: the newest on GitHub with the catalog's extensions its core supports, every file
+   * downloaded and checked, or a local folder in development. Rejects with words for the person when there is no
+   * network, a file isn't the one listed, the manifest or catalog can't be read, or the release needs a newer app.
+   * Tickets 0061 and 0146.
+   */
   readRelease(): Promise<Release>;
   /** The extensions already on the player, those offered before, and what it wrote at its last start. Ticket 0064. */
   readInstalled(playerId: string): Promise<OnPlayer>;

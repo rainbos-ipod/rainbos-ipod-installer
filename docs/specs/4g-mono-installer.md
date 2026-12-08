@@ -223,8 +223,9 @@ Handed on, not glossed over.
 - **Where extensions live on the data volume, and how the installer tells which are installed.** Settled with the
   loader in [ticket 0035](../../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
 - **Whether every 4G mono shares the USB identity** `05ac:1203` that the development player reports in disk mode.
-- **How a downloaded patch set is verified before it is trusted, and where a release comes from.** Raised by the
-  default being a download and deliberately unanswered.
+- **How a downloaded patch set is verified before it is trusted, and where a release comes from.** Settled in
+  ticket 0146: GitHub Releases and the extensions catalog, every file checked against its listed SHA-256 and size.
+  See [the installer architecture](../architecture-installer.md).
 - **Licence, and whether the repository goes public.** Deferred by the product owner until something has flashed
   a player once.
 - **The memory allowance and screen geometry for the model entry.** Both measurable on hardware we have.

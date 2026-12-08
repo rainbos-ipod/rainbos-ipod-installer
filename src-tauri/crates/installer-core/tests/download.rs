@@ -1,0 +1,399 @@
+//! Getting a release from GitHub: the newest firmware release and the extensions catalog, from a stand-in for
+//! GitHub on this machine. The core patch and the containers are made up, with no Apple bytes in them.
+
+use installer_core::download::{self, Source};
+use installer_core::model::Model;
+use installer_core::release::{MenuItem, Version};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+const APP: &str = "0.2.0";
+
+/// GitHub's API, its release downloads and raw.githubusercontent.com, all answered from `files` by path. Every
+/// path asked for is kept in `asked`.
+#[derive(Clone)]
+struct GitHub {
+    base: String,
+    files: Arc<Mutex<HashMap<String, (u16, Vec<u8>)>>>,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl GitHub {
+    fn start() -> GitHub {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let github = GitHub {
+            base: format!("http://{}", listener.local_addr().unwrap()),
+            files: Arc::default(),
+            asked: Arc::default(),
+        };
+        let serving = github.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+                loop {
+                    let mut header = String::new();
+                    if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+                        break;
+                    }
+                }
+                serving.asked.lock().unwrap().push(path.clone());
+                let (status, body) = serving.files.lock().unwrap().get(&path).cloned().unwrap_or((404, b"Not Found".to_vec()));
+                let head = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(head.as_bytes()).and_then(|_| stream.write_all(&body));
+            }
+        });
+        github
+    }
+
+    fn put(&self, path: &str, body: impl Into<Vec<u8>>) {
+        self.files.lock().unwrap().insert(path.to_string(), (200, body.into()));
+    }
+
+    fn fail(&self, path: &str, status: u16) {
+        self.files.lock().unwrap().insert(path.to_string(), (status, vec![]));
+    }
+
+    fn source(&self) -> Source {
+        Source { api: format!("{}/api", self.base), raw: format!("{}/raw", self.base), owner: "kim".into() }
+    }
+
+    fn asked(&self) -> Vec<String> {
+        std::mem::take(&mut *self.asked.lock().unwrap())
+    }
+
+    fn repository(&self) -> String {
+        format!("{}/kim/rainbos-extensions", self.base)
+    }
+}
+
+fn sha(b: &[u8]) -> String {
+    Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn core_patch() -> String {
+    format!(
+        r#"{{"format": 1, "name": "RainbOS core", "description": "Fixes.", "stock_sha256": "{}",
+  "writes": [{{"image": "osos", "offset": "0x1000", "data": "00000000", "expect": "new"}}]}}"#,
+        Model::ipod_4g_mono().stock_sha256
+    )
+}
+
+/// A container with the given name, hooks at the given sites, and the version trailer `build_ext.py` adds.
+fn rbx(name: &str, sites: &[u32], version: (u16, u16)) -> Vec<u8> {
+    let mut b = b"RBX1".to_vec();
+    b.extend(1u16.to_le_bytes());
+    b.extend(8u16.to_le_bytes());
+    for n in [4u32, 0, 0, sites.len() as u32, 0] {
+        b.extend(n.to_le_bytes());
+    }
+    let mut field = [0u8; 20];
+    field[..name.len()].copy_from_slice(name.as_bytes());
+    b.extend(field);
+    for address in sites {
+        b.extend([0u8; 24]);
+        b.extend(address.to_le_bytes());
+        b.extend([0u8; 8]);
+    }
+    b.extend([0u8; 4]);
+    b.extend(b"RBXV");
+    b.extend(version.0.to_le_bytes());
+    b.extend(version.1.to_le_bytes());
+    b
+}
+
+const MANIFEST_PATH: &str = "/dl/v0.2.0/rainbos-4g-manifest.json";
+const CORE_PATH: &str = "/dl/v0.2.0/rainbos-core.json";
+const LATEST_PATH: &str = "/api/repos/kim/rainbos-4g/releases/latest";
+const CATALOG_PATH: &str = "/raw/kim/rainbos-extensions/catalog/catalog.json";
+
+fn manifest(core: &[u8], minimum_app: &str) -> String {
+    format!(
+        r#"{{"schema": 1, "name": "RainbOS", "version": "0.2.0", "about": "RainbOS 0.2", "minimum_installer_version": "{minimum_app}",
+  "api": "1.8",
+  "compatibility": {{"target": "ipod-4g-mono", "retailos": "3.1.1", "apple_firmware": "Firmware-4.3.1.1",
+    "apple_firmware_sha256": "{}"}},
+  "core": {{"name": "RainbOS", "description": "Fixes and a safe start."}},
+  "components": {{"core": {{"format": "rainbos-core-patch-v1",
+    "files": {{"patch": {{"name": "rainbos-core.json", "size": {}, "sha256": "{}"}}}}}}}}}}"#,
+        Model::ipod_4g_mono().stock_sha256,
+        core.len(),
+        sha(core)
+    )
+}
+
+/// One catalog entry, its container served at its release download, with `extra` fields added.
+fn entry(github: &GitHub, id: &str, version: &str, min_api: &str, sites: &[u32], extra: &str) -> String {
+    let (major, minor) = version.split_once('.').unwrap();
+    let container = rbx(id, sites, (major.parse().unwrap(), minor.parse().unwrap()));
+    let path = format!("/kim/rainbos-extensions/releases/download/{id}/v{version}/{id}.rbx");
+    github.put(&path, container.clone());
+    format!(
+        r#"{{"id": "{id}", "name": "{id} name", "description": "Does {id}.", "where": "Music › {id}", "version": "{version}",
+  "min_api": "{min_api}", "tag": "{id}/v{version}", "url": "{}{path}", "sha256": "{}", "size": {}{extra}}}"#,
+        github.base,
+        sha(&container),
+        container.len()
+    )
+}
+
+/// A GitHub with release v0.2.0, its manifest naming `minimum_app`, and a catalog of `entries`.
+fn published(github: &GitHub, minimum_app: &str, entries: &[String]) {
+    let core = core_patch().into_bytes();
+    let manifest = manifest(&core, minimum_app);
+    github.put(
+        LATEST_PATH,
+        format!(
+            r#"{{"tag_name": "v0.2.0", "draft": false, "assets": [
+  {{"name": "rainbos-4g-manifest.json", "size": {}, "browser_download_url": "{}{MANIFEST_PATH}"}},
+  {{"name": "rainbos-core.json", "size": {}, "browser_download_url": "{}{CORE_PATH}"}}]}}"#,
+            manifest.len(),
+            github.base,
+            core.len(),
+            github.base
+        ),
+    );
+    github.put(MANIFEST_PATH, manifest);
+    github.put(CORE_PATH, core);
+    github.put(
+        CATALOG_PATH,
+        format!(r#"{{"format": 1, "repository": "{}", "extensions": [{}]}}"#, github.repository(), entries.join(",")),
+    );
+}
+
+fn cache(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("download-{name}"));
+    let _ = fs::remove_dir_all(&dir);
+    dir
+}
+
+/// Every file under `dir`, or none when it doesn't exist.
+fn files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else { return vec![] };
+    entries.flat_map(|e| {
+        let p = e.unwrap().path();
+        if p.is_dir() { files(&p) } else { vec![p] }
+    })
+    .collect()
+}
+
+fn fetch(github: &GitHub, cache: &Path) -> Result<installer_core::release::Release, String> {
+    download::release(&github.source(), cache, APP, &Model::ipod_4g_mono()).map_err(|e| e.to_string())
+}
+
+#[test]
+fn lists_the_newest_release_and_the_catalogs_extensions_its_api_supports() {
+    let github = GitHub::start();
+    let entries = [
+        entry(&github, "album-artists", "1.0", "1.8", &[0xd31b0],
+            r#", "menu_item": {"menu": "Music", "after": "Artists", "label": "Album Artists"}"#),
+        entry(&github, "older-api", "1.10", "1.2", &[0xd31b0], ""),
+        entry(&github, "newer-api", "1.0", "1.9", &[], ""),
+        entry(&github, "next-major", "1.0", "2.0", &[], ""),
+        entry(&github, "hello", "1.0", "1.0", &[], r#", "developer": true"#),
+        entry(&github, "up-next", "1.1", "1.8", &[0x2000], r#", "conflicts": ["album-artists"]"#),
+    ];
+    published(&github, APP, &entries);
+    let dir = cache("listed");
+    let r = fetch(&github, &dir).unwrap();
+
+    assert_eq!(r.version, "0.2");
+    assert_eq!((r.core.name.as_str(), r.core.description.as_str()), ("RainbOS", "Fixes and a safe start."));
+    assert_eq!(r.core_patch.name, "RainbOS core");
+    let listed: Vec<_> = r.extensions.iter().map(|e| (e.id.as_str(), e.version, e.conflicts.clone())).collect();
+    let v = |major, minor| Some(Version { major, minor });
+    assert_eq!(
+        listed,
+        [
+            // Declared by up-next, and older-api hooks the same site.
+            ("album-artists", v(1, 0), vec!["older-api".to_string(), "up-next".to_string()]),
+            ("older-api", v(1, 10), vec!["album-artists".to_string()]),
+            ("up-next", v(1, 1), vec!["album-artists".to_string()]),
+        ]
+    );
+    let artists = &r.extensions[0];
+    assert_eq!((artists.name.as_str(), artists.place.as_str()), ("album-artists name", "Music › album-artists"));
+    assert_eq!(artists.menu_item, Some(MenuItem { menu: "Music".into(), after: "Artists".into(), label: "Album Artists".into() }));
+    assert!(artists.container.starts_with(&dir), "{}", artists.container.display());
+    assert_eq!(fs::read(&artists.container).unwrap(), rbx("album-artists", &[0xd31b0], (1, 0)));
+}
+
+#[test]
+fn a_second_look_downloads_nothing_it_already_has() {
+    let github = GitHub::start();
+    published(&github, APP, &[entry(&github, "up-next", "1.1", "1.8", &[], "")]);
+    let dir = cache("again");
+    fetch(&github, &dir).unwrap();
+    let first = github.asked();
+    assert!(first.iter().any(|p| p == CORE_PATH) && first.iter().any(|p| p.ends_with("up-next.rbx")), "{first:?}");
+
+    let again = fetch(&github, &dir).unwrap();
+    assert_eq!(again.extensions.len(), 1);
+    assert_eq!(github.asked(), [LATEST_PATH, MANIFEST_PATH, CATALOG_PATH]);
+}
+
+#[test]
+fn refuses_a_release_that_needs_a_newer_app_and_downloads_nothing() {
+    let github = GitHub::start();
+    published(&github, "0.3.0", &[entry(&github, "up-next", "1.1", "1.8", &[], "")]);
+    let dir = cache("newer-app");
+    let e = fetch(&github, &dir).unwrap_err();
+    assert!(e.contains("RainbOS 0.2.0 needs version 0.3.0") && e.contains("this is 0.2.0"), "{e}");
+    assert!(!github.asked().contains(&CORE_PATH.to_string()));
+    assert!(files(&dir).is_empty());
+}
+
+#[test]
+fn refuses_a_file_whose_hash_or_size_is_not_the_one_listed_and_keeps_nothing() {
+    let github = GitHub::start();
+    published(&github, APP, &[entry(&github, "up-next", "1.1", "1.8", &[], "")]);
+    let path = "/kim/rainbos-extensions/releases/download/up-next/v1.1/up-next.rbx";
+    let mut tampered = rbx("up-next", &[], (1, 1));
+    tampered[40] ^= 1;
+    github.put(path, tampered);
+    let dir = cache("tampered");
+    let e = fetch(&github, &dir).unwrap_err();
+    assert!(e.contains("up-next.rbx") && e.contains("SHA-256"), "{e}");
+    assert!(files(&dir).is_empty(), "{:?}", files(&dir));
+
+    github.put(path, [rbx("up-next", &[], (1, 1)), vec![0]].concat());
+    let e = fetch(&github, &dir).unwrap_err();
+    assert!(e.contains("up-next.rbx") && e.contains("bytes"), "{e}");
+    assert!(files(&dir).is_empty());
+
+    published(&github, APP, &[]);
+    github.put(CORE_PATH, core_patch().replace("Fixes", "fixes"));
+    let e = fetch(&github, &dir).unwrap_err();
+    assert!(e.contains("rainbos-core.json") && e.contains("SHA-256"), "{e}");
+    assert!(files(&dir).is_empty());
+}
+
+#[test]
+fn a_cached_file_that_changed_is_downloaded_again() {
+    let github = GitHub::start();
+    published(&github, APP, &[entry(&github, "up-next", "1.1", "1.8", &[], "")]);
+    let dir = cache("changed");
+    let r = fetch(&github, &dir).unwrap();
+    fs::write(&r.extensions[0].container, b"damaged").unwrap();
+    github.asked();
+    let r = fetch(&github, &dir).unwrap();
+    assert_eq!(fs::read(&r.extensions[0].container).unwrap(), rbx("up-next", &[], (1, 1)));
+    assert!(github.asked().iter().any(|p| p.ends_with("up-next.rbx")));
+}
+
+#[test]
+fn without_a_network_says_so_and_writes_nothing() {
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let source = Source { api: base.clone(), raw: base, owner: "kim".into() };
+    let dir = cache("offline");
+    let e = download::release(&source, &dir, APP, &Model::ipod_4g_mono()).unwrap_err().to_string();
+    assert!(e.contains("couldn't reach GitHub") && e.contains("online"), "{e}");
+    assert!(files(&dir).is_empty());
+}
+
+#[test]
+fn says_when_there_is_no_release_yet() {
+    let github = GitHub::start();
+    let e = fetch(&github, &cache("none")).unwrap_err();
+    assert!(e.contains("no RainbOS release") && e.contains("kim/rainbos-4g"), "{e}");
+
+    published(&github, APP, &[]);
+    github.fail(CATALOG_PATH, 500);
+    let e = fetch(&github, &cache("no-catalog")).unwrap_err();
+    assert!(e.contains("catalog") && e.contains("500"), "{e}");
+}
+
+#[test]
+fn refuses_a_manifest_or_catalog_it_cant_read() {
+    let github = GitHub::start();
+    let dir = cache("bad");
+    published(&github, APP, &[]);
+    github.put(MANIFEST_PATH, "not json");
+    let e = fetch(&github, &dir).unwrap_err();
+    assert!(e.contains("rainbos-4g-manifest.json"), "{e}");
+
+    published(&github, APP, &[]);
+    let schema2 = manifest(core_patch().as_bytes(), APP).replace(r#""schema": 1"#, r#""schema": 2"#);
+    github.put(MANIFEST_PATH, schema2);
+    let e = fetch(&github, &dir).unwrap_err();
+    assert!(e.contains("schema 2"), "{e}");
+
+    published(&github, APP, &[]);
+    let other = manifest(core_patch().as_bytes(), APP).replace(&Model::ipod_4g_mono().stock_sha256, &"0".repeat(64));
+    github.put(MANIFEST_PATH, other);
+    let e = fetch(&github, &dir).unwrap_err();
+    assert!(e.contains("different Apple software"), "{e}");
+
+    published(&github, APP, &[]);
+    github.put(CATALOG_PATH, format!(r#"{{"format": 2, "repository": "{}", "extensions": []}}"#, github.repository()));
+    let e = fetch(&github, &dir).unwrap_err();
+    assert!(e.contains("catalog") && e.contains("format 2"), "{e}");
+
+    // An id becomes a file name on the player, so one that isn't a plain name is refused.
+    let bad = entry(&github, "up-next", "1.1", "1.8", &[], "").replace(r#""id": "up-next""#, r#""id": "../up-next""#);
+    published(&github, APP, &[bad]);
+    let e = fetch(&github, &dir).unwrap_err();
+    assert!(e.contains("catalog") && e.contains("../up-next"), "{e}");
+
+    // A link outside the catalog's repository is refused.
+    let elsewhere = entry(&github, "up-next", "1.1", "1.8", &[], "").replace("/kim/rainbos-extensions/", "/mallory/x/");
+    published(&github, APP, &[elsewhere]);
+    let e = fetch(&github, &dir).unwrap_err();
+    assert!(e.contains("catalog") && e.contains("mallory"), "{e}");
+
+    // A container that holds another extension, or another version, than its entry says.
+    let path = "/kim/rainbos-extensions/releases/download/up-next/v1.1/up-next.rbx";
+    let wrong = entry(&github, "up-next", "1.1", "1.8", &[], "");
+    let other = rbx("up-next", &[], (1, 0));
+    let wrong = wrong.replace(&sha(&rbx("up-next", &[], (1, 1))), &sha(&other));
+    published(&github, APP, &[wrong]);
+    github.put(path, other);
+    let e = fetch(&github, &dir).unwrap_err();
+    assert!(e.contains("up-next") && e.contains("version 1.0") && e.contains("1.1"), "{e}");
+    assert!(files(&dir).is_empty(), "{:?}", files(&dir));
+}
+
+/// The real thing, when the release's files from `tools/release.py --assets` and a catalog from `tools/catalog.py
+/// build` are named: `RAINBOS_RELEASE_ASSETS` and `RAINBOS_CATALOG_BUILD` (the folder holding `catalog.json` and
+/// `assets/`). The catalog's links are pointed at the stand-in.
+#[test]
+fn reads_a_release_and_catalog_the_tools_made() {
+    let (Some(assets), Some(built)) = (std::env::var_os("RAINBOS_RELEASE_ASSETS"), std::env::var_os("RAINBOS_CATALOG_BUILD"))
+    else {
+        return;
+    };
+    let (assets, built) = (PathBuf::from(assets), PathBuf::from(built));
+    let github = GitHub::start();
+    let mut listed = vec![];
+    for f in files(&assets) {
+        let name = f.file_name().unwrap().to_string_lossy().into_owned();
+        let bytes = fs::read(&f).unwrap();
+        listed.push(format!(r#"{{"name": "{name}", "size": {}, "browser_download_url": "{}/dl/{name}"}}"#, bytes.len(), github.base));
+        github.put(&format!("/dl/{name}"), bytes);
+    }
+    github.put(LATEST_PATH, format!(r#"{{"tag_name": "v0.2.0", "assets": [{}]}}"#, listed.join(",")));
+    let catalog: serde_json::Value = serde_json::from_slice(&fs::read(built.join("catalog.json")).unwrap()).unwrap();
+    let repository = catalog["repository"].as_str().unwrap().to_string();
+    for e in catalog["extensions"].as_array().unwrap() {
+        let id = e["id"].as_str().unwrap();
+        let path = e["url"].as_str().unwrap().replace(&repository, "/kim/rainbos-extensions");
+        github.put(&path, fs::read(built.join("assets").join(id).join(format!("{id}.rbx"))).unwrap());
+    }
+    github.put(CATALOG_PATH, serde_json::to_string(&catalog).unwrap().replace(&repository, &github.repository()));
+
+    let r = fetch(&github, &cache("real")).unwrap();
+    assert_eq!(r.core.name, "RainbOS");
+    assert!(!r.core_patch.writes.is_empty());
+    assert_eq!(r.extensions.len(), catalog["extensions"].as_array().unwrap().len());
+    assert!(r.extensions.iter().all(|e| e.version.is_some() && !e.sites.is_empty()));
+}
