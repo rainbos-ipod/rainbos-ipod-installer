@@ -11,6 +11,7 @@ import MusicNotice from "./MusicNotice";
 import { lookFor } from "./looks";
 import Review from "./Review";
 import { screenFor } from "./screen";
+import Warning from "./Warning";
 
 export default function App({ backend }: { backend: Backend }) {
   const installer = useMemo(() => createInstaller(backend), [backend]);
@@ -45,7 +46,7 @@ export default function App({ backend }: { backend: Backend }) {
           </p>
         </div>
         {state.phase === "features" && <Features state={state} installer={installer} onPeek={setPeek} />}
-        {state.phase === "confirm" && <Review state={state} />}
+        {state.phase === "confirm" && (state.warning ? <Warning state={state} /> : <Review state={state} />)}
       </main>
 
       <footer className="flex justify-center px-8 pt-4">

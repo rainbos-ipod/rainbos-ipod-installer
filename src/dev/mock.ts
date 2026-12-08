@@ -267,6 +267,7 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
       announce();
       return art ? { ok: true, art: { kind: "made", withArt: ALBUMS.withArt, withoutArt: ALBUMS.total - ALBUMS.withArt } } : { ok: true };
     },
+    backupFolder: async (playerId) => `~/Library/Application Support/Rainbow iPod Installer/backups/${playerId}`,
     findUnfinished: async () => (unfinished ? { startedAt: "2026-12-05T21:14:00Z" } : null),
     async restoreBackup(_playerId, onProgress) {
       await walk(RESTORE_STEPS, onProgress);

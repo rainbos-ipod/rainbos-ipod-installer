@@ -190,6 +190,11 @@ export interface Backend {
    * backups folder. Writes nothing when every size matches. Ticket 0139.
    */
   repairMusic(playerId: string): Promise<MusicRepair>;
+  /**
+   * The folder on this Mac that holds this player's backups, with the home folder written as ~, for the warning
+   * before a write. Ticket 0147.
+   */
+  backupFolder(playerId: string): Promise<string>;
   /** The intent record's unfinished install for this player, or null; another player's is never offered. Ticket 0063. */
   findUnfinished(playerId: string): Promise<Unfinished | null>;
   /**

@@ -71,6 +71,13 @@ export type State = {
    * until the back end answers.
    */
   coreCurrent: boolean | null;
+  /**
+   * The person is shown what a write to the iPod's software changes, where its backup is kept and how to put it
+   * back, and is asked to agree before anything is written.
+   */
+  warning: boolean;
+  /** The folder on this Mac that holds the player's backups, for the warning; null until the back end answers. */
+  backupFolder: string | null;
   progress: Progress | null;
   /** What the album art came to, after an install with Album Art. */
   art: Art | null;
@@ -108,6 +115,8 @@ const initial: State = {
   notes: [],
   crashes: [],
   coreCurrent: null,
+  warning: false,
+  backupFolder: null,
   progress: null,
   art: null,
   unfinished: null,
@@ -200,6 +209,17 @@ export function createInstaller(backend: Backend) {
     );
   };
 
+  const canInstall = () => state.stock.kind === "ok" && installButton(state).enabled && !state.repairingMusic;
+
+  function write() {
+    const { player, stock, chosen } = state;
+    if (!player || stock.kind !== "ok") return;
+    set({ phase: "installing", warning: false, progress: null });
+    const update = chosen.filter((id) => ["update", "replace"].includes(changeOf(state, id) ?? ""));
+    const request = { playerId: player.id, stockPath: stock.file.path, extensions: chosen, update, removeRockbox: player.rockbox };
+    void run((p) => backend.install(request, p), { restored: false });
+  }
+
   async function run(work: (onProgress: (p: Progress) => void) => Promise<Outcome>, done: Partial<State>) {
     try {
       const outcome = await work((progress) => set({ progress }));
@@ -253,6 +273,7 @@ export function createInstaller(backend: Backend) {
     back() {
       if (state.phase === "interrupted" && !state.restoring) set({ confirmingRestore: false });
       else if (state.phase === "features") set({ phase: "firmware" });
+      else if (state.phase === "confirm" && state.warning) set({ warning: false });
       else if (state.phase === "confirm") set({ phase: "features", coreCurrent: null });
     },
     toggle(id: string) {
@@ -284,13 +305,24 @@ export function createInstaller(backend: Backend) {
       // Without an answer, the install decides for itself, so the review says the software may change.
       void backend.coreIsCurrent(player.id, stock.file.path).then(answer, () => answer(false));
     },
+    /**
+     * Installs, or first shows the warning when the install may write the iPod's software: on a first install, an
+     * update to a different core, and while it isn't yet known which.
+     */
     install() {
-      const { player, stock, phase, chosen } = state;
-      if (phase !== "confirm" || !player || stock.kind !== "ok" || !installButton(state).enabled || state.repairingMusic) return;
-      set({ phase: "installing", progress: null });
-      const update = chosen.filter((id) => ["update", "replace"].includes(changeOf(state, id) ?? ""));
-      const request = { playerId: player.id, stockPath: stock.file.path, extensions: chosen, update, removeRockbox: player.rockbox };
-      void run((p) => backend.install(request, p), { restored: false });
+      const { player, phase } = state;
+      if (phase !== "confirm" || !player || state.warning || !canInstall()) return;
+      if (reviewSummary(state).software === "same") return write();
+      set({ warning: true });
+      const gen = generation;
+      backend.backupFolder(player.id).then(
+        (backupFolder) => gen === generation && set({ backupFolder }),
+        () => {},
+      );
+    },
+    /** From the warning: the person agrees, so the install goes ahead. */
+    agree() {
+      if (state.phase === "confirm" && state.warning && canInstall()) write();
     },
     /** Sets the music library's sizes to the files', then checks it again. Not while an install is under way. */
     repairMusic() {
