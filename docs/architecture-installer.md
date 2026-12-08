@@ -404,8 +404,40 @@ containers that hook one site, which the core's loader would refuse. Writes an e
 `patch_word` at run time are not in the container, so only a declared conflict covers them. The app reads
 `RAINBOS_RELEASE`, or in a development build `../rainbos-4g/build/release`.
 
-Two things were left unanswered in ticket 0018 on purpose: how a downloaded patch set is verified before it is
-trusted, and where a patch set release comes from and how it is made.
+**The app downloads a release from GitHub**, settled 2026-12-08 in
+[ticket 0146](../issues/distribution/0146-the-app-downloads-the-firmware-and-extensions.md) on the decisions of
+[ticket 0130](../issues/initial-research/0130-how-to-share-rainbos-repositories-licences-and-releases.md). This
+answers the two questions ticket 0018 left open: where a release comes from, and how a download is checked before
+it is trusted. [`download.rs`](../src-tauri/crates/installer-core/src/download.rs) reads two inputs:
+
+- The newest published firmware release of `<owner>/rainbos-4g`, from GitHub's
+  `repos/<owner>/rainbos-4g/releases/latest`. Its asset `rainbos-4g-manifest.json`, schema 1, is described in
+  `rainbos-4g`'s `docs/release-manifest.md`: the version, the extension API the core provides, the oldest app that
+  can install it, the SHA-256 of the Apple firmware it is built against, the core's card, and the core's patch
+  `rainbos-core.json` with its size and SHA-256. A release carries no extensions.
+- The extensions catalog, format 1, from
+  `raw.githubusercontent.com/<owner>/rainbos-extensions/catalog/catalog.json`, described in `rainbos-extensions`'
+  `catalog/README.md`: each extension's card, version, the API it needs (`min_api`), and its container's link, size
+  and SHA-256.
+
+The app refuses a manifest schema or catalog format it doesn't know, a release whose `minimum_installer_version` is
+newer than the app (the workspace version, 0.2.0 now), and a release built for other Apple firmware than the model
+entry's, before downloading anything else. It offers only the catalog's extensions whose `min_api` the release's
+API supports, the same major and a minor no newer, and hides `developer` ones. It downloads the core's patch and
+every offered container, since they are a few kilobytes each and the selection screen needs their hook sites to
+find conflicts; a catalog id must be a plain extension name and every link must be a release download of the
+catalog's own repository. Each file must have the listed size and SHA-256, and each container the catalog's id and
+version. Only when every file checks are the new ones kept, named by their SHA-256, in `downloads/` in the app's
+folder in Application Support, so a refusal keeps nothing and writes nothing to the player. A kept file is checked
+again before it is used, so a second install downloads only the manifest and the catalog. No network, a refused
+file, a manifest or catalog that can't be read, and a release that needs a newer app each stop the app on the
+Connect step with words for the person and Try again.
+
+The owner is not decided, so `download::OWNER` is the placeholder `OWNER`, and `RAINBOS_GITHUB_OWNER` overrides it.
+The app keeps the release it showed and installs from that one. `RAINBOS_RELEASE` still names a local release
+folder; `RAINBOS_RELEASE=github` downloads in a development build, which otherwise reads
+`../rainbos-4g/build/release` when it is there. Versions of extensions are compared with what is on the player as
+before (ticket 0122). Old downloads are never deleted yet.
 
 ## What stops a write, with no override
 
@@ -519,7 +551,6 @@ the injector.
   while it was likely open and the retry worked after it was dismissed; test it with the dialog left open on
   purpose. See [write and recovery](research/write-and-recovery-path.md#measured-on-the-development-player-2026-12-03).
 - Whether disk mode still answers with a missing or bad directory, which the restore promise rests on.
-- How a downloaded patch set is verified, and where a patch set release comes from, both left open in 0018.
 - Whether `aupd` moves, which now depends only on how large the core grows, since extensions live in the heap
   rather than in the image. See [the firmware spec](specs/rainbos-4g-firmware.md).
 - The extension container, settled in ticket
