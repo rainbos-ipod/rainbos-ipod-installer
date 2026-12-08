@@ -1,0 +1,438 @@
+//! Getting a release from GitHub, as decided in ticket 0130: the newest firmware release from `rainbos-4g`'s GitHub
+//! Releases, and the extensions from `rainbos-extensions`' catalog. `rainbos-4g`'s `docs/release-manifest.md` and
+//! `rainbos-extensions`' `catalog/README.md` describe both.
+//!
+//! The release's manifest says which app it needs, the extension API its core provides and each file's size and
+//! SHA-256; the catalog lists each extension with the API it needs and its container's size and SHA-256. Only the
+//! extensions the core's API supports are offered. Every file is checked before any is kept, so a refusal leaves
+//! nothing behind. Kept files are named by their SHA-256 in the cache folder and checked again when used, so a
+//! second look downloads nothing it already has. The manifest and the catalog are asked for every time, since they
+//! say what is newest.
+
+use crate::model::Model;
+use crate::patch::Patch;
+use crate::release::{self, Card, Extension, MenuItem, Release, ReleaseError, Version};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The GitHub account that holds the repositories. Not decided yet, so a placeholder until RainbOS is published;
+/// `RAINBOS_GITHUB_OWNER` overrides it.
+pub const OWNER: &str = "OWNER";
+pub const FIRMWARE_REPOSITORY: &str = "rainbos-4g";
+pub const EXTENSIONS_REPOSITORY: &str = "rainbos-extensions";
+/// The firmware release's asset the app reads first.
+pub const MANIFEST: &str = "rainbos-4g-manifest.json";
+const SCHEMA: u32 = 1;
+const CATALOG_FORMAT: u32 = 1;
+const CORE_FORMAT: &str = "rainbos-core-patch-v1";
+/// The most any one download may be. The core's patch is about 90 KB and a container a few.
+const MOST_BYTES: u64 = 16 << 20;
+
+/// Where releases come from: GitHub's API, the host that serves raw files from a branch, and the account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    pub api: String,
+    pub raw: String,
+    pub owner: String,
+}
+
+impl Source {
+    pub fn github() -> Source {
+        let owner = std::env::var("RAINBOS_GITHUB_OWNER").ok().filter(|o| !o.is_empty()).unwrap_or_else(|| OWNER.into());
+        Source { api: "https://api.github.com".into(), raw: "https://raw.githubusercontent.com".into(), owner }
+    }
+
+    fn latest(&self) -> String {
+        format!("{}/repos/{}/{FIRMWARE_REPOSITORY}/releases/latest", self.api, self.owner)
+    }
+
+    fn catalog(&self) -> String {
+        format!("{}/{}/{EXTENSIONS_REPOSITORY}/catalog/catalog.json", self.raw, self.owner)
+    }
+}
+
+#[derive(Deserialize)]
+struct Latest {
+    tag_name: String,
+    assets: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    browser_download_url: String,
+}
+
+#[derive(Deserialize)]
+struct Schema {
+    schema: u32,
+}
+
+#[derive(Deserialize)]
+struct Manifest {
+    version: String,
+    minimum_installer_version: String,
+    api: String,
+    compatibility: Compatibility,
+    core: Card,
+    components: Components,
+}
+
+#[derive(Deserialize)]
+struct Compatibility {
+    apple_firmware_sha256: String,
+}
+
+#[derive(Deserialize)]
+struct Components {
+    core: Component,
+}
+
+#[derive(Deserialize)]
+struct Component {
+    format: String,
+    files: HashMap<String, Listed>,
+}
+
+#[derive(Deserialize)]
+struct Listed {
+    name: String,
+    size: u64,
+    sha256: String,
+}
+
+#[derive(Deserialize)]
+struct Format {
+    format: u32,
+}
+
+#[derive(Deserialize)]
+struct Catalog {
+    repository: String,
+    extensions: Vec<Entry>,
+}
+
+#[derive(Deserialize)]
+struct Entry {
+    id: String,
+    name: String,
+    description: String,
+    #[serde(rename = "where")]
+    place: String,
+    version: String,
+    min_api: String,
+    url: String,
+    sha256: String,
+    size: u64,
+    menu_item: Option<MenuItem>,
+    #[serde(default)]
+    developer: bool,
+    #[serde(default)]
+    conflicts: Vec<String>,
+}
+
+fn problem(what: impl Into<String>) -> ReleaseError {
+    ReleaseError(what.into())
+}
+
+fn sha256_hex(b: &[u8]) -> String {
+    Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// An app or release version, `X.Y.Z`, as numbers.
+fn semver(s: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = s.split('.').map(|p| if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) { p.parse().ok() } else { None });
+    let v = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(v)
+}
+
+/// An extension id: lower-case words joined by hyphens, at most 19 characters. It names the file on the player.
+fn is_id(s: &str) -> bool {
+    (1..=19).contains(&s.len())
+        && !s.starts_with('-')
+        && s.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+}
+
+enum Got {
+    Body(Vec<u8>),
+    Status(u16),
+}
+
+struct Net {
+    agent: ureq::Agent,
+}
+
+const OFFLINE: &str = "This Mac couldn't reach GitHub to get RainbOS. Check that it's online, then try again.";
+
+impl Net {
+    fn new() -> Net {
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(15))
+            .timeout(Duration::from_secs(120))
+            .user_agent(concat!("rainbow-ipod-installer/", env!("CARGO_PKG_VERSION")))
+            .build();
+        Net { agent }
+    }
+
+    fn get(&self, url: &str, accept: &str) -> Result<Got, ReleaseError> {
+        let response = match self.agent.get(url).set("Accept", accept).call() {
+            Ok(r) => r,
+            Err(ureq::Error::Status(code, _)) => return Ok(Got::Status(code)),
+            Err(ureq::Error::Transport(_)) => return Err(problem(OFFLINE)),
+        };
+        let mut body = Vec::new();
+        response.into_reader().take(MOST_BYTES + 1).read_to_end(&mut body).map_err(|_| problem(OFFLINE))?;
+        if body.len() as u64 > MOST_BYTES {
+            return Err(problem(format!("{url} is larger than any file RainbOS needs, so it was not used.")));
+        }
+        Ok(Got::Body(body))
+    }
+
+    /// The body, or a refusal naming `what` when GitHub answers with an error.
+    fn body(&self, url: &str, accept: &str, what: &str) -> Result<Vec<u8>, ReleaseError> {
+        match self.get(url, accept)? {
+            Got::Body(b) => Ok(b),
+            Got::Status(code) => Err(refused(code, what)),
+        }
+    }
+}
+
+/// What to say when GitHub answers `code` to a request for `what`.
+fn refused(code: u16, what: &str) -> ReleaseError {
+    match code {
+        403 | 429 => problem(format!(
+            "GitHub turned away the request for {what}, as it does when asked too often. Try again in an hour."
+        )),
+        _ => problem(format!("GitHub answered {code} when asked for {what}. Try again later.")),
+    }
+}
+
+/// A file a manifest or the catalog lists: where to get it, its name, size and SHA-256, the extension it is kept
+/// under, and what listed it, for a refusal.
+struct Wanted<'a> {
+    url: &'a str,
+    name: &'a str,
+    size: u64,
+    sha256: &'a str,
+    ext: &'a str,
+    lister: &'a str,
+}
+
+/// A file to keep: where the cache has or will have it, and its bytes when it was just downloaded.
+struct Kept {
+    path: PathBuf,
+    fresh: Option<Vec<u8>>,
+}
+
+/// The file `w` describes, from the cache when it is there and still checks, or else downloaded and checked.
+fn checked(net: &Net, cache: &Path, w: &Wanted) -> Result<(Vec<u8>, Kept), ReleaseError> {
+    let Wanted { url, name, size, sha256, ext, lister } = *w;
+    let path = cache.join(format!("{sha256}.{ext}"));
+    if let Ok(b) = fs::read(&path) {
+        if b.len() as u64 == size && sha256_hex(&b) == sha256 {
+            return Ok((b, Kept { path, fresh: None }));
+        }
+    }
+    let b = net.body(url, "application/octet-stream", name)?;
+    if b.len() as u64 != size {
+        return Err(problem(format!(
+            "{name} from GitHub is {} bytes, not the {size} bytes {lister} lists, so nothing was kept. Try again later.",
+            b.len()
+        )));
+    }
+    if sha256_hex(&b) != sha256 {
+        return Err(problem(format!(
+            "{name} from GitHub isn't the file {lister} lists: its SHA-256 differs, so nothing was kept. Try again later."
+        )));
+    }
+    Ok((b.clone(), Kept { path, fresh: Some(b) }))
+}
+
+/// The newest release on `source` and the extensions its core supports, every file checked and kept in `cache`.
+/// Refuses a release that needs an app newer than `app_version` or that was built for other Apple software than
+/// `model`'s, without downloading its files.
+pub fn release(source: &Source, cache: &Path, app_version: &str, model: &Model) -> Result<Release, ReleaseError> {
+    let net = Net::new();
+    let repository = format!("github.com/{}/{FIRMWARE_REPOSITORY}", source.owner);
+    let latest = match net.get(&source.latest(), "application/vnd.github+json")? {
+        Got::Body(b) => b,
+        Got::Status(404) => return Err(problem(format!("There's no RainbOS release at {repository} yet."))),
+        Got::Status(code) => return Err(refused(code, "the newest RainbOS release")),
+    };
+    let latest: Latest = serde_json::from_slice(&latest)
+        .map_err(|e| problem(format!("GitHub's answer about the newest RainbOS release can't be read: {e}.")))?;
+    let tag = &latest.tag_name;
+    let asset = |name: &str| {
+        latest.assets.iter().find(|a| a.name == name).ok_or_else(|| {
+            problem(format!("RainbOS {tag} at {repository} has no {name}, so it can't be installed."))
+        })
+    };
+
+    let manifest = net.body(&asset(MANIFEST)?.browser_download_url, "application/octet-stream", MANIFEST)?;
+    let unreadable = |e: &dyn std::fmt::Display| problem(format!("{MANIFEST} in RainbOS {tag} can't be read: {e}."));
+    let schema: Schema = serde_json::from_slice(&manifest).map_err(|e| unreadable(&e))?;
+    if schema.schema != SCHEMA {
+        return Err(problem(format!(
+            "{MANIFEST} in RainbOS {tag} is schema {}, which this app can't read. Download the newest Rainbow iPod \
+             Installer, then try again.",
+            schema.schema
+        )));
+    }
+    let manifest: Manifest = serde_json::from_slice(&manifest).map_err(|e| unreadable(&e))?;
+    let version = &manifest.version;
+    let release_version = semver(version).ok_or_else(|| unreadable(&format!("{version:?} is not a version such as 0.2.0")))?;
+    let needs = &manifest.minimum_installer_version;
+    let needed = semver(needs).ok_or_else(|| unreadable(&format!("{needs:?} is not a version such as 0.2.0")))?;
+    let app = semver(app_version).unwrap_or_default();
+    if needed > app {
+        return Err(problem(format!(
+            "RainbOS {version} needs version {needs} or newer of the Rainbow iPod Installer, and this is \
+             {app_version}. Download the newest installer, then try again."
+        )));
+    }
+    if manifest.compatibility.apple_firmware_sha256 != model.stock_sha256 {
+        return Err(problem(format!(
+            "RainbOS {version} is built for different Apple software than {} on the {}, so this app can't install it.",
+            model.build, model.name
+        )));
+    }
+    let api: Version = manifest.api.parse().map_err(|e| unreadable(&e))?;
+    let core = &manifest.components.core;
+    if core.format != CORE_FORMAT {
+        return Err(unreadable(&format!("its core is {:?}, which this app can't install", core.format)));
+    }
+    let patch = core.files.get("patch").ok_or_else(|| unreadable(&"its core lists no patch"))?;
+    if !is_sha256(&patch.sha256) {
+        return Err(unreadable(&format!("{:?} is not a SHA-256", patch.sha256)));
+    }
+
+    let catalog = catalog(&net, source)?;
+    let lister = format!("RainbOS {version}'s {MANIFEST}");
+    let wanted = Wanted {
+        url: &asset(&patch.name)?.browser_download_url,
+        name: &patch.name,
+        size: patch.size,
+        sha256: &patch.sha256,
+        ext: "json",
+        lister: &lister,
+    };
+    let (core_bytes, core_kept) = checked(&net, cache, &wanted)?;
+    let core_text = String::from_utf8(core_bytes).map_err(|e| problem(format!("{} can't be read: {e}.", patch.name)))?;
+    let core_patch = Patch::from_json(&core_text).map_err(|e| problem(format!("{} can't be read: {e}.", patch.name)))?;
+
+    let mut kept = vec![core_kept];
+    let mut extensions = Vec::new();
+    for e in catalog.into_iter().filter(|e| !e.developer) {
+        let min_api: Version = e.min_api.parse().map_err(|why| problem(format!("The extensions catalog can't be used: {why}.")))?;
+        if min_api.major != api.major || min_api.minor > api.minor {
+            continue;
+        }
+        let file = format!("{}.rbx", e.id);
+        let wanted =
+            Wanted { url: &e.url, name: &file, size: e.size, sha256: &e.sha256, ext: "rbx", lister: "the extensions catalog" };
+        let (bytes, k) = checked(&net, cache, &wanted)?;
+        let (name, sites, held) = release::parse_container(&bytes)
+            .ok_or_else(|| problem(format!("{file} from the extensions catalog is not an extension container.")))?;
+        let listed: Version = e.version.parse().map_err(|why| problem(format!("The extensions catalog can't be used: {why}.")))?;
+        if name != e.id {
+            return Err(problem(format!("{file} from the extensions catalog holds the extension {name:?}, not {:?}.", e.id)));
+        }
+        if held != Some(listed) {
+            let held = held.map_or("no version".to_string(), |v| format!("version {v}"));
+            return Err(problem(format!("{file} from the extensions catalog holds {held}, but the catalog gives {listed}.")));
+        }
+        extensions.push((
+            Extension {
+                id: e.id,
+                name: e.name,
+                description: e.description,
+                place: e.place,
+                menu_item: e.menu_item,
+                conflicts: Vec::new(),
+                sites,
+                container: k.path.clone(),
+                version: held,
+            },
+            e.conflicts,
+        ));
+        kept.push(k);
+    }
+
+    for k in kept {
+        let Some(b) = k.fresh else { continue };
+        let keep = || -> std::io::Result<()> {
+            fs::create_dir_all(cache)?;
+            let part = k.path.with_extension("part");
+            fs::write(&part, &b)?;
+            fs::rename(&part, &k.path)
+        };
+        keep().map_err(|e| problem(format!("The download couldn't be kept in {}: {e}.", cache.display())))?;
+    }
+
+    let (major, minor, _) = release_version;
+    Ok(Release {
+        version: format!("{major}.{minor}"),
+        core: manifest.core,
+        core_patch,
+        extensions: release::with_conflicts(extensions),
+    })
+}
+
+/// The catalog's entries, each checked as far as it can be without its container.
+fn catalog(net: &Net, source: &Source) -> Result<Vec<Entry>, ReleaseError> {
+    let body = match net.get(&source.catalog(), "application/json")? {
+        Got::Body(b) => b,
+        Got::Status(404) => {
+            return Err(problem(format!(
+                "There's no extensions catalog at github.com/{}/{EXTENSIONS_REPOSITORY} yet.",
+                source.owner
+            )))
+        }
+        Got::Status(code) => return Err(refused(code, "the extensions catalog")),
+    };
+    let bad = |why: String| problem(format!("The extensions catalog can't be used: {why}."));
+    let format: Format = serde_json::from_slice(&body).map_err(|e| bad(e.to_string()))?;
+    if format.format != CATALOG_FORMAT {
+        return Err(bad(format!(
+            "it is format {}, which this app can't read. Download the newest Rainbow iPod Installer, then try again",
+            format.format
+        )));
+    }
+    let catalog: Catalog = serde_json::from_slice(&body).map_err(|e| bad(e.to_string()))?;
+    let downloads = format!("{}/releases/download/", catalog.repository);
+    for e in &catalog.extensions {
+        if !is_id(&e.id) {
+            return Err(bad(format!("{:?} is not an extension id", e.id)));
+        }
+        if !e.url.starts_with(&downloads) {
+            return Err(bad(format!("{} links to {}, outside {}", e.id, e.url, catalog.repository)));
+        }
+        if !is_sha256(&e.sha256) {
+            return Err(bad(format!("{}'s sha256 {:?} is not a SHA-256", e.id, e.sha256)));
+        }
+        e.version.parse::<Version>().map_err(|why| bad(format!("{}: {why}", e.id)))?;
+    }
+    Ok(catalog.extensions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_compare_as_numbers() {
+        assert!(semver("0.10.0") > semver("0.9.1"));
+        assert_eq!(semver("1.2"), None);
+        assert_eq!(semver("1.2.x"), None);
+        assert_eq!(semver("1.2.3.4"), None);
+    }
+}

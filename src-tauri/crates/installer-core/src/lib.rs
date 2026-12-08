@@ -1,5 +1,5 @@
 //! Everything above the injector that needs no window: the model entry, the stock firmware the person supplies,
-//! patch files, building the intended image, the checks that refuse a write, backups and the intent record, and
+//! releases downloaded from GitHub, patch files, building the intended image, the checks that refuse a write, backups and the intent record, and
 //! installing a release on a player and reading what it left there, and checking and repairing the sizes its music
 //! database records.
 
@@ -8,6 +8,7 @@ pub mod backup;
 pub mod build;
 pub mod checks;
 pub mod devices;
+pub mod download;
 pub mod hex;
 pub mod install;
 pub mod intent;
