@@ -2,6 +2,7 @@
 
 use crate::stock::{self, StockCheck, StockFile};
 use installer_core::attached::{self, MacDisk, MacOs};
+use installer_core::download;
 use installer_core::install::{self, Installed};
 use installer_core::intent;
 use installer_core::model::Model;
@@ -203,30 +204,66 @@ impl From<Release> for ReleaseView {
     }
 }
 
-/// The release folder: `RAINBOS_RELEASE` when set, and otherwise, in a development build, the one
-/// `rainbos-4g`'s `tools/release.py` writes beside this repository. Where a release comes from by default is
-/// still open.
-fn release_dir() -> Result<PathBuf, String> {
-    if let Some(dir) = std::env::var_os("RAINBOS_RELEASE") {
-        return Ok(PathBuf::from(dir));
-    }
-    if cfg!(debug_assertions) {
-        // src-tauri/crates/app, up to the folder that holds this repository and rainbos-4g.
-        let beside = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../rainbos-4g/build/release");
-        if beside.exists() {
-            return Ok(beside);
-        }
-    }
-    Err("No RainbOS release to install from. Build one with rainbos-4g's tools/release.py and set RAINBOS_RELEASE \
-         to its folder."
-        .into())
+/// Where the release to install comes from.
+#[derive(Debug, PartialEq)]
+enum ReleaseFrom {
+    Folder(PathBuf),
+    GitHub,
 }
 
-/// The release to install from: the core's card and the extensions a person can choose.
+/// `RAINBOS_RELEASE` names a release folder, as `rainbos-4g`'s `tools/release.py` writes it, or `github`. Unset, a
+/// development build uses the folder that tool writes beside this repository when there is one, and every other
+/// build downloads the newest release from GitHub.
+fn release_from(setting: Option<std::ffi::OsString>, development: bool, beside: &Path) -> ReleaseFrom {
+    match setting {
+        Some(s) if s == "github" => ReleaseFrom::GitHub,
+        Some(dir) => ReleaseFrom::Folder(PathBuf::from(dir)),
+        None if development && beside.exists() => ReleaseFrom::Folder(beside.to_path_buf()),
+        None => ReleaseFrom::GitHub,
+    }
+}
+
+fn load_release() -> Result<Release, String> {
+    // src-tauri/crates/app, up to the folder that holds this repository and rainbos-4g.
+    let beside = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../rainbos-4g/build/release");
+    let result = match release_from(std::env::var_os("RAINBOS_RELEASE"), cfg!(debug_assertions), &beside) {
+        ReleaseFrom::Folder(dir) => release::read(&dir),
+        ReleaseFrom::GitHub => download::release(
+            &download::Source::github(),
+            &intent::state_dir().join("downloads"),
+            env!("CARGO_PKG_VERSION"),
+            &Model::ipod_4g_mono(),
+        ),
+    };
+    result.map_err(|e| e.to_string())
+}
+
+/// The release the person was last shown, which an install then uses, so it installs what they chose from.
+#[derive(Default)]
+pub struct Releases(Arc<Mutex<Option<Release>>>);
+
+/// The release last read, or a fresh one when none has been.
+fn current_release(releases: &Mutex<Option<Release>>) -> Result<Release, String> {
+    if let Some(r) = releases.lock().expect("the release's lock").clone() {
+        return Ok(r);
+    }
+    let r = load_release()?;
+    *releases.lock().expect("the release's lock") = Some(r.clone());
+    Ok(r)
+}
+
+/// The release to install from: the core's card and the extensions a person can choose, downloaded from GitHub and
+/// checked, or read from a local folder in development.
 #[tauri::command]
-pub fn read_release() -> Result<ReleaseView, String> {
-    let dir = release_dir()?;
-    release::read(&dir).map(ReleaseView::from).map_err(|e| e.to_string())
+pub async fn read_release(releases: State<'_, Releases>) -> Result<ReleaseView, String> {
+    let shared = Arc::clone(&releases.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let r = load_release();
+        *shared.lock().expect("the release's lock") = r.as_ref().ok().cloned();
+        r.map(ReleaseView::from)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The seam's `InstallRequest`.
@@ -404,11 +441,16 @@ pub async fn repair_music(player_id: String, watchers: State<'_, Watchers>) -> R
 /// True when the attached player already holds the firmware the release builds from Apple's file at
 /// `stock_path`, so installing changes only its features and never opens the firmware area.
 #[tauri::command]
-pub async fn core_is_current(player_id: String, stock_path: String, watchers: State<'_, Watchers>) -> Result<bool, String> {
+pub async fn core_is_current(
+    player_id: String,
+    stock_path: String,
+    watchers: State<'_, Watchers>,
+    releases: State<'_, Releases>,
+) -> Result<bool, String> {
     let Ok((report, _)) = attached(&watchers.0, &player_id) else { return Ok(false) };
     let model = Model::ipod_4g_mono();
     let stock = stock::load(Path::new(&stock_path), &model)?;
-    let release = release::read(&release_dir()?).map_err(|e| e.to_string())?;
+    let release = current_release(&releases.0)?;
     let req = install::Request {
         player: &player_id,
         stock: &stock,
@@ -424,9 +466,15 @@ pub async fn core_is_current(player_id: String, stock_path: String, watchers: St
 /// Backs up, builds, writes and copies the extensions onto the attached player, streaming progress, then
 /// reports the player as it is now to every window that watches. The write asks macOS for permission first.
 #[tauri::command]
-pub async fn install(request: InstallRequest, on_progress: Channel<Progress>, watchers: State<'_, Watchers>) -> Result<Outcome, String> {
+pub async fn install(
+    request: InstallRequest,
+    on_progress: Channel<Progress>,
+    watchers: State<'_, Watchers>,
+    releases: State<'_, Releases>,
+) -> Result<Outcome, String> {
     let shared = Arc::clone(&watchers.0);
-    tauri::async_runtime::spawn_blocking(move || match install_now(&request, &on_progress, &shared) {
+    let releases = Arc::clone(&releases.0);
+    tauri::async_runtime::spawn_blocking(move || match install_now(&request, &on_progress, &shared, &releases) {
         Ok(art) => Outcome { art: art.as_ref().map(ArtView::from), ..Outcome::from(Ok(())) },
         Err(m) => Outcome::from::<()>(Err(m)),
     })
@@ -447,11 +495,12 @@ fn install_now(
     request: &InstallRequest,
     on_progress: &Channel<Progress>,
     shared: &Mutex<Subscribers>,
+    releases: &Mutex<Option<Release>>,
 ) -> Result<Option<install::Art>, String> {
     let model = Model::ipod_4g_mono();
     let (report, disk) = attached(shared, &request.player_id)?;
     let stock = stock::load(Path::new(&request.stock_path), &model)?;
-    let release = release::read(&release_dir()?).map_err(|e| e.to_string())?;
+    let release = current_release(releases)?;
     let req = install::Request {
         player: &request.player_id,
         stock: &stock,
@@ -626,8 +675,20 @@ mod tests {
     }
 
     #[test]
+    fn the_release_comes_from_github_unless_a_folder_is_named_or_a_development_build_has_one_beside_it() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let nowhere = here.join("no-such-release");
+        let folder = |p: &Path| ReleaseFrom::Folder(p.to_path_buf());
+        assert_eq!(release_from(Some("/r".into()), false, &nowhere), folder(Path::new("/r")));
+        assert_eq!(release_from(Some("github".into()), true, here), ReleaseFrom::GitHub);
+        assert_eq!(release_from(None, true, here), folder(here));
+        assert_eq!(release_from(None, true, &nowhere), ReleaseFrom::GitHub);
+        assert_eq!(release_from(None, false, here), ReleaseFrom::GitHub);
+    }
+
+    #[test]
     fn reads_the_release_rainbos_release_names() {
-        let Some(dir) = std::env::var_os("RAINBOS_RELEASE") else { return };
+        let Some(dir) = std::env::var_os("RAINBOS_RELEASE").filter(|d| d != "github") else { return };
         let shown = release::read(Path::new(&dir)).map(ReleaseView::from).unwrap();
         assert!(shown.extensions.iter().all(|e| e.id != "hello"));
         assert!(shown.extensions.iter().all(|e| e.version.is_some()), "every extension carries its version");
