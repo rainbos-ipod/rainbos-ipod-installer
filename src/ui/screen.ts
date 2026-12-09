@@ -1,6 +1,6 @@
 // What the big iPod's own screen shows, and the caption under it, for each moment of the flow.
 import type { Art, Backup, Extension } from "../backend/seam";
-import { changeOf, reviewSummary, type Change, type State } from "../flow/installer";
+import { canRestore, changeOf, reviewSummary, type Change, type State } from "../flow/installer";
 
 /** A line on the iPod's screen; `plain` for a line that leads nowhere, which has no arrow. */
 export type Row = { label: string; highlight?: boolean; isNew?: boolean; plain?: boolean };
@@ -214,7 +214,11 @@ export function screenFor(s: State, peek: string | null): Screen {
     case "unavailable":
       return { title: "RainbOS", rows: [], caption: `${s.problem ?? "RainbOS couldn't be downloaded."} Nothing was written to your iPod.` };
     case "refused":
-      return { title: "Not supported", rows: [], caption: refusalCaption(s) };
+      return {
+        title: "Not supported",
+        rows: [],
+        caption: refusalCaption(s) + (canRestore(s) ? " A copy of its software is saved on this Mac, and we can put it back." : ""),
+      };
     case "rockbox":
       return {
         title: "Rockbox",

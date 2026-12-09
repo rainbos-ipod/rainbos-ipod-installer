@@ -80,6 +80,15 @@ describe("what the iPod and caption say about the player", () => {
     expect(captions[3]).toMatch(/Finder.*Cancel/);
   });
 
+  it("says a refused iPod's saved copy can go back, when there is one", () => {
+    const refusal: Refusal = { kind: "unexpected-layout", detail: "its firmware area's directory doesn't parse" };
+    const copy = { id: "a.bin", takenAt: "2026-11-30T12:00:00Z", holds: "apple" as const, problem: null };
+    expect(screenFor(at({ phase: "refused", refusal }), null).caption).not.toMatch(/saved/);
+    expect(screenFor(at({ phase: "refused", refusal, backups: [copy] }), null).caption).toMatch(
+      /won't change it\. A copy of its software is saved on this Mac, and we can put it back\.$/,
+    );
+  });
+
   it("says to eject the iPod after an install, and where to find each feature", () => {
     const release = {
       version: "0.2",
