@@ -3,6 +3,7 @@ name = "rainbow-installer"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 album-art = { path = "../album-art" }
