@@ -2,7 +2,7 @@
 //! pictures embedded in the library's music files and writes `RainbOS/art/covers.bin`, which the album-art
 //! extension reads: one 48 x 48 picture in the screen's own format for each album and artist that has art, and a
 //! "no art" entry for each one it scanned and found none for. The layout and the reasons are in
-//! docs/research/album-art-on-the-4g-mono.md.
+//! rainbos-4g's docs/research/album-art-on-the-4g-mono.md.
 //!
 //! The file, all numbers little-endian:
 //!
