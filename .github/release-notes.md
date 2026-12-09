@@ -1,0 +1,34 @@
+The Rainbow iPod Installer {{version}} for Mac. It installs [RainbOS](https://github.com/rainbos-ipod/rainbos-4g),
+patched-stock firmware for the iPod 4th generation with a monochrome screen, and the extensions you pick.
+
+## Download
+
+- **{{dmg}}**: open it and drag Rainbow iPod Installer into Applications.
+- **{{zip}}**: the same app, zipped, if you'd rather not use a disk image.
+
+Both run on Apple silicon and Intel Macs.
+
+The app downloads the newest RainbOS firmware release and the extensions catalog from GitHub when you reach the
+features step, so it needs an internet connection. It never ships Apple's firmware: download `iPod_4.3.1.1.ipsw`
+from Apple as the [README](https://github.com/rainbos-ipod/rainbow-ipod-installer#readme) explains, and the app
+finds it in your Downloads folder.
+
+## Opening the app
+
+This app is not signed or notarised by Apple yet, so macOS refuses to open it the first time and says Apple could
+not check it for malicious software. To open it:
+
+1. Open Rainbow iPod Installer from Applications. macOS refuses it; click **Done**.
+2. Open **System Settings**, choose **Privacy & Security**, and scroll down to Security. It names Rainbow iPod
+   Installer with an **Open Anyway** button; the button appears for about an hour after step 1.
+3. Click **Open Anyway**, then **Open Anyway** again in the dialog, and enter your Mac's password if asked.
+
+From then on it opens like any other app. This is the only way on macOS 15 Sequoia and later: Control-clicking
+the app and choosing Open no longer gets past the warning. On macOS 14 Sonoma and earlier, Control-click the app
+in Applications, choose **Open**, then **Open** again.
+
+If you prefer Terminal, this clears the download's quarantine flag so the app opens directly:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Rainbow iPod Installer.app"
+```
