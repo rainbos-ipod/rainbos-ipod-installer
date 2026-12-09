@@ -170,7 +170,7 @@ fn ids(list: &[&str]) -> Vec<String> {
 
 fn backups(state: &Path) -> Vec<PathBuf> {
     let dir = state.join("backups").join(PLAYER);
-    let mut out: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().unwrap() == "bin").collect();
+    let mut out: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "bin")).collect();
     out.sort();
     out
 }
@@ -381,6 +381,111 @@ fn a_saved_copy_that_no_longer_checks_out_is_not_written_back() {
     assert!(!disk.opened);
     assert_eq!(fs::read(&disk.area).unwrap(), half);
     assert!(recover::unfinished(&state, PLAYER).is_some());
+}
+
+/// The file name of a backup in the store.
+fn name_of(path: &Path) -> String {
+    path.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+#[test]
+fn a_finished_install_is_put_back_from_any_saved_copy_keeping_the_music() {
+    let dir = folder("put-back");
+    let (stock, state) = (synthetic::stock(), dir.join("state"));
+    let mut disk = FakeDisk::new(&dir, &stock);
+    empty_itunesdb(&disk.volume);
+    let chosen = ids(&["album-artists"]);
+    let first = versioned(&dir, "0.1", 0x1000, "c0ffee00");
+    let apple = install::run(&mut disk, &model(), &state, &request(&first, &stock, &chosen, false), &mut |_| {}).unwrap();
+    let with_01 = fs::read(&disk.area).unwrap();
+    let second = versioned(&dir, "0.2", 0x1000, "deadbeef0badf00d");
+    let req = Request { osos_on_player: Some(&osos_sha(&with_01)), ..request(&second, &stock, &chosen, false) };
+    let rainbos = install::run(&mut disk, &model(), &state, &req, &mut |_| {}).unwrap();
+    // A music database's backup sits beside them and is not a copy of the software.
+    fs::write(state.join("backups").join(PLAYER).join("iTunesDB-2026-12-06T194402Z"), b"db").unwrap();
+
+    let saved = recover::saved(&state, PLAYER, &model());
+    let names: Vec<_> = saved.iter().map(|s| s.name.clone()).collect();
+    assert_eq!(names, [name_of(&rainbos.backup.unwrap()), name_of(apple.backup.as_ref().unwrap())]);
+    assert!(saved[0].taken_at_unix >= saved[1].taken_at_unix && saved[1].taken_at_unix > 0);
+    let holds = |s: &recover::Saved| s.firmware.as_ref().map(|f| (f.stock_osos, f.rockbox));
+    assert_eq!((holds(&saved[0]), holds(&saved[1])), (Some((false, false)), Some((true, false))));
+    assert!(saved.iter().all(|s| s.problem.is_none()));
+    assert!(recover::saved(&state, "ipod-ffffffffffff", &model()).is_empty());
+
+    fs::write(disk.volume.join("RainbOS/ext/album-art.rbx.tmp"), b"half").unwrap();
+    let music = disk.volume.join("iPod_Control/iTunes/iTunesDB");
+    let library = fs::read(&music).unwrap();
+    let mut seen = Vec::new();
+    let done = recover::put_back(&mut disk, &model(), &state, PLAYER, &saved[1].name, false, &mut |n| seen.push(n)).unwrap();
+
+    assert_eq!(seen, [0, 1, 2, 3]);
+    assert_eq!(recover::steps(false), recover::STEPS);
+    assert_eq!(fs::read(&disk.area).unwrap(), stock);
+    assert!(!state.join("intent.json").exists());
+    assert_eq!(done.firmware.as_ref().map(|f| f.stock_osos), Ok(true));
+    assert_eq!((done.tidy_problem, done.remove_problem), (None, None));
+    // Left alone, RainbOS's folder keeps its files, less the temporary one; Apple's software never loads them.
+    assert_eq!(volume::extensions(&disk.volume).unwrap(), chosen);
+    assert!(!disk.volume.join("RainbOS/ext/album-art.rbx.tmp").exists());
+    assert_eq!(fs::read(&music).unwrap(), library);
+    assert_eq!(backups(&state).len(), 2, "a restore takes no new backup");
+
+    // The person can choose to remove RainbOS's folder too; the music stays.
+    install::run(&mut disk, &model(), &state, &request(&first, &stock, &chosen, false), &mut |_| {}).unwrap();
+    let removing = recover::steps(true);
+    assert_eq!(removing[2], recover::REMOVING);
+    let done = recover::put_back(&mut disk, &model(), &state, PLAYER, &saved[1].name, true, &mut |_| {}).unwrap();
+    assert_eq!(fs::read(&disk.area).unwrap(), stock);
+    assert_eq!((done.version, done.remove_problem), (None, None));
+    assert!(!disk.volume.join("RainbOS").exists());
+    assert_eq!(fs::read(&music).unwrap(), library);
+}
+
+#[test]
+fn a_saved_copy_that_is_not_this_players_or_has_changed_is_not_written_back() {
+    let dir = folder("put-back-refused");
+    let (stock, state) = (synthetic::stock(), dir.join("state"));
+    let rel = release(&dir, 0x1000, "c0ffee00");
+    let mut disk = FakeDisk::new(&dir, &stock);
+    let done = install::run(&mut disk, &model(), &state, &request(&rel, &stock, &ids(&[]), false), &mut |_| {}).unwrap();
+    let installed = fs::read(&disk.area).unwrap();
+    let path = done.backup.unwrap();
+    let name = name_of(&path);
+    // Another player's copy, in its own folder.
+    let other = state.join("backups/ipod-ffffffffffff");
+    fs::create_dir_all(&other).unwrap();
+    fs::copy(&path, other.join("x.bin")).unwrap();
+    fs::copy(backup::sidecar(&path), other.join("x.bin.json")).unwrap();
+    (disk.opened, disk.mounted) = (false, false);
+
+    let refused = |disk: &mut FakeDisk, name: &str| {
+        let err = recover::put_back(disk, &model(), &state, PLAYER, name, true, &mut |_| {}).unwrap_err();
+        assert!(err.ends_with("Nothing was written to your iPod."), "{err}");
+        err
+    };
+    for name in ["x.bin", "../ipod-ffffffffffff/x.bin", "", ".."] {
+        let err = refused(&mut disk, name);
+        assert!(err.contains("isn't one of this iPod's saved copies"), "{name}: {err}");
+    }
+
+    // Another player's install stopped part way: its intent record is not this restore's to replace.
+    let record = r#"{"operation":"write","target":"ipod-ffffffffffff","backup":"x.bin","backup_sha256":"00"}"#;
+    fs::write(state.join("intent.json"), record).unwrap();
+    assert!(refused(&mut disk, &name).contains("Another iPod's install"));
+    assert_eq!(fs::read_to_string(state.join("intent.json")).unwrap(), record);
+    fs::remove_file(state.join("intent.json")).unwrap();
+
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[0x10] ^= 1;
+    fs::write(&path, bytes).unwrap();
+    let listed = recover::saved(&state, PLAYER, &model());
+    assert!(listed[0].problem.is_some() && listed[0].firmware.is_none());
+    assert!(refused(&mut disk, &name).contains("no longer hashes"));
+
+    assert!(!disk.opened && !disk.mounted);
+    assert_eq!(fs::read(&disk.area).unwrap(), installed);
+    assert!(disk.volume.join("RainbOS").exists());
 }
 
 /// Apple's stock binary, a captured firmware area and a release built by `rainbos-4g`'s `tools/release.py`, when

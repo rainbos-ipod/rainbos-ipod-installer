@@ -37,7 +37,7 @@ a player, or an image built from one, which is why dumps and stock images live i
 ticket 0058. The screens call
 the back end only through the `Backend` interface in `src/backend/seam.ts`, one typed function per command:
 `supportedModel`, `watchPlayer`, `findStock`, `chooseStockFile`, `checkStock`, `openLink`, `readRelease`,
-`readInstalled`, `checkMusic` and `repairMusic` (added in 0139), `coreIsCurrent` (added in 0064), `install`, `findUnfinished`, `restoreBackup`, `backupFolder` (added in 0147) and `watchDrops`. Each is a Tauri command of the same
+`readInstalled`, `checkMusic` and `repairMusic` (added in 0139), `coreIsCurrent` (added in 0064), `install`, `findUnfinished`, `findBackups` (added in 0152), `restoreBackup`, `backupFolder` (added in 0147) and `watchDrops`. Each is a Tauri command of the same
 name in snake case in the `app` crate, and `watchPlayer`, `install` and `restoreBackup` stream over a Tauri channel.
 `watchDrops`, added in ticket 0060, is the exception: it
 listens to Tauri's own drop event, the only place a dropped file's path is known. The flow in
@@ -499,14 +499,26 @@ stops part way is offered again. It then mounts the music volume and deletes the
 RepriseOS v0.5.0 cleans up abandoned uploads; the extensions are left alone, since the install copies them only
 after the firmware write. The player is then reported as the backup has it.
 
+**Putting back any saved copy**, built in
+ticket 0152. `findBackups` lists the
+player's copies in its own backup folder, newest first, with when each was taken and what it holds (Apple's
+software, Apple's with Rockbox's loader, or RainbOS), or why it can't go back, as `recover::saved` reads them. The
+flow asks for them once the player is read, and again after an install, and offers Put back a saved copy on a
+refusal (so a player in disk mode that no longer starts), the Rockbox question, Apple's software, Features and Done.
+The person picks a copy, the newest of Apple's chosen first, and whether to remove the `RainbOS/` folder from the
+music volume too; the music is never touched. `restoreBackup` with the copy's name runs `recover::put_back`, which
+refuses a name outside the player's folder, a copy that no longer hashes as its sidecar records, and any restore
+while another player's install is unfinished, before opening the disk. It writes through the same `ops::restore`
+and reread as recovery, then sweeps the `.tmp` files or removes the folder.
+
 Apple's restore through iTunes or Finder is the last resort. It wipes the disk and the music with it, and
 [write and recovery](../../rainbos-4g/docs/research/write-and-recovery-path.md) records that it may need a period Mac or legacy iTunes.
 The confirmation screen says both before the first write. It does so as the warning built in
 ticket 0147: Install on the review step,
 on a first install, an update to a different core, or while `coreIsCurrent` hasn't answered, puts the warning in the
 review list's place instead of writing. It says what changes, names the player's backup folder as `backupFolder`
-gives it, with the home folder as `~`, and gives the way back the app has today: disk mode, then Put it back as it
-was, which the app offers only for an install that stopped part way. Back declines and writes nothing; only Agree
+gives it, with the home folder as `~`, and gives the way back: plug the iPod in and choose Put back a saved copy,
+first putting it in disk mode if it won't start, or Put it back as it was after an install that stopped part way. Back declines and writes nothing; only Agree
 calls `install`. It is asked every time, never remembered. An update that changes only features writes no firmware
 and is not warned about. The product owner's position is that nobody patches
 firmware on this without holding their music somewhere else.

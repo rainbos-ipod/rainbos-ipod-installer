@@ -8,6 +8,7 @@ export type Scenario =
   | "update"
   | "music-drift"
   | "interrupted"
+  | "broken"
   | "offline"
   | "unknown"
   | "rockbox"
@@ -22,6 +23,7 @@ export const SCENARIOS: { id: Scenario; label: string }[] = [
   { id: "update", label: "RainbOS already installed" },
   { id: "music-drift", label: "Finder wrote the music library with old file sizes" },
   { id: "interrupted", label: "Last install was interrupted" },
+  { id: "broken", label: "The iPod won't start, and saved copies are on this Mac" },
   { id: "offline", label: "No network the first time RainbOS is downloaded" },
   { id: "unknown", label: "An iPod we don't support" },
   { id: "rockbox", label: "Rockbox is on the iPod" },

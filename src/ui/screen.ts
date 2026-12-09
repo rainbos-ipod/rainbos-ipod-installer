@@ -1,6 +1,6 @@
 // What the big iPod's own screen shows, and the caption under it, for each moment of the flow.
-import type { Art, Extension } from "../backend/seam";
-import { changeOf, reviewSummary, type Change, type State } from "../flow/installer";
+import type { Art, Backup, Extension } from "../backend/seam";
+import { canRestore, changeOf, reviewSummary, type Change, type State } from "../flow/installer";
 
 /** A line on the iPod's screen; `plain` for a line that leads nowhere, which has no arrow. */
 export type Row = { label: string; highlight?: boolean; isNew?: boolean; plain?: boolean };
@@ -70,13 +70,45 @@ export function onScreen(rows: Row[], fit = SCREEN_ROWS): Row[] {
 const list = (names: string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
+/** "5 December at 21:14" in the Mac's time zone, with the year when asked, or null for a time that isn't one. */
+function dateTime(iso: string | undefined, year = false): string | null {
+  const at = iso ? new Date(iso) : null;
+  if (!at || isNaN(at.getTime())) return null;
+  const day = at.toLocaleDateString("en-GB", { day: "numeric", month: "long", ...(year ? { year: "numeric" } : {}) });
+  return `${day} at ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+const on = (iso: string | undefined, year = false) => {
+  const when = dateTime(iso, year);
+  return when ? ` on ${when}` : "";
+};
+
 function unfinishedCaption(s: State): string {
-  const at = s.unfinished && new Date(s.unfinished.startedAt);
-  const when =
-    at && !isNaN(at.getTime())
-      ? ` on ${at.toLocaleDateString("en-GB", { day: "numeric", month: "long" })} at ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`
-      : "";
-  return `The install you began${when} stopped part way. We saved your iPod's software just before it, and can put it back as it was.`;
+  return `The install you began${on(s.unfinished?.startedAt)} stopped part way. We saved your iPod's software just before it, and can put it back as it was.`;
+}
+
+/** What a saved copy holds, in words. */
+export function holdsLabel(b: Backup): string {
+  switch (b.holds) {
+    case "apple":
+      return "Apple's software";
+    case "rockbox":
+      return "Apple's software with Rockbox's loader";
+    case "rainbos":
+      return "RainbOS";
+    case null:
+      return b.problem ?? "Can't be written back.";
+  }
+}
+
+/** When a saved copy was taken, such as "30 November 2026 at 19:02". */
+export const takenOn = (b: Backup) => dateTime(b.takenAt, true) ?? "At a time not recorded";
+
+function restoreCaption(s: State): string {
+  const b = s.backups.find((x) => x.id === s.restoreChoice);
+  const what = b ? `the copy of your iPod's software saved${on(b.takenAt, true)}, which holds ${holdsLabel(b)}` : "a saved copy of your iPod's software";
+  const folder = s.removeRainbos ? " The RainbOS folder on it is removed too." : "";
+  return `This puts back ${what}, writing it over what your iPod has now and checking it.${folder} Your music stays. macOS asks for your password first; keep the iPod connected until it's done.`;
 }
 
 function refusalCaption(s: State): string {
@@ -116,8 +148,7 @@ function reviewCaption(s: State): string {
 
 /**
  * The warning before the iPod's software is written: what changes, where the copy taken first is kept, how to put it
- * back, and Apple's restore as the last resort. The app puts its copy back only for an install that stopped part
- * way (ticket 0063), so that is the way back it names.
+ * back from this app (tickets 0063 and 0152), and Apple's restore as the last resort.
  */
 export function writeWarning(s: State): string[] {
   const name = s.player?.name ?? "your iPod";
@@ -127,7 +158,7 @@ export function writeWarning(s: State): string[] {
     `${s.player?.rainbos ? `This rewrites the software on ${name} as` : `This replaces Apple's software on ${name} with`} ${version}. Your music stays.`,
     `First we save a copy of its software on this Mac, ${where}. We keep it there.`,
     "If the install stops part way, for example because the cable comes out, your iPod won't start until that copy is put back.",
-    "To put it back, hold Menu + centre until the Apple logo, then centre + Play. Plug the iPod into this Mac, open this app and choose Put it back as it was.",
+    "To put it back at any time, plug the iPod into this Mac, open this app and choose Put back a saved copy. If the iPod won't start, first hold Menu + centre until the Apple logo, then centre + Play. After an install that stopped part way, the app offers Put it back as it was instead.",
     "Apple's restore in Finder is the last resort. It erases your music, and it may not work for this iPod on a current Mac.",
   ];
 }
@@ -183,7 +214,11 @@ export function screenFor(s: State, peek: string | null): Screen {
     case "unavailable":
       return { title: "RainbOS", rows: [], caption: `${s.problem ?? "RainbOS couldn't be downloaded."} Nothing was written to your iPod.` };
     case "refused":
-      return { title: "Not supported", rows: [], caption: refusalCaption(s) };
+      return {
+        title: "Not supported",
+        rows: [],
+        caption: refusalCaption(s) + (canRestore(s) ? " A copy of its software is saved on this Mac, and we can put it back." : ""),
+      };
     case "rockbox":
       return {
         title: "Rockbox",
@@ -200,6 +235,9 @@ export function screenFor(s: State, peek: string | null): Screen {
             "This writes the saved copy back over your iPod's software and checks it. Your music stays. macOS asks for your password first; keep the iPod connected until it's done.",
         };
       return { title: "Unfinished", rows: [], caption: unfinishedCaption(s) };
+    case "restore":
+      if (s.restoring) return progressScreen(s);
+      return { title: "Saved copies", rows: [], caption: restoreCaption(s) };
     case "firmware":
       return {
         title: "iPod",

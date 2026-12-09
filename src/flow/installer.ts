@@ -3,6 +3,7 @@
 import type {
   Art,
   Backend,
+  Backup,
   CrashReport,
   ExtensionNote,
   MusicCheck,
@@ -13,6 +14,7 @@ import type {
   Progress,
   Refusal,
   Release,
+  RestoreRequest,
   StockFile,
   SupportedModel,
   Unfinished,
@@ -26,6 +28,7 @@ export type Phase =
   | "refused" // a player we can't install on
   | "rockbox" // Rockbox's loader is on the player; installing replaces it, so we ask first
   | "interrupted" // a backup from an unfinished install is waiting
+  | "restore" // the person chooses a saved copy to put back
   | "firmware" // we need Apple's file
   | "features" // choose what to install
   | "confirm"
@@ -34,7 +37,7 @@ export type Phase =
   | "failed"; // an install or restore stopped; nothing more is written
 
 export const STEPS: { label: string; phases: Phase[] }[] = [
-  { label: "Connect", phases: ["waiting", "reading", "refused", "rockbox", "interrupted", "fetching", "unavailable"] },
+  { label: "Connect", phases: ["waiting", "reading", "refused", "rockbox", "interrupted", "restore", "fetching", "unavailable"] },
   { label: "Apple's software", phases: ["firmware"] },
   { label: "Features", phases: ["features"] },
   { label: "Review", phases: ["confirm"] },
@@ -87,6 +90,14 @@ export type State = {
   unfinished: Unfinished | null;
   /** The person chose to put the saved copy back and is asked to confirm. */
   confirmingRestore: boolean;
+  /** The saved copies of the player's software on this Mac, newest first. */
+  backups: Backup[];
+  /** The saved copy the person chose to put back. */
+  restoreChoice: string | null;
+  /** The person chose to remove the RainbOS folder from the iPod when the copy goes back. */
+  removeRainbos: boolean;
+  /** Where the person chose Put back a saved copy, which Back returns to. */
+  restoreFrom: Phase | null;
   restoring: boolean;
   /** True when the last thing done was putting a saved copy back. */
   restored: boolean;
@@ -123,6 +134,10 @@ const initial: State = {
   art: null,
   unfinished: null,
   confirmingRestore: false,
+  backups: [],
+  restoreChoice: null,
+  removeRainbos: false,
+  restoreFrom: null,
   restoring: false,
   restored: false,
   problem: null,
@@ -150,6 +165,11 @@ export function createInstaller(backend: Backend) {
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
   const fail = (e: unknown) => set({ phase: "failed", problem: message(e), restoring: false });
 
+  // Copies the back end can't list are not offered; looking for them never holds anything up.
+  function findBackups(playerId: string, gen: number) {
+    backend.findBackups(playerId).then((backups) => gen === generation && set({ backups }), () => {});
+  }
+
   async function arrived(report: PlayerReport, gen: number, replaceRockbox = false) {
     const { player, refusal } = report;
     const fresh = { ...initial, model: state.model };
@@ -161,9 +181,16 @@ export function createInstaller(backend: Backend) {
     const unfinished = await backend.findUnfinished(player.id);
     if (gen !== generation) return;
     if (unfinished) return set({ ...fresh, phase: "interrupted", player, unfinished });
-    if (refusal) return set({ ...fresh, phase: "refused", player, refusal });
-    if (player.rockbox && !replaceRockbox) return set({ ...fresh, phase: "rockbox", player });
+    if (refusal) {
+      set({ ...fresh, phase: "refused", player, refusal });
+      return findBackups(player.id, gen);
+    }
+    if (player.rockbox && !replaceRockbox) {
+      set({ ...fresh, phase: "rockbox", player });
+      return findBackups(player.id, gen);
+    }
     set({ ...fresh, phase: "fetching", player });
+    findBackups(player.id, gen);
     // A check the back end can't make leaves no notice; it never holds up the install.
     backend.checkMusic(player.id).then((music) => gen === generation && set({ music }), () => {});
     const [stock, got, onPlayer] = await Promise.all([
@@ -224,7 +251,9 @@ export function createInstaller(backend: Backend) {
     set({ phase: "installing", warning: false, progress: null });
     const update = chosen.filter((id) => ["update", "replace"].includes(changeOf(state, id) ?? ""));
     const request = { playerId: player.id, stockPath: stock.file.path, extensions: chosen, update, removeRockbox: player.rockbox };
-    void run((p) => backend.install(request, p), { restored: false });
+    const gen = generation;
+    // An install that wrote the firmware saved a copy first, which can be put back from Done.
+    void run((p) => backend.install(request, p), { restored: false }).then(() => findBackups(player.id, gen));
   }
 
   async function run(work: (onProgress: (p: Progress) => void) => Promise<Outcome>, done: Partial<State>) {
@@ -278,7 +307,9 @@ export function createInstaller(backend: Backend) {
       if (state.phase === "firmware" && state.stock.kind === "ok") set({ phase: "features" });
     },
     back() {
-      if (state.phase === "interrupted" && !state.restoring) set({ confirmingRestore: false });
+      if (state.restoring) return;
+      if (state.phase === "interrupted") set({ confirmingRestore: false });
+      else if (state.phase === "restore") set({ phase: state.restoreFrom ?? "waiting", restoreFrom: null });
       else if (state.phase === "features") set({ phase: "firmware" });
       else if (state.phase === "confirm" && state.warning) set({ warning: false });
       else if (state.phase === "confirm") set({ phase: "features", coreCurrent: null });
@@ -353,12 +384,33 @@ export function createInstaller(backend: Backend) {
     askRestore() {
       if (state.phase === "interrupted") set({ confirmingRestore: true });
     },
-    /** Once confirmed: write the saved copy back. */
+    /** Shows the saved copies to choose from, the newest from before RainbOS chosen. */
+    chooseRestore() {
+      if (!canRestore(state)) return;
+      const usable = state.backups.filter((b) => !b.problem);
+      const choice = usable.find((b) => b.holds !== "rainbos") ?? usable[0];
+      set({ phase: "restore", restoreFrom: state.phase, restoreChoice: choice.id, removeRainbos: false });
+    },
+    /** Chooses which saved copy to put back; one that can't be written back can't be chosen. */
+    pickBackup(id: string) {
+      if (state.phase === "restore" && !state.restoring && state.backups.some((b) => b.id === id && !b.problem))
+        set({ restoreChoice: id });
+    },
+    toggleRemoveRainbos() {
+      if (state.phase === "restore" && !state.restoring) set({ removeRainbos: !state.removeRainbos });
+    },
+    /** Once confirmed: write the saved copy back, the unfinished install's or the one chosen. */
     restore() {
       const { player, phase } = state;
-      if (phase !== "interrupted" || !player || !state.confirmingRestore || state.restoring) return;
+      if (!player || state.restoring) return;
+      let request: RestoreRequest;
+      if (phase === "interrupted" && state.confirmingRestore)
+        request = { playerId: player.id, backup: null, removeRainbos: false };
+      else if (phase === "restore" && state.restoreChoice)
+        request = { playerId: player.id, backup: state.restoreChoice, removeRainbos: state.removeRainbos };
+      else return;
       set({ restoring: true, progress: null });
-      void run((p) => backend.restoreBackup(player.id, p), { restored: true });
+      void run((p) => backend.restoreBackup(request, p), { restored: true });
     },
     /** From the Rockbox question: go on, replacing the loader when RainbOS is installed. */
     replaceRockbox() {
@@ -379,6 +431,14 @@ export function createInstaller(backend: Backend) {
       void arrived(current, generation).catch(fail);
     },
   };
+}
+
+/** The steps from which a recognised player's saved copies can be put back. */
+const RESTORE_FROM: Phase[] = ["refused", "rockbox", "unavailable", "firmware", "features", "done"];
+
+/** True when Put back a saved copy is offered: a saved copy can be written back, and nothing is under way. */
+export function canRestore(state: State): boolean {
+  return RESTORE_FROM.includes(state.phase) && state.backups.some((b) => !b.problem) && !state.repairingMusic;
 }
 
 /**

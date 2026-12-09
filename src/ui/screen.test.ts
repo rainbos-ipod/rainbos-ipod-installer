@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Backend, Extension, Player, Refusal } from "../backend/seam";
 import { createInstaller, type State } from "../flow/installer";
-import { menu, onScreen, screenFor, writeWarning } from "./screen";
+import { holdsLabel, menu, onScreen, screenFor, writeWarning } from "./screen";
 
 const ext = (id: string, label: string, after: string, menuName = "Music"): Extension => ({
   id,
@@ -80,6 +80,15 @@ describe("what the iPod and caption say about the player", () => {
     expect(captions[3]).toMatch(/Finder.*Cancel/);
   });
 
+  it("says a refused iPod's saved copy can go back, when there is one", () => {
+    const refusal: Refusal = { kind: "unexpected-layout", detail: "its firmware area's directory doesn't parse" };
+    const copy = { id: "a.bin", takenAt: "2026-11-30T12:00:00Z", holds: "apple" as const, problem: null };
+    expect(screenFor(at({ phase: "refused", refusal }), null).caption).not.toMatch(/saved/);
+    expect(screenFor(at({ phase: "refused", refusal, backups: [copy] }), null).caption).toMatch(
+      /won't change it\. A copy of its software is saved on this Mac, and we can put it back\.$/,
+    );
+  });
+
   it("says to eject the iPod after an install, and where to find each feature", () => {
     const release = {
       version: "0.2",
@@ -146,12 +155,25 @@ describe("what the iPod and caption say about the player", () => {
     const first = writeWarning(at({ phase: "confirm", release, warning: true, backupFolder: folder }));
     expect(first[0]).toBe("This replaces Apple's software on Kim's iPod with RainbOS 0.4. Your music stays.");
     expect(first.join(" ")).toContain(`in ${folder}.`);
-    expect(first.join(" ")).toMatch(/hold Menu \+ centre until the Apple logo, then centre \+ Play.*Put it back as it was/);
+    expect(first.join(" ")).toMatch(/at any time.*choose Put back a saved copy\. If the iPod won't start, first hold Menu \+ centre/);
     expect(first.join(" ")).toMatch(/Finder.*erases your music/);
     const update = writeWarning(at({ phase: "confirm", release, player: { ...player, rainbos: "0.3" }, coreCurrent: false, warning: true }));
     expect(update[0]).toBe("This rewrites the software on Kim's iPod as RainbOS 0.4. Your music stays.");
     expect(update.join(" ")).toContain("in Application Support on this Mac.");
     expect(update.join(" ")).not.toMatch(/[\u2013\u2014]/);
+  });
+
+  it("names the saved copy being put back, when it was taken and what it holds", () => {
+    const backups = [
+      { id: "a.bin", takenAt: "2026-11-30T12:00:00Z", holds: "apple" as const, problem: null },
+      { id: "b.bin", takenAt: "2026-12-06T12:00:00Z", holds: null, problem: "It has changed since it was saved." },
+    ];
+    const offer = screenFor(at({ phase: "restore", backups, restoreChoice: "a.bin" }), null);
+    expect(offer.caption).toMatch(/^This puts back the copy of your iPod's software saved on 30 November 2026 at \d\d:\d\d, which holds Apple's software,/);
+    expect(offer.caption).not.toMatch(/RainbOS folder/);
+    const removing = screenFor(at({ phase: "restore", backups, restoreChoice: "a.bin", removeRainbos: true }), null);
+    expect(removing.caption).toMatch(/The RainbOS folder on it is removed too\. Your music stays\./);
+    expect(holdsLabel(backups[1])).toBe("It has changed since it was saved.");
   });
 
   it("says what replacing Rockbox's loader costs", () => {
