@@ -49,7 +49,7 @@ the mock nor its switch, which `npm run check-release` checks.
 
 Layout is in [the README](../README.md). The parts that matter to the architecture: the injector and the firmware
 format are Rust crates inside `src-tauri/`, model entries are data files compiled in, and patch definitions are owned by
-[`rainbos-4g`](../../rainbos-4g), where the firmware work happens, and reach this application as files it reads
+[`rainbos-4g`](https://github.com/rainbos-ipod/rainbos-4g), where the firmware work happens, and reach this application as files it reads
 rather than data baked into the binary. This repository holds no separate catalogue of features, so nothing here
 can disagree with what ships. Ticket 0018
 settled that, and left two things open on purpose: how a downloaded patch set is verified, and where a release
@@ -125,7 +125,7 @@ format and the injector unchanged. That is a design position until the second mo
 ticket 0019.
 
 The raw disk access on macOS goes through `/usr/libexec/authopen`, which is already proven read-only in
-[`tools/probe_firmware_partition.swift`](../../rainbos-4g/tools/probe_firmware_partition.swift) and needs no root and no
+[`tools/probe_firmware_partition.swift`](https://github.com/rainbos-ipod/rainbos-4g/blob/main/tools/probe_firmware_partition.swift) and needs no root and no
 chmod.
 
 ## Inputs
@@ -141,7 +141,7 @@ player is friction the tool should absorb rather than hand over.
 
 The installer doesn't distribute firmware or store it, but it tells a person who has no copy where to get one.
 Apple still serves the restore images for these players at fixed links (checked 2026-12-05, see
-[build identity](../../rainbos-4g/docs/research/retailos-build-identity.md#obtaining-stock-images-b)). Each model entry lists them under
+[build identity](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/retailos-build-identity.md#obtaining-stock-images-b)). Each model entry lists them under
 `stock_downloads`, with a label naming the players each image is for and the SHA-256 of the image itself. The
 screen that asks for the stock firmware shows those links, and a refusal of the wrong file repeats them. The person
 downloads the image from Apple and chooses it. The installer then checks the firmware inside it against
@@ -234,7 +234,7 @@ window the area is read through refuses writes.
 6. Reread and compare. Clear the intent record.
 
 Only the image area is expected to differ, at most about 4.6 MiB of the 39.2 MiB, so a write moves far less than
-the partition size. The ordering comes from [write and recovery](../../rainbos-4g/docs/research/write-and-recovery-path.md).
+the partition size. The ordering comes from [write and recovery](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/write-and-recovery-path.md).
 
 **It is not atomic, and the documents used to say it was.** There is no free run of 3.4 MiB in the firmware area
 to stage a new `osos` beside the old one, so the new body overwrites the old one at the same directory offset.
@@ -248,9 +248,9 @@ after. The recovery for an interrupted write is restoring the backup, below.
 because they load into the heap. Past it, the likely direction
 is to move `aupd`, keeping its bytes and changing its directory offset, to `0x367800`, where the Rockbox loader on
 the development player put it. That boots, and leaves about 49 KiB (49,900 bytes over stock `osos`) of growth before the device-owned region that
-follows. Growth beyond that runs into the choices in [the size ceiling](../../rainbos-4g/docs/research/osos-size-ceiling.md). Which of
+follows. Growth beyond that runs into the choices in [the size ceiling](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/osos-size-ceiling.md). Which of
 these is needed waits on how large the core turns out, which
-[the firmware spec](../../rainbos-4g/docs/specs/rainbos-4g-firmware.md) keeps deliberately thin.
+[the firmware spec](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/specs/rainbos-4g-firmware.md) keeps deliberately thin.
 
 The firmware format implements that rule, as built in
 ticket 0032. It starts from the
@@ -337,7 +337,7 @@ extension's `.rbx` changed and its version didn't; its README says where that re
 
 Rules from ticket 0018.
 
-A patch is defined in [the firmware repository](../../rainbos-4g), where the work that finds it happens, and it
+A patch is defined in [the firmware repository](https://github.com/rainbos-ipod/rainbos-4g), where the work that finds it happens, and it
 carries its own name and description. This application holds no separate catalogue of features, so there is
 nothing here that can disagree with what ships. Patches arrive as files the application reads rather than data
 baked into the binary: by default a released patch set, with a locally chosen directory as the override used
@@ -353,7 +353,7 @@ fault gets placed.
 
 **A patch set is a core and extensions.** Decided 2026-12-02 in
 ticket 0029 and specified in
-[the firmware spec](../../rainbos-4g/docs/specs/rainbos-4g-firmware.md). The core is flashed into the image and always written whole:
+[the firmware spec](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/specs/rainbos-4g-firmware.md). The core is flashed into the image and always written whole:
 every bug fix, the extension loader, the hook framework and the safe-boot check. Bug fixes are therefore not
 selectable, and the selection screen shows the core as included rather than as a choice. Everything else is an
 extension, a file the application copies to the player's data volume or removes from it, with no privileges, no
@@ -373,7 +373,7 @@ selected. Reading the music files is most of its time, so the converter reports 
 many, and the app shows that count on the iPod and in the caption, as the command line prints it; the done step
 says how many albums got art and how many have no picture (ticket 0110). Added 2026-12-05 in
 ticket 0079, on the findings of
-[ticket 0050](../../rainbos-4g/docs/research/album-art-on-the-4g-mono.md).
+[ticket 0050](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/album-art-on-the-4g-mono.md).
 
 **The builder detects overlapping writes itself.** Two features that write any of the same bytes cannot both be
 built, whether or not either declares a conflict, and the selection screen treats that exactly like a declared
@@ -519,7 +519,7 @@ while another player's install is unfinished, before opening the disk. It writes
 and reread as recovery, then sweeps the `.tmp` files or removes the folder.
 
 Apple's restore through iTunes or Finder is the last resort. It wipes the disk and the music with it, and
-[write and recovery](../../rainbos-4g/docs/research/write-and-recovery-path.md) records that it may need a period Mac or legacy iTunes.
+[write and recovery](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/write-and-recovery-path.md) records that it may need a period Mac or legacy iTunes.
 The confirmation screen says both before the first write. It does so as the warning built in
 ticket 0147: Install on the review step,
 on a first install, an update to a different core, or while `coreIsCurrent` hasn't answered, puts the warning in the
@@ -557,7 +557,7 @@ the injector.
 ## Still open
 
 - Memory allowance and screen geometry: both go in the model entry, and neither is measured yet. The allocator
-  entry points are found in [the hook-site map](../../rainbos-4g/docs/research/album-artists-hook-sites.md), including that it
+  entry points are found in [the hook-site map](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/album-artists-hook-sites.md), including that it
   returns nothing on failure and panics on one path, but the free heap size is not measured, and the screen
   numbers should come out of the firmware rather than out of 2004 press releases.
 - The firmware area's position on 4G mono capacities other than the one measured. Development has been on a
@@ -568,9 +568,9 @@ the injector.
   2026-12-03 in ticket 0032.
 - Whether Finder's "needs to be restored" dialog is what blocks disk reads on a 4G in disk mode. One read failed
   while it was likely open and the retry worked after it was dismissed; test it with the dialog left open on
-  purpose. See [write and recovery](../../rainbos-4g/docs/research/write-and-recovery-path.md#measured-on-the-development-player-2026-12-03).
+  purpose. See [write and recovery](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/write-and-recovery-path.md#measured-on-the-development-player-2026-12-03).
 - Whether disk mode still answers with a missing or bad directory, which the restore promise rests on.
 - Whether `aupd` moves, which now depends only on how large the core grows, since extensions live in the heap
-  rather than in the image. See [the firmware spec](../../rainbos-4g/docs/specs/rainbos-4g-firmware.md).
+  rather than in the image. See [the firmware spec](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/specs/rainbos-4g-firmware.md).
 - The extension container, settled in ticket
   0035.

@@ -1,6 +1,6 @@
 # Rainbow iPod Installer
 
-A Mac app that installs [RainbOS](../rainbos-4g), patched-stock firmware for the iPod 4th generation with a
+A Mac app that installs [RainbOS](https://github.com/rainbos-ipod/rainbos-4g), patched-stock firmware for the iPod 4th generation with a
 monochrome screen (the 4G mono), and the extensions a person picks. It keeps a backup of the iPod's firmware before
 it writes and can put it back, updates a player that already has RainbOS, and recovers an install that stopped part
 way. It is written in Rust with a Tauri and React interface, and includes `rainbow-installer`, a command line for the
@@ -10,10 +10,10 @@ same steps.
 
 RainbOS is four repositories, each GPL-3.0:
 
-- [`rainbos-4g`](../rainbos-4g): the firmware, its releases, and the research notes, specs and developer docs.
-- [`rainbos-extensions`](../rainbos-extensions): the extensions and their catalog.
+- [`rainbos-4g`](https://github.com/rainbos-ipod/rainbos-4g): the firmware, its releases, and the research notes, specs and developer docs.
+- [`rainbos-extensions`](https://github.com/rainbos-ipod/rainbos-extensions): the extensions and their catalog.
 - `rainbow-ipod-installer`, this one: the app.
-- [`rainbow-emu`](../rainbow-emu): the iPod 4G emulator the firmware's tests run in.
+- [`rainbow-emu`](https://github.com/rainbos-ipod/rainbow-emu): the iPod 4G emulator the firmware's tests run in.
 
 The app downloads the newest firmware release from `rainbos-4g`'s GitHub Releases and the extensions from the
 extensions catalog. It never ships Apple's firmware: the person downloads `iPod_4.3.1.1.ipsw` from Apple, and the app
@@ -74,7 +74,7 @@ downloaded, checked and kept in Application Support (see
 [the architecture](docs/architecture-installer.md#where-patches-come-from-and-what-the-user-is-shown)). The
 repositories live in the `rainbos-ipod` GitHub organisation; set `RAINBOS_GITHUB_OWNER` to try another owner. For development, a
 local release folder still works: `python3 tools/release.py --stock Firmware-4.3.1.1` in
-[rainbos-4g](../rainbos-4g) writes `rainbos-4g/build/release`, which a development build finds by itself, and
+[rainbos-4g](https://github.com/rainbos-ipod/rainbos-4g) writes `rainbos-4g/build/release`, which a development build finds by itself, and
 `RAINBOS_RELEASE` names another folder, or `github` to download in a development build. In the Tauri window, choose "Real commands where built" in the
 scenario switch to see it.
 
@@ -119,7 +119,7 @@ $B restore  --disk disk4 --backup backup.bin
 `iPod_4.3.1.1.ipsw` is Apple's stock 3.1.1 for the 4G mono, still downloadable from
 [Apple](https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2691.20060912.ipDcw/iPod_4.3.1.1.ipsw)
 (SHA-256 `576e05def7800e28cfd9a28ec36518964ab7a356f3b035e3fc223b0816be9ed9`). The Rev A link and the
-fallback mirror are in [RetailOS build identity](../rainbos-4g/docs/research/retailos-build-identity.md#obtaining-stock-images-b).
+fallback mirror are in [RetailOS build identity](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/retailos-build-identity.md#obtaining-stock-images-b).
 
 `cargo test` runs everything that needs no Apple files. Set `RAINBOW_STOCK` to `Firmware-4.3.1.1` and
 `RAINBOW_AREA` to a captured firmware area to add the test that builds from them and rehearses a write and a
@@ -135,7 +135,7 @@ volume such as `/Volumes/PLAYLIST`, adds a test that checks its music database's
 - Prior art, audited: [the RepriseOS installer](docs/prior-art-reprise-installer.md) and
   [the 5.5G patcher](docs/prior-art-ipod55firm-backend.md). Nothing here is built on either.
 - The firmware spec, the research notes on the device and Apple's firmware, and the release manifest's format are in
-  [rainbos-4g](../rainbos-4g/docs/).
+  [rainbos-4g](https://github.com/rainbos-ipod/rainbos-4g/tree/main/docs).
 
 ## Layout
 
@@ -147,7 +147,7 @@ volume such as `/Volumes/PLAYLIST`, adds a test that checks its music database's
 | `scripts/` | `build-mac.sh` builds the Mac release, and `release.mjs` checks an app tag and fills in the release notes. |
 | `.github/` | The release workflow and the release notes' template. |
 
-Patch definitions are not kept here. They come from [rainbos-4g](../rainbos-4g)'s releases, which the installer
+Patch definitions are not kept here. They come from [rainbos-4g](https://github.com/rainbos-ipod/rainbos-4g)'s releases, which the installer
 reads as files, so this repository holds no catalogue that could disagree with what ships.
 
 ## Two rules

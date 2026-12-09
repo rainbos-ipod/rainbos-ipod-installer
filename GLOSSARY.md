@@ -27,7 +27,7 @@ development a bundle can still be a release folder, which `rainbos-4g`'s `tools/
 The part of a patch set that is flashed into the firmware image, always whole. It holds every bug fix, the
 extension loader, the hook framework, the safe-boot check, and any feature judged core enough to belong there.
 Changing it is the only thing that needs a firmware write. See
-[the firmware spec](../rainbos-4g/docs/specs/rainbos-4g-firmware.md).
+[the firmware spec](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/specs/rainbos-4g-firmware.md).
 
 ## Extension
 

@@ -18,9 +18,9 @@ writes a saved backup back to the player, which is how a player that will not bo
 First and only target for v1: **iPod 4th-generation mono**, **RetailOS 3.1.1**, `BuildID 0x03118000`, the last
 build Apple released for it. That build reached different disk capacities through different updater files while
 carrying identical firmware, so there is one build to support rather than several. See
-[build identity](../../../rainbos-4g/docs/research/retailos-build-identity.md).
+[build identity](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/retailos-build-identity.md).
 
-What it installs is [RainbOS 4G](../../../rainbos-4g/docs/specs/rainbos-4g-firmware.md), built in [its own repository](../../../rainbos-4g): a
+What it installs is [RainbOS 4G](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/specs/rainbos-4g-firmware.md), built in [its own repository](https://github.com/rainbos-ipod/rainbos-4g): a
 thin **core**, flashed into the firmware image and always whole, holding every bug fix and the extension loader;
 and **extensions**, files on the player's data volume that add features without a firmware write. This spec
 describes the installer that carries both, and it does not depend on which features arrive.
@@ -57,14 +57,14 @@ Two numbers the model entry needs are **not measured yet**: the memory allowance
 time, and the screen geometry. The growth ceiling is measured, at image offset `0x390000`, which is about
 228 KiB over a stock image and about 180 KiB on the development device, and there is no length check at run
 time; the limit is Apple's own addressed data. See
-[the size ceiling](../../../rainbos-4g/docs/research/osos-size-ceiling.md).
+[the size ceiling](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/osos-size-ceiling.md).
 
 The disk is tighter than the address space. A stock image has 236 bytes between the end of `osos` and the start
 of `aupd` (first given as 748, which counted `aupd`'s own 512-byte leading block as free; corrected 2026-12-03 in ticket 0032), so a core that grows `osos` by more than that means moving `aupd`; extensions load into the heap and
 do not count. The likely direction is to put
 `aupd` where the development player's Rockbox loader put it, directory offset `0x367800`, which boots and leaves
 about 49 KiB (49,900 bytes over stock `osos`) of growth without entering the device-owned region after it. Whether that is needed depends on how
-large the core grows, and [the firmware spec](../../../rainbos-4g/docs/specs/rainbos-4g-firmware.md) keeps it deliberately thin.
+large the core grows, and [the firmware spec](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/specs/rainbos-4g-firmware.md) keeps it deliberately thin.
 
 ## What the person provides
 
@@ -128,7 +128,7 @@ player will not boot until the write completes or a backup is written back. Writ
 make the change atomic; it makes the directory's length and checksum describe the new body only once that body
 is fully on disk. The recovery for an interrupted write is the installer's own restore, below.
 
-The ordering comes from [write and recovery](../../../rainbos-4g/docs/research/write-and-recovery-path.md). That research found
+The ordering comes from [write and recovery](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/write-and-recovery-path.md). That research found
 `aupd` can stay byte-identical when `osos` does not grow past the 236 bytes before it; moving it, which keeps
 its bytes and changes only its directory offset, is described above and depends on the firmware's shape.
 
@@ -202,9 +202,9 @@ Each line is checkable by a person with the development player and no other equi
 The first feature to put through lines 5 and 6 is **Album Artists**, chosen as the viability proof because the
 player's own database already carries album artist on every track and the firmware discards it, so the work is in
 the firmware rather than in someone's library. See
-[the database measurements](../../../rainbos-4g/docs/research/album-artists-2004-database.md) and
-[the hook-site map](../../../rainbos-4g/docs/research/album-artists-hook-sites.md). It ships as an extension, milestone M3 in
-[the firmware spec](../../../rainbos-4g/docs/specs/rainbos-4g-firmware.md).
+[the database measurements](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/album-artists-2004-database.md) and
+[the hook-site map](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/album-artists-hook-sites.md). It ships as an extension, milestone M3 in
+[the firmware spec](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/specs/rainbos-4g-firmware.md).
 
 ## What this spec does not answer
 

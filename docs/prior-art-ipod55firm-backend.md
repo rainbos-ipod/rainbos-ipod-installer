@@ -4,7 +4,7 @@
 > because anything here is built on it. Nobody chose it as a foundation: its addresses belong to other
 > firmware builds for other models, and its author states they will not add models. Where a line below says
 > something *transfers*, that is a suggestion for the record, not a decision. Firmware direction belongs to
-> [the firmware spec](../../rainbos-4g/docs/specs/rainbos-4g-firmware.md); installer decisions are in
+> [the firmware spec](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/specs/rainbos-4g-firmware.md); installer decisions are in
 > [architecture-installer.md](architecture-installer.md).
 Audited 2026-11-28 against the local read-only clone at `/Users/michael/code/iPod5.5Firm`
 (`43eda56` "Build iPodFirm 0.1.277", GPL-2.0-or-later, Swift 6 / SwiftUI macOS 14 + a parallel Python
