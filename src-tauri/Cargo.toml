@@ -6,3 +6,4 @@ members = ["crates/album-art", "crates/app", "crates/firmware-format", "crates/i
 edition = "2021"
 version = "0.2.0"
 publish = false
+license = "GPL-3.0-only"

@@ -1,8 +1,6 @@
 # First-target spec: Rainbow iPod Installer on the iPod 4G mono
 
-Assembled 2026-11-27 from the decisions on
-[the map](../../issues/initial-research/0001-map-patched-stock-ipod-firmware-beyond-the-classic.md). This is the initial spec the
-map's destination asked for. It is deliberately not complete: what it does not answer is listed at the end, and
+Assembled 2026-11-27 from the installer decisions (ticket 0001). It is deliberately not complete: what it does not answer is listed at the end, and
 naming those gaps honestly is part of the deliverable.
 
 Everything here is decided unless it is in that list. The reasoning behind each part lives in
@@ -20,9 +18,9 @@ writes a saved backup back to the player, which is how a player that will not bo
 First and only target for v1: **iPod 4th-generation mono**, **RetailOS 3.1.1**, `BuildID 0x03118000`, the last
 build Apple released for it. That build reached different disk capacities through different updater files while
 carrying identical firmware, so there is one build to support rather than several. See
-[build identity](../research/retailos-build-identity.md).
+[build identity](../../../rainbos-4g/docs/research/retailos-build-identity.md).
 
-What it installs is [RainbOS 4G](rainbos-4g-firmware.md), built in [its own repository](../../../rainbos-4g): a
+What it installs is [RainbOS 4G](../../../rainbos-4g/docs/specs/rainbos-4g-firmware.md), built in [its own repository](../../../rainbos-4g): a
 thin **core**, flashed into the firmware image and always whole, holding every bug fix and the extension loader;
 and **extensions**, files on the player's data volume that add features without a firmware write. This spec
 describes the installer that carries both, and it does not depend on which features arrive.
@@ -30,7 +28,7 @@ describes the installer that carries both, and it does not depend on which featu
 **Written in Rust with a Tauri interface**, in the shape of the Reprise installer, whose workflow was copied and
 whose code was not. The injector is a crate inside the application, and the development loop is a mock device
 behind the one seam that faces hardware, so the entire application can be built and tested with no player
-attached. Decided in [ticket 0020](../../issues/initial-research/0020-name-the-4g-patch-set-and-fix-the-repo-layout.md).
+attached. Decided in ticket 0020.
 
 ## What identifies the player
 
@@ -44,7 +42,7 @@ drivers for two PortalPlayer chips, so chip family predicts nothing useful here.
 The **model entry** ships inside the application and covers exactly one supported build. It carries what is
 needed to recognise the player, which firmware format its firmware area uses, where that area is, how far an
 image may grow, and the numbers a feature author needs. It carries no feature addresses and no chip family. Rule
-from [ticket 0012](../../issues/initial-research/0012-target-profile-what-identifies-a-model-and-its-firmware.md).
+from ticket 0012.
 
 The player must already be running the supported build, judged by its `aupd` image being byte-identical to the
 one in the supported stock binary, wherever its directory places it. `aupd` is the only thing that rewrites the boot flash, and what a different
@@ -59,14 +57,14 @@ Two numbers the model entry needs are **not measured yet**: the memory allowance
 time, and the screen geometry. The growth ceiling is measured, at image offset `0x390000`, which is about
 228 KiB over a stock image and about 180 KiB on the development device, and there is no length check at run
 time; the limit is Apple's own addressed data. See
-[the size ceiling](../research/osos-size-ceiling.md).
+[the size ceiling](../../../rainbos-4g/docs/research/osos-size-ceiling.md).
 
 The disk is tighter than the address space. A stock image has 236 bytes between the end of `osos` and the start
 of `aupd` (first given as 748, which counted `aupd`'s own 512-byte leading block as free; corrected 2026-12-03 in ticket 0032), so a core that grows `osos` by more than that means moving `aupd`; extensions load into the heap and
 do not count. The likely direction is to put
 `aupd` where the development player's Rockbox loader put it, directory offset `0x367800`, which boots and leaves
 about 49 KiB (49,900 bytes over stock `osos`) of growth without entering the device-owned region after it. Whether that is needed depends on how
-large the core grows, and [the firmware spec](rainbos-4g-firmware.md) keeps it deliberately thin.
+large the core grows, and [the firmware spec](../../../rainbos-4g/docs/specs/rainbos-4g-firmware.md) keeps it deliberately thin.
 
 ## What the person provides
 
@@ -82,7 +80,7 @@ live in the model entry, so each model brings its own.
 
 The patch definitions come from the firmware repository, each carrying its own name and description, and reach
 the application as files it reads. By default a released patch set; a locally chosen directory overrides that for
-development. Rule from [ticket 0018](../../issues/initial-research/0018-bundle-format-and-trust-what-a-package-carries-when-the-image-is.md).
+development. Rule from ticket 0018.
 
 ## What the person sees
 
@@ -130,7 +128,7 @@ player will not boot until the write completes or a backup is written back. Writ
 make the change atomic; it makes the directory's length and checksum describe the new body only once that body
 is fully on disk. The recovery for an interrupted write is the installer's own restore, below.
 
-The ordering comes from [write and recovery](../research/write-and-recovery-path.md). That research found
+The ordering comes from [write and recovery](../../../rainbos-4g/docs/research/write-and-recovery-path.md). That research found
 `aupd` can stay byte-identical when `osos` does not grow past the 236 bytes before it; moving it, which keeps
 its bytes and changes only its directory offset, is described above and depends on the firmware's shape.
 
@@ -204,24 +202,24 @@ Each line is checkable by a person with the development player and no other equi
 The first feature to put through lines 5 and 6 is **Album Artists**, chosen as the viability proof because the
 player's own database already carries album artist on every track and the firmware discards it, so the work is in
 the firmware rather than in someone's library. See
-[the database measurements](../research/album-artists-2004-database.md) and
-[the hook-site map](../research/album-artists-hook-sites.md). It ships as an extension, milestone M3 in
-[the firmware spec](rainbos-4g-firmware.md).
+[the database measurements](../../../rainbos-4g/docs/research/album-artists-2004-database.md) and
+[the hook-site map](../../../rainbos-4g/docs/research/album-artists-hook-sites.md). It ships as an extension, milestone M3 in
+[the firmware spec](../../../rainbos-4g/docs/specs/rainbos-4g-firmware.md).
 
 ## What this spec does not answer
 
 Handed on, not glossed over.
 
 - **How much heap an extension may claim**, which decides whether the selection screen can show remaining room.
-  Measured in [ticket 0033](../../issues/initial-research/0033-the-smallest-core-safe-boot-one-file-read-and-a-heap-report.md);
+  Measured in ticket 0033;
   until then, a core that does not fit is a refusal at build time.
 - **The extension container.** Settled in
-  [ticket 0035](../../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md). The core's patch file
-  was settled in [ticket 0032](../../issues/initial-research/0032-installer-core-on-the-command-line-build-write-verify-restore.md)
+  ticket 0035. The core's patch file
+  was settled in ticket 0032
   and is described in [the installer architecture](../architecture-installer.md): every write states what it
   expects to find as a hash of the stock bytes, and the builder refuses overlapping writes.
 - **Where extensions live on the data volume, and how the installer tells which are installed.** Settled with the
-  loader in [ticket 0035](../../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
+  loader in ticket 0035.
 - **Whether every 4G mono shares the USB identity** `05ac:1203` that the development player reports in disk mode.
 - **How a downloaded patch set is verified before it is trusted, and where a release comes from.** Settled in
   ticket 0146: GitHub Releases and the extensions catalog, every file checked against its listed SHA-256 and size.
@@ -232,7 +230,7 @@ Handed on, not glossed over.
 - **Whether the firmware area sits at the same place on other 4G mono capacities, and whether it is ever
   anywhere other than the first partition entry.** Development has been on one player.
 - **The second model.** The mini 2G's seam cost is parked in
-  [ticket 0019](../../issues/initial-research/0019-mini-2g-as-the-second-profile-what-the-seam-actually-costs.md) and its read-only
-  probe in [ticket 0028](../../issues/initial-research/0028-probe-the-mini-2g-read-only-and-check-whether-it-shares-this-tr.md).
+  ticket 0019 and its read-only
+  probe in ticket 0028.
   The seam is designed for a second model and untested by one, and acceptance line 6 comes before any second
   model starts.

@@ -1,8 +1,8 @@
 # Installer architecture
 
 Decided with the product owner on 2026-11-27 across the grilling of
-[ticket 0012](../issues/initial-research/0012-target-profile-what-identifies-a-model-and-its-firmware.md) (target profile) and
-[ticket 0016](../issues/initial-research/0016-backup-refusal-and-restore-promise-for-a-disk-mode-device.md) (backup, refusal and
+ticket 0012 (target profile) and
+ticket 0016 (backup, refusal and
 restore). This is the shape the injector contract, the shell workflow and the bundle format all have to fit.
 Vocabulary is in [the glossary](../GLOSSARY.md).
 
@@ -14,7 +14,7 @@ where it lands, and the affected tickets carry an amendment.
 ## Stack, repositories and layout
 
 Ruled with the product owner on 2026-11-27 in
-[ticket 0020](../issues/initial-research/0020-name-the-4g-patch-set-and-fix-the-repo-layout.md).
+ticket 0020.
 
 The application and the repository are both **Rainbow iPod Installer**. The patched firmware for the first
 target is **RainbOS 4G**, which is the naming basis for later models rather than a name that has to be retired
@@ -34,12 +34,12 @@ glossary and the measurements from the device stay here. Neither repository ever
 a player, or an image built from one, which is why dumps and stock images live in `~/ipod-research/`.
 
 **The seam, as built.** Added 2026-12-06 in
-[ticket 0058](../issues/installer-app/0058-the-app-shell-with-the-chosen-design-on-a-mock-player.md). The screens call
+ticket 0058. The screens call
 the back end only through the `Backend` interface in `src/backend/seam.ts`, one typed function per command:
 `supportedModel`, `watchPlayer`, `findStock`, `chooseStockFile`, `checkStock`, `openLink`, `readRelease`,
 `readInstalled`, `checkMusic` and `repairMusic` (added in 0139), `coreIsCurrent` (added in 0064), `install`, `findUnfinished`, `findBackups` (added in 0152), `restoreBackup`, `backupFolder` (added in 0147) and `watchDrops`. Each is a Tauri command of the same
 name in snake case in the `app` crate, and `watchPlayer`, `install` and `restoreBackup` stream over a Tauri channel.
-`watchDrops`, added in [ticket 0060](../issues/installer-app/0060-get-apple-s-software.md), is the exception: it
+`watchDrops`, added in ticket 0060, is the exception: it
 listens to Tauri's own drop event, the only place a dropped file's path is known. The flow in
 `src/flow/installer.ts` holds no React and is tested through the seam with the mock's scenarios. Development builds
 put the mock in `src/dev/` behind every command, and inside the Tauri window a "real commands where built" choice
@@ -51,7 +51,7 @@ Layout is in [the README](../README.md). The parts that matter to the architectu
 format are Rust crates inside `src-tauri/`, model entries are data files compiled in, and patch definitions are owned by
 [`rainbos-4g`](../../rainbos-4g), where the firmware work happens, and reach this application as files it reads
 rather than data baked into the binary. This repository holds no separate catalogue of features, so nothing here
-can disagree with what ships. [Ticket 0018](../issues/initial-research/0018-bundle-format-and-trust-what-a-package-carries-when-the-image-is.md)
+can disagree with what ships. Ticket 0018
 settled that, and left two things open on purpose: how a downloaded patch set is verified, and where a release
 comes from.
 
@@ -115,10 +115,10 @@ byte-moving, and it is not a feature.
 
 A second PortalPlayer-era model is therefore expected to cost a model entry and its own features, with the
 format and the injector unchanged. That is a design position until the second model measures it, which is
-[ticket 0019](../issues/initial-research/0019-mini-2g-as-the-second-profile-what-the-seam-actually-costs.md).
+ticket 0019.
 
 The raw disk access on macOS goes through `/usr/libexec/authopen`, which is already proven read-only in
-[`tools/probe_firmware_partition.swift`](../tools/probe_firmware_partition.swift) and needs no root and no
+[`tools/probe_firmware_partition.swift`](../../rainbos-4g/tools/probe_firmware_partition.swift) and needs no root and no
 chmod.
 
 ## Inputs
@@ -128,13 +128,13 @@ content hash before doing anything else. Two forms are accepted: the plain firmw
 image with that binary inside it, which the installer opens and reads without asking the person to dig anything
 out. Anything else is refused with an explanation: an updater application, or a binary for another model.
 
-This supersedes the position in [ticket 0013](../issues/initial-research/0013-the-injector-contract-what-a-model-backend-must-implement-and-wh.md),
+This supersedes the position in ticket 0013,
 which refused a restore image. Making someone unpack an archive on the path where a wrong choice damages a
 player is friction the tool should absorb rather than hand over.
 
 The installer doesn't distribute firmware or store it, but it tells a person who has no copy where to get one.
 Apple still serves the restore images for these players at fixed links (checked 2026-12-05, see
-[build identity](research/retailos-build-identity.md#obtaining-stock-images-b)). Each model entry lists them under
+[build identity](../../rainbos-4g/docs/research/retailos-build-identity.md#obtaining-stock-images-b)). Each model entry lists them under
 `stock_downloads`, with a label naming the players each image is for and the SHA-256 of the image itself. The
 screen that asks for the stock firmware shows those links, and a refusal of the wrong file repeats them. The person
 downloads the image from Apple and chooses it. The installer then checks the firmware inside it against
@@ -142,7 +142,7 @@ downloads the image from Apple and chooses it. The installer then checks the fir
 file. Nothing from Apple goes into a repository.
 
 **The app asks for as little as it can.** Added 2026-12-06 in
-[ticket 0060](../issues/installer-app/0060-get-apple-s-software.md). It looks in Downloads for a file named as one
+ticket 0060. It looks in Downloads for a file named as one
 of the model entry's restore images, allowing for the " (1)" a browser adds, and offers the first that passes the
 check with one button. Otherwise it offers to open Apple's link, a file dialog, and dropping the file on the window.
 A refusal names the file, says what it was, and names the restore images to look for. The app remembers only the
@@ -157,13 +157,13 @@ firmware, so there is one build to support and not several.
 ## What the screens say
 
 Ruled with the product owner on 2026-11-27 in
-[ticket 0017](../issues/initial-research/0017-shell-workflow-the-screens-and-state-machine-for-a-device-that-n.md).
+ticket 0017.
 
 **How it looks was chosen by prototype on 2026-12-05.** A large 4G sits in the middle of a dark window, and its own
 screen shows each step, a preview of each feature's menu item, and the progress of the write. Step dashes sit in
 the header and features are a compact checklist beside the iPod. The product owner chose it over a wizard, a
 one-page checklist and a conversation; the prototype is on branch `prototype/installer-ui`, and
-[ticket 0058](../issues/installer-app/0058-the-app-shell-with-the-chosen-design-on-a-mock-player.md) describes it.
+ticket 0058 describes it.
 The iPod is drawn in its model's look, from `src/ui/looks.ts` by the model entry's name: the 4G mono's white
 front, 160 by 128 screen and labelled white click wheel is the only look and the default for any other model
 (ticket 0121).
@@ -201,7 +201,7 @@ any of this: the 4G mono's single build carries drivers for two PortalPlayer chi
 nothing useful, and no decision here keys on it.
 
 **How the app does it**, built in
-[ticket 0059](../issues/installer-app/0059-find-and-recognise-a-real-ipod.md). The app looks at the I/O Registry
+ticket 0059. The app looks at the I/O Registry
 once a second for an iPod in disk mode, Apple's vendor id with a product id in the iPods' `0x12xx` range and a
 disk under it, so no one types a disk name. A player whose USB identity is not the model entry's is refused there,
 without opening its disk. For the supported model the app opens the whole disk read-only through `authopen`, which
@@ -227,7 +227,7 @@ window the area is read through refuses writes.
 6. Reread and compare. Clear the intent record.
 
 Only the image area is expected to differ, at most about 4.6 MiB of the 39.2 MiB, so a write moves far less than
-the partition size. The ordering comes from [write and recovery](research/write-and-recovery-path.md).
+the partition size. The ordering comes from [write and recovery](../../rainbos-4g/docs/research/write-and-recovery-path.md).
 
 **It is not atomic, and the documents used to say it was.** There is no free run of 3.4 MiB in the firmware area
 to stage a new `osos` beside the old one, so the new body overwrites the old one at the same directory offset.
@@ -241,12 +241,12 @@ after. The recovery for an interrupted write is restoring the backup, below.
 because they load into the heap. Past it, the likely direction
 is to move `aupd`, keeping its bytes and changing its directory offset, to `0x367800`, where the Rockbox loader on
 the development player put it. That boots, and leaves about 49 KiB (49,900 bytes over stock `osos`) of growth before the device-owned region that
-follows. Growth beyond that runs into the choices in [the size ceiling](research/osos-size-ceiling.md). Which of
+follows. Growth beyond that runs into the choices in [the size ceiling](../../rainbos-4g/docs/research/osos-size-ceiling.md). Which of
 these is needed waits on how large the core turns out, which
-[the firmware spec](specs/rainbos-4g-firmware.md) keeps deliberately thin.
+[the firmware spec](../../rainbos-4g/docs/specs/rainbos-4g-firmware.md) keeps deliberately thin.
 
 The firmware format implements that rule, as built in
-[ticket 0032](../issues/initial-research/0032-installer-core-on-the-command-line-build-write-verify-restore.md). It starts from the
+ticket 0032. It starts from the
 area read off the player and takes both directory entries from the stock binary, with `osos`'s length and byte sum
 recomputed, except each entry's `id` and last word, which stay as the player has them because 3.1.1 rewrites them
 after a fresh image's first boot, apparently once `aupd` has run. `aupd` stays where the player has it while `osos`
@@ -258,7 +258,7 @@ therefore changes 50,688 bytes: the Rockbox loader's end of `osos` and the direc
 `0x367800`. Both layouts and the move between them were tested on the player the same day: Apple's layout and the
 moved one boot, and the running firmware wrote nothing after `aupd` in either.
 
-**How the app does it**, built in [ticket 0062](../issues/installer-app/0062-install-for-real.md). Install on the
+**How the app does it**, built in ticket 0062. Install on the
 review step runs `installer-core`'s `install::run`, which the command line's own pieces make up: it opens the
 firmware area for writing, the one write prompt, after unmounting the disk; saves the backup in the backup store,
 `backups/<device id>/<time>.bin` in the state directory, read twice and read back after saving, then loads it again
@@ -328,7 +328,7 @@ extension's `.rbx` changed and its version didn't; its README says where that re
 
 ## Where patches come from, and what the user is shown
 
-Rules from [ticket 0018](../issues/initial-research/0018-bundle-format-and-trust-what-a-package-carries-when-the-image-is.md).
+Rules from ticket 0018.
 
 A patch is defined in [the firmware repository](../../rainbos-4g), where the work that finds it happens, and it
 carries its own name and description. This application holds no separate catalogue of features, so there is
@@ -345,8 +345,8 @@ can are the ones who wrote it. What actually went in is recorded afterwards in t
 fault gets placed.
 
 **A patch set is a core and extensions.** Decided 2026-12-02 in
-[ticket 0029](../issues/initial-research/0029-direction-for-the-ipod-4g-firmware-effort.md) and specified in
-[the firmware spec](specs/rainbos-4g-firmware.md). The core is flashed into the image and always written whole:
+ticket 0029 and specified in
+[the firmware spec](../../rainbos-4g/docs/specs/rainbos-4g-firmware.md). The core is flashed into the image and always written whole:
 every bug fix, the extension loader, the hook framework and the safe-boot check. Bug fixes are therefore not
 selectable, and the selection screen shows the core as included rather than as a choice. Everything else is an
 extension, a file the application copies to the player's data volume or removes from it, with no privileges, no
@@ -365,8 +365,8 @@ the file follows the library only when the installer runs, so it is rewritten on
 selected. Reading the music files is most of its time, so the converter reports the albums it has read of how
 many, and the app shows that count on the iPod and in the caption, as the command line prints it; the done step
 says how many albums got art and how many have no picture (ticket 0110). Added 2026-12-05 in
-[ticket 0079](../issues/features/0079-album-artwork-in-the-emulator.md), on the findings of
-[ticket 0050](research/album-art-on-the-4g-mono.md).
+ticket 0079, on the findings of
+[ticket 0050](../../rainbos-4g/docs/research/album-art-on-the-4g-mono.md).
 
 **The builder detects overlapping writes itself.** Two features that write any of the same bytes cannot both be
 built, whether or not either declares a conflict, and the selection screen treats that exactly like a declared
@@ -378,10 +378,10 @@ overlap check is what keeps an undeclared one from producing a corrupt image. Ad
 **Every write states what it expects to find**, after RepriseOS: a core patch is checked at build time, an
 extension's hook when the loader applies it, so a write aimed at the wrong bytes is refused rather than landing.
 How a hook records it is settled with the extension container in
-[ticket 0035](../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
+ticket 0035.
 
 **The core arrives as a patch file**, settled 2026-12-03 in
-[ticket 0032](../issues/initial-research/0032-installer-core-on-the-command-line-build-write-verify-restore.md). It is JSON that
+ticket 0032. It is JSON that
 `rainbos-4g`'s build emits, with a format version, a name, a description, the SHA-256 of the stock binary it was
 written against, and a list of writes. Each write names the image (`osos` only), an image offset, and its data in
 hex. It states what it expects either as `expect_sha256`, the SHA-256 of the stock bytes it replaces, or as
@@ -392,7 +392,7 @@ is linked at a fixed address, so the builder refuses overlapping writes but does
 features. That waits for a second patch that writes into the image.
 
 **A release is a folder**, settled 2026-12-06 in
-[ticket 0061](../issues/installer-app/0061-list-features-from-a-real-release.md). `rainbos-4g`'s
+ticket 0061. `rainbos-4g`'s
 `tools/release.py` builds the core and every extension and writes `release.json` (format, version, and the core's
 card: "RainbOS" and one line for the person), `rainbos-core.json`, and in `extensions/` each container
 `<name>.rbx` beside its `extension.json`, saved as `<name>.json`. That manifest carries what the selection screen
@@ -405,8 +405,8 @@ containers that hook one site, which the core's loader would refuse. Writes an e
 `RAINBOS_RELEASE`, or in a development build `../rainbos-4g/build/release`.
 
 **The app downloads a release from GitHub**, settled 2026-12-08 in
-[ticket 0146](../issues/distribution/0146-the-app-downloads-the-firmware-and-extensions.md) on the decisions of
-[ticket 0130](../issues/initial-research/0130-how-to-share-rainbos-repositories-licences-and-releases.md). This
+ticket 0146 on the decisions of
+ticket 0130. This
 answers the two questions ticket 0018 left open: where a release comes from, and how a download is checked before
 it is trusted. [`download.rs`](../src-tauri/crates/installer-core/src/download.rs) reads two inputs:
 
@@ -433,7 +433,7 @@ again before it is used, so a second install downloads only the manifest and the
 file, a manifest or catalog that can't be read, and a release that needs a newer app each stop the app on the
 Connect step with words for the person and Try again.
 
-The owner is not decided, so `download::OWNER` is the placeholder `OWNER`, and `RAINBOS_GITHUB_OWNER` overrides it.
+The owner is the `rainbos-ipod` GitHub organisation, in `download::OWNER`, and `RAINBOS_GITHUB_OWNER` overrides it.
 The app keeps the release it showed and installs from that one. `RAINBOS_RELEASE` still names a local release
 folder; `RAINBOS_RELEASE=github` downloads in a development build, which otherwise reads
 `../rainbos-4g/build/release` when it is there. Versions of extensions are compared with what is on the player as
@@ -458,10 +458,10 @@ before (ticket 0122). Old downloads are never deleted yet.
 A Rockbox chain loader in the area we are about to overwrite. We know exactly what is there and what removing
 it costs, so the screen says so and asks, rather than refusing. v1 refuses to write until that consent is
 given, which is the position reached in
-[ticket 0008](../issues/initial-research/0008-rockbox-coexistence-on-disk-mode-models-what-the-loader-owns-and.md).
+ticket 0008.
 
 The app asks on the Connect step, confirmed in
-[ticket 0059](../issues/installer-app/0059-find-and-recognise-a-real-ipod.md) over the prototype, which refused: the
+ticket 0059 over the prototype, which refused: the
 iPod's screen says Rockbox, the caption says what replacing the loader costs, and the person chooses Replace
 Rockbox's loader or Try another iPod. The install request carries `removeRockbox`, which is the command line's
 `--remove-rockbox`.
@@ -487,7 +487,7 @@ at the matching backup. This is the same recovery every iPod with broken firmwar
 project does not test it by interrupting writes on purpose.
 
 **How the app recovers**, built in
-[ticket 0063](../issues/installer-app/0063-recover-an-interrupted-install.md). `installer-core`'s `recover` module
+ticket 0063. `installer-core`'s `recover` module
 does it. `findUnfinished` answers only when the intent record's target is the attached player's device id, so
 another player is never offered that backup; when the write began is the record's modification time. Because a
 half-written firmware area can read as an earlier build or an unexpected layout, the flow asks `findUnfinished`
@@ -500,7 +500,7 @@ RepriseOS v0.5.0 cleans up abandoned uploads; the extensions are left alone, sin
 after the firmware write. The player is then reported as the backup has it.
 
 **Putting back any saved copy**, built in
-[ticket 0152](../issues/installer-app/0152-restore-a-saved-backup-from-the-app.md). `findBackups` lists the
+ticket 0152. `findBackups` lists the
 player's copies in its own backup folder, newest first, with when each was taken and what it holds (Apple's
 software, Apple's with Rockbox's loader, or RainbOS), or why it can't go back, as `recover::saved` reads them. The
 flow asks for them once the player is read, and again after an install, and offers Put back a saved copy on a
@@ -512,9 +512,9 @@ while another player's install is unfinished, before opening the disk. It writes
 and reread as recovery, then sweeps the `.tmp` files or removes the folder.
 
 Apple's restore through iTunes or Finder is the last resort. It wipes the disk and the music with it, and
-[write and recovery](research/write-and-recovery-path.md) records that it may need a period Mac or legacy iTunes.
+[write and recovery](../../rainbos-4g/docs/research/write-and-recovery-path.md) records that it may need a period Mac or legacy iTunes.
 The confirmation screen says both before the first write. It does so as the warning built in
-[ticket 0147](../issues/distribution/0147-a-warning-before-the-app-writes-to-an-ipod.md): Install on the review step,
+ticket 0147: Install on the review step,
 on a first install, an update to a different core, or while `coreIsCurrent` hasn't answered, puts the warning in the
 review list's place instead of writing. It says what changes, names the player's backup folder as `backupFolder`
 gives it, with the home folder as `~`, and gives the way back: plug the iPod in and choose Put back a saved copy,
@@ -530,7 +530,7 @@ this initiative.
 ## The injector
 
 Settled with the product owner on 2026-11-27 in
-[ticket 0013](../issues/initial-research/0013-the-injector-contract-what-a-model-backend-must-implement-and-wh.md). The
+ticket 0013. The
 injector is linked into the app, and the app picks which injector to call. It receives a complete intended
 image of the firmware area, built and patched by the installer, diffs it against the read, writes the differing
 ranges, and reads back to confirm. It performs no patching, so the bytes about to land are one artifact the
@@ -550,7 +550,7 @@ the injector.
 ## Still open
 
 - Memory allowance and screen geometry: both go in the model entry, and neither is measured yet. The allocator
-  entry points are found in [the hook-site map](research/album-artists-hook-sites.md), including that it
+  entry points are found in [the hook-site map](../../rainbos-4g/docs/research/album-artists-hook-sites.md), including that it
   returns nothing on failure and panics on one path, but the free heap size is not measured, and the screen
   numbers should come out of the firmware rather than out of 2004 press releases.
 - The firmware area's position on 4G mono capacities other than the one measured. Development has been on a
@@ -561,9 +561,9 @@ the injector.
   2026-12-03 in ticket 0032.
 - Whether Finder's "needs to be restored" dialog is what blocks disk reads on a 4G in disk mode. One read failed
   while it was likely open and the retry worked after it was dismissed; test it with the dialog left open on
-  purpose. See [write and recovery](research/write-and-recovery-path.md#measured-on-the-development-player-2026-12-03).
+  purpose. See [write and recovery](../../rainbos-4g/docs/research/write-and-recovery-path.md#measured-on-the-development-player-2026-12-03).
 - Whether disk mode still answers with a missing or bad directory, which the restore promise rests on.
 - Whether `aupd` moves, which now depends only on how large the core grows, since extensions live in the heap
-  rather than in the image. See [the firmware spec](specs/rainbos-4g-firmware.md).
+  rather than in the image. See [the firmware spec](../../rainbos-4g/docs/specs/rainbos-4g-firmware.md).
 - The extension container, settled in ticket
-  [0035](../issues/initial-research/0035-extension-loader-hooks-and-a-first-trivial-extension.md).
+  0035.

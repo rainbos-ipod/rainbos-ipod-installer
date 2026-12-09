@@ -4,20 +4,20 @@
 > because anything here is built on it. Nobody chose it as a foundation: its addresses belong to other
 > firmware builds for other models, and its author states they will not add models. Where a line below says
 > something *transfers*, that is a suggestion for the record, not a decision. Firmware direction belongs to
-> [the firmware story](../issues/initial-research/0029-direction-for-the-ipod-4g-firmware-effort.md); installer decisions are in
+> [the firmware spec](../../rainbos-4g/docs/specs/rainbos-4g-firmware.md); installer decisions are in
 > [architecture-installer.md](architecture-installer.md).
 Audited 2026-11-28 against the local read-only clone at `/Users/michael/code/iPod5.5Firm`
 (`43eda56` "Build iPodFirm 0.1.277", GPL-2.0-or-later, Swift 6 / SwiftUI macOS 14 + a parallel Python
 CLI). Recorded for ticket
-[0027](../issues/initial-research/0027-what-a-5-5g-target-descriptor-and-model-backend-actually-contain.md). Read-only
+0027. Read-only
 audit: nothing in that repo was modified, built or committed; no disk, volume or device was touched.
 
 This is the closest shipped thing we have to both decisions this map exists to make — the target
-profile ([0012](../issues/initial-research/0012-target-profile-what-identifies-a-model-and-its-firmware.md)) and the
-injector contract ([0013](../issues/initial-research/0013-the-injector-contract-what-a-model-backend-must-implement-and-wh.md))
+profile (0012) and the
+injector contract (0013)
 — and unlike Reprise it works over the transport we share: a raw block write into the firmware
 partition of a disk-mode iPod. It is also the only evidence we have on whether a multi-model seam
-exists at all ([0019](../issues/initial-research/0019-mini-2g-as-the-second-profile-what-the-seam-actually-costs.md)).
+exists at all (0019).
 
 **Headline: there is no seam.** iPodFirm has no target descriptor as a first-class type, no injector
 protocol, and one hard-coded model. Its "two models" are one firmware build wearing two names, so it
@@ -133,7 +133,7 @@ That last row is the single most adoptable idea in the whole audit. iPodFirm doe
 base; it **derives it by reproducing a checksum**, and refuses if none of five candidates verifies
 (`"The osos checksum does not verify; the file is corrupt or truncated."`, `:141`). Our own 4G spike
 arrived at the same proof independently — ticket
-[0003](../issues/initial-research/0003-device-what-the-attached-4g-mono-exposes-about-its-own-firmware.md) records the
+0003 records the
 4G base as "proven, because the osos byte sum at that base reproduces the stored directory checksum
 exactly". Two independent projects landing on "derive the base, do not declare it" is the strongest
 argument in this ledger for making base a *verified derived fact* in a target profile rather than an
@@ -337,7 +337,7 @@ promise rather than the mechanic:
 | 2 | Samsung CPU (classic / nano 3G+) | `"This firmware is for an iPod classic or an iPod nano 3G or later (Samsung CPU, image header \"\(header)\"). Its firmware is encrypted and signed. iPodFirm cannot change it. iPodFirm supports only the iPod Video (5G/5.5G)."` | `Partition.swift:205-209` |
 | 3 | Wrong model | `"This iPod is not an iPod Video (5G/5.5G). Its firmware is for the model \"\(model)\". iPodFirm supports only the iPod Video."` code `unsupported-ipod` | `Operations.swift:157-160` |
 | 4 | Partition does not parse | `"The firmware on the iPod is damaged (…). Use the rescue restore."` code `firmware-unreadable` | `Operations.swift:237-240` |
-| 5 | No STOP banner / bad magic | `"Missing Apple STOP banner: this is not an iPod firmware partition."` / `"Bad firmware directory magic (expected ']ih[')."` / `"The osos checksum does not verify; the file is corrupt or truncated."` | `Partition.swift:149, 152, 141` |
+| 5 | No STOP banner / bad magic | `"Missing Apple STOP banner: this is not an iPod firmware partition."` / `"Bad firmware directory magic (expected ']ih')."` / `"The osos checksum does not verify; the file is corrupt or truncated."` | `Partition.swift:149, 152, 141` |
 | 6 | **Rockbox present** | see below | `Device.swift:412-423` |
 | 7 | New image larger than partition | `"The image (N bytes) is larger than the iPod's firmware partition (M)."` | `Operations.swift:245-247` |
 | 8 | **`aupd` differs** | `"The iPod has a different firmware version. Restore the iPod to version 1.3 with Finder. Then flash again."` | `Device.swift:456-460` |
@@ -368,7 +368,7 @@ And the install-time ladder for third-party patches in `PatchLibrary.validate` (
 ### The Rockbox refusal, quoted in full
 
 This is the template for refusing on a *foreign modification* rather than a wrong model — the case
-ticket [0008](../issues/initial-research/0008-rockbox-coexistence-on-disk-mode-models-what-the-loader-owns-and.md)
+ticket [0008
 will face directly.
 
 ```swift
@@ -412,7 +412,7 @@ off by default, gated behind a warning the owner must accept, re-confirmed with 
 such flash, and logged (`Device.swift:424`, `docs/safety.md:18`, `OperationResult.removesBootLoader`).
 
 **"Your iPod did not change."** — that clause, in a refusal message, is the whole promise of ticket
-[0016](../issues/initial-research/0016-backup-refusal-and-restore-promise-for-a-disk-mode-device.md) in five words. Adopt it.
+0016 in five words. Adopt it.
 
 ### What iPodFirm does *not* refuse
 

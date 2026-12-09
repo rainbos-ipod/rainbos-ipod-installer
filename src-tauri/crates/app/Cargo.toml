@@ -4,6 +4,7 @@ description = "The Rainbow iPod Installer's window: a Tauri app whose commands a
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
