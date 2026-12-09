@@ -2,7 +2,7 @@
 // Nothing here touches a disk.
 // Each scenario decides what the pretend player and Downloads hold; the mock then behaves as the real commands
 // will, including remembering an accepted file and what an install put on the player.
-import type { Backend, MusicCheck, OnPlayer, PlayerReport, Progress, Refusal, Release, StockFile } from "../backend/seam";
+import type { Backend, Backup, MusicCheck, OnPlayer, PlayerReport, Progress, Refusal, Release, StockFile } from "../backend/seam";
 import type { Scenario } from "./scenarios";
 
 const STOCK_NAME = "iPod_4.3.1.1.ipsw";
@@ -99,6 +99,25 @@ const ART_STEP = "Making album art";
 const ALBUMS = { total: 781, withArt: 412 };
 
 const RESTORE_STEPS = ["Checking the saved copy", "Writing it back to your iPod and checking it", "Tidying up your iPod's music volume"];
+const REMOVING = "Removing the RainbOS folder from your iPod's music volume";
+
+/** A saved copy as the store names it, taken at `takenAt`. */
+const saved = (takenAt: string, holds: Backup["holds"], problem: string | null = null): Backup => ({
+  id: takenAt.replace(/:|\.\d+/g, "").replace(/Z$/, "Z.bin"),
+  takenAt,
+  holds,
+  problem,
+});
+const CHANGED = "It has changed since it was saved, or its record is missing, so it can't be trusted or written back.";
+
+/** The saved copies each scenario's Mac holds: those an earlier install took, newest first. */
+const BACKUPS: Partial<Record<Scenario, Backup[]>> = {
+  update: [saved("2026-12-04T20:15:00Z", "rainbos"), saved("2026-11-30T19:02:00Z", "apple")],
+  "music-drift": [saved("2026-12-01T18:40:00Z", "apple")],
+  interrupted: [saved("2026-12-05T21:14:00Z", "apple")],
+  // The newest copy's file changed after it was saved, so only the one before it can go back.
+  broken: [saved("2026-12-06T10:05:00Z", null, CHANGED), saved("2026-12-02T09:30:00Z", "apple")],
+};
 
 const REFUSALS: Partial<Record<Scenario, Refusal>> = {
   "earlier-build": { kind: "earlier-build" },
@@ -161,7 +180,9 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
       : { tracks: 5530, wrongSizes: 0, missing: 0, unlisted: 0, appleSync: false };
   let unfinished = scenario === "interrupted";
   // A firmware area left half written doesn't read as Apple's software, so the player is reported as it would be.
-  if (unfinished) report.refusal = { kind: "unexpected-layout", detail: "its firmware area's directory doesn't parse" };
+  if (unfinished || scenario === "broken")
+    report.refusal = { kind: "unexpected-layout", detail: "its firmware area's directory doesn't parse" };
+  let backups = structuredClone(BACKUPS[scenario] ?? []);
   let remembered: StockFile | null =
     scenario === "update" || scenario === "music-drift" ? { path: `/Users/you/Documents/${STOCK_NAME}`, name: STOCK_NAME, remembered: true } : null;
   let wrongOffered = false;
@@ -262,6 +283,10 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
     async install(request, onProgress) {
       const art = request.extensions.includes("album-art");
       const firmware = report.player.rainbos === RELEASE.version ? UPDATE_STEPS : INSTALL_STEPS;
+      if (firmware === INSTALL_STEPS) {
+        const { rainbos, rockbox } = report.player;
+        backups = [saved(new Date().toISOString(), rockbox ? "rockbox" : rainbos ? "rainbos" : "apple"), ...backups];
+      }
       const steps = [...firmware, addingStep(request.update)];
       await walk(art ? [...steps, ART_STEP] : steps, onProgress);
       const offered = [...new Set([...onPlayer.offered, ...RELEASE.extensions.map((e) => e.id)])];
@@ -278,10 +303,27 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
     },
     backupFolder: async (playerId) => `~/Library/Application Support/Rainbow iPod Installer/backups/${playerId}`,
     findUnfinished: async () => (unfinished ? { startedAt: "2026-12-05T21:14:00Z" } : null),
-    async restoreBackup(_playerId, onProgress) {
-      await walk(RESTORE_STEPS, onProgress);
-      unfinished = false;
-      report = { ...report, refusal: null };
+    findBackups: async () => structuredClone(backups),
+    async restoreBackup({ backup: id, removeRainbos }, onProgress) {
+      if (id === null) {
+        await walk(RESTORE_STEPS, onProgress);
+        unfinished = false;
+        report = { ...report, refusal: null };
+        announce();
+        return { ok: true };
+      }
+      const backup = backups.find((b) => b.id === id);
+      if (!backup?.holds)
+        return {
+          ok: false,
+          message: backup
+            ? `The saved copy of your iPod's software doesn't check out: the backup at ${id} no longer hashes to what was recorded when it was taken. Nothing was written to your iPod.`
+            : `"${id}" isn't one of this iPod's saved copies. Nothing was written to your iPod.`,
+        };
+      await walk(removeRainbos ? [...RESTORE_STEPS.slice(0, 2), REMOVING] : RESTORE_STEPS, onProgress);
+      if (removeRainbos) onPlayer = { extensions: [], versions: {}, offered: [], notes: [], crashes: [] };
+      const rainbos = backup.holds === "rainbos" ? (removeRainbos ? "unknown" : "0.3") : null;
+      report = { ...report, refusal: null, player: { ...report.player, rainbos, rockbox: backup.holds === "rockbox" } };
       announce();
       return { ok: true };
     },

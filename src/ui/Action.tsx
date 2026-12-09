@@ -1,4 +1,4 @@
-// The one main button at the bottom, with Back beside it on the features and review steps, under the warning, and when a restore is confirmed.
+// The one main button at the bottom, with Back beside it on the features and review steps, under the warning, and when a restore is confirmed or a saved copy chosen.
 import { useEffect, useState } from "react";
 import { installButton, type Installer, type State } from "../flow/installer";
 
@@ -60,6 +60,23 @@ export default function Action({ state, installer }: { state: State; installer: 
         <button className={restore} onClick={installer.askRestore}>
           Put it back as it was
         </button>
+      );
+    case "restore":
+      if (state.restoring)
+        return (
+          <button className={restore} disabled>
+            Putting it back…
+          </button>
+        );
+      return (
+        <div className="flex gap-3">
+          <button className={quiet} onClick={installer.back}>
+            Back
+          </button>
+          <button className={restore} onClick={installer.restore} disabled={!state.restoreChoice}>
+            Write it back
+          </button>
+        </div>
       );
     case "firmware": {
       const { stock } = state;

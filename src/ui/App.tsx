@@ -1,9 +1,10 @@
 // The installer's window: header, the big iPod with its caption, the feature list beside it on the features and
-// review steps, and the main button.
+// review steps or the saved copies when one is put back, and the main button.
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { Backend, Player } from "../backend/seam";
-import { createInstaller } from "../flow/installer";
+import { canRestore, createInstaller } from "../flow/installer";
 import Action from "./Action";
+import Backups from "./Backups";
 import { CornerStripes, Steps, Wordmark } from "./Chrome";
 import Features from "./Features";
 import Ipod from "./Ipod";
@@ -44,9 +45,15 @@ export default function App({ backend }: { backend: Backend }) {
           <p className="mt-6 min-h-24 w-96 text-center text-zinc-300" aria-live="polite">
             {screen.caption}
           </p>
+          {canRestore(state) && (
+            <button className="mt-2 text-sm text-amber-300 underline-offset-4 hover:underline" onClick={installer.chooseRestore}>
+              Put back a saved copy
+            </button>
+          )}
         </div>
         {state.phase === "features" && <Features state={state} installer={installer} onPeek={setPeek} />}
         {state.phase === "confirm" && (state.warning ? <Warning state={state} /> : <Review state={state} />)}
+        {state.phase === "restore" && <Backups state={state} installer={installer} />}
       </main>
 
       <footer className="flex justify-center px-8 pt-4">

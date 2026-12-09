@@ -45,6 +45,29 @@ export type Unfinished = {
   startedAt: string;
 };
 
+/** A saved copy of a player's software on this Mac, from an install that wrote its firmware. */
+export type Backup = {
+  /** Its file name in the player's backups folder, which names it to `restoreBackup`. */
+  id: string;
+  /** When it was taken, in ISO 8601. */
+  takenAt: string;
+  /**
+   * What it holds: Apple's software as Apple made it, Apple's with Rockbox's loader, or RainbOS. Null when it can't
+   * be written back.
+   */
+  holds: "apple" | "rockbox" | "rainbos" | null;
+  /** Why it can't be written back, as when it has changed since it was saved; null when it can. */
+  problem: string | null;
+};
+
+export type RestoreRequest = {
+  playerId: string;
+  /** The saved copy to write back, by id, or null for the one this player's unfinished install started from. */
+  backup: string | null;
+  /** Also delete the RainbOS folder from the music volume, its features and their settings. The music stays. */
+  removeRainbos: boolean;
+};
+
 export type StockFile = {
   path: string;
   name: string;
@@ -202,12 +225,16 @@ export interface Backend {
   backupFolder(playerId: string): Promise<string>;
   /** The intent record's unfinished install for this player, or null; another player's is never offered. Ticket 0063. */
   findUnfinished(playerId: string): Promise<Unfinished | null>;
+  /** The saved copies of this player's software on this Mac, newest first. Ticket 0152. */
+  findBackups(playerId: string): Promise<Backup[]>;
   /**
-   * Writes back the backup this player's unfinished install started from, asking for write access first, and
-   * deletes the temporary files an interrupted copy left on the music volume. Ticket 0063. Before it resolves ok,
-   * `watchPlayer` reports the player again as the backup has it.
+   * Writes a saved copy back over the player, asking for write access first: the one the request names, or the one
+   * its unfinished install started from. Refuses a copy that isn't this player's or no longer hashes to what was
+   * recorded when it was taken, before anything is written. Then deletes the temporary files an interrupted copy
+   * left on the music volume, or the whole RainbOS folder when the request asks. Tickets 0063 and 0152. Before it
+   * resolves ok, `watchPlayer` reports the player again as the copy has it.
    */
-  restoreBackup(playerId: string, onProgress: (p: Progress) => void): Promise<Outcome>;
+  restoreBackup(request: RestoreRequest, onProgress: (p: Progress) => void): Promise<Outcome>;
 }
 
 export type Command = keyof Backend;

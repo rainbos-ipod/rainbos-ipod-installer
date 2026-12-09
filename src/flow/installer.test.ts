@@ -3,7 +3,7 @@ import type { Backend, PlayerReport } from "../backend/seam";
 import { createMockBackend } from "../dev/mock";
 import type { Scenario } from "../dev/scenarios";
 import { musicNotice, screenFor } from "../ui/screen";
-import { changeOf, compareVersions, createInstaller, installButton, reviewSummary, type Installer } from "./installer";
+import { canRestore, changeOf, compareVersions, createInstaller, installButton, reviewSummary, type Installer } from "./installer";
 
 let installer: Installer;
 let stop: () => void;
@@ -618,7 +618,7 @@ describe("after an interrupted install", () => {
     installer.restore();
     expect(state().restoring).toBe(true);
     await settle();
-    expect(restore).toHaveBeenCalledWith(state().player?.id, expect.any(Function));
+    expect(restore).toHaveBeenCalledWith({ playerId: state().player?.id, backup: null, removeRainbos: false }, expect.any(Function));
     expect(state().phase).toBe("done");
     expect(state().restored).toBe(true);
     installer.startAgain();
@@ -638,6 +638,119 @@ describe("after an interrupted install", () => {
     await settle();
     expect(state().phase).toBe("interrupted");
     expect(state().confirmingRestore).toBe(false);
+  });
+});
+
+describe("putting back a saved copy", () => {
+  it("offers a recognised iPod's saved copies, with the newest of Apple's software chosen", async () => {
+    const backend = createMockBackend("update");
+    const find = vi.spyOn(backend, "findBackups");
+    await arrive("update", backend);
+    expect(find).toHaveBeenCalledWith(state().player?.id);
+    expect(state().backups.map((b) => b.holds)).toEqual(["rainbos", "apple"]);
+    expect(canRestore(state())).toBe(true);
+    installer.chooseRestore();
+    expect(state()).toMatchObject({ phase: "restore", restoreChoice: state().backups[1].id, removeRainbos: false });
+    expect(screenFor(state(), null).caption).toMatch(/saved on 30 November 2026 at \d\d:\d\d.*Apple's software.*music stays/i);
+  });
+
+  it("offers the copy a first install took from Done", async () => {
+    await arrive("fresh-found");
+    installer.useFoundStock();
+    await settle();
+    installer.review();
+    installer.install();
+    installer.agree();
+    await settle();
+    expect(state().phase).toBe("done");
+    expect(state().backups.map((b) => b.holds)).toEqual(["apple"]);
+    expect(canRestore(state())).toBe(true);
+    installer.chooseRestore();
+    installer.back();
+    expect(state().phase).toBe("done");
+  });
+
+  it("offers nothing when there is no saved copy", async () => {
+    await arrive("fresh-found");
+    expect(state().backups).toEqual([]);
+    expect(canRestore(state())).toBe(false);
+    installer.chooseRestore();
+    expect(state().phase).toBe("firmware");
+  });
+
+  it("goes back to where the person was", async () => {
+    await arrive("update");
+    installer.toggle("album-artists");
+    const chosen = state().chosen;
+    installer.chooseRestore();
+    installer.back();
+    expect(state()).toMatchObject({ phase: "features", chosen });
+  });
+
+  it("writes back the chosen copy, removing the RainbOS folder only when asked, then reads the iPod as the copy has it", async () => {
+    const backend = await arrive("update");
+    const restore = vi.spyOn(backend, "restoreBackup");
+    installer.chooseRestore();
+    installer.pickBackup(state().backups[0].id);
+    installer.pickBackup(state().backups[1].id);
+    installer.toggleRemoveRainbos();
+    expect(restore).not.toHaveBeenCalled();
+    installer.restore();
+    expect(state().restoring).toBe(true);
+    await settle();
+    expect(restore).toHaveBeenCalledWith(
+      { playerId: "mock-michael", backup: state().backups[1].id, removeRainbos: true },
+      expect.any(Function),
+    );
+    expect(state().progress?.steps.at(-1)).toMatch(/Removing the RainbOS folder/);
+    expect(state()).toMatchObject({ phase: "done", restored: true });
+    installer.startAgain();
+    await settle();
+    expect(state().phase).toBe("features");
+    expect(state().player?.rainbos).toBeNull();
+    expect(state().installed).toEqual([]);
+  });
+
+  it("offers it for an iPod that won't start, and won't pick a copy that can't be written back", async () => {
+    await arrive("broken");
+    expect(state().phase).toBe("refused");
+    expect(canRestore(state())).toBe(true);
+    const [changed, apple] = state().backups;
+    expect(changed.problem).toMatch(/changed/);
+    installer.chooseRestore();
+    expect(state().restoreChoice).toBe(apple.id);
+    installer.pickBackup(changed.id);
+    expect(state().restoreChoice).toBe(apple.id);
+    installer.restore();
+    await settle();
+    expect(state()).toMatchObject({ phase: "done", restored: true });
+    installer.startAgain();
+    await settle();
+    expect(state().phase).toBe("firmware");
+  });
+
+  it("says why when the copy is refused, and offers the copies again", async () => {
+    const backend = await arrive("broken");
+    const [changed] = state().backups;
+    const refused = await backend.restoreBackup({ playerId: "mock-michael", backup: changed.id, removeRainbos: false }, () => {});
+    expect(refused).toEqual({ ok: false, message: expect.stringMatching(/no longer hashes.*Nothing was written to your iPod\.$/) });
+    vi.spyOn(backend, "restoreBackup").mockResolvedValueOnce(refused);
+    installer.chooseRestore();
+    installer.restore();
+    await settle();
+    expect(state()).toMatchObject({ phase: "failed", problem: (refused as { message: string }).message });
+    installer.startAgain();
+    await settle();
+    expect(state().phase).toBe("refused");
+    expect(canRestore(state())).toBe(true);
+  });
+
+  it("isn't offered while an install or a restore is under way", async () => {
+    await arrive("update");
+    installer.chooseRestore();
+    installer.restore();
+    expect(canRestore(state())).toBe(false);
+    await settle();
   });
 });
 

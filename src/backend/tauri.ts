@@ -22,6 +22,7 @@ export const BUILT: readonly Command[] = [
   "findUnfinished",
   "restoreBackup",
   "backupFolder",
+  "findBackups",
 ];
 
 export const tauriBackend: Backend = {
@@ -55,9 +56,10 @@ export const tauriBackend: Backend = {
   },
   backupFolder: (playerId) => invoke("backup_folder", { playerId }),
   findUnfinished: (playerId) => invoke("find_unfinished", { playerId }),
-  restoreBackup(playerId, onProgress) {
+  findBackups: (playerId) => invoke("find_backups", { playerId }),
+  restoreBackup(request, onProgress) {
     const channel = new Channel<Progress>();
     channel.onmessage = onProgress;
-    return invoke("restore_backup", { playerId, onProgress: channel });
+    return invoke("restore_backup", { request, onProgress: channel });
   },
 };
