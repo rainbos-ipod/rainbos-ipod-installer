@@ -428,7 +428,7 @@ it is trusted. [`download.rs`](../src-tauri/crates/installer-core/src/download.r
   and SHA-256.
 
 The app refuses a manifest schema or catalog format it doesn't know, a release whose `minimum_installer_version` is
-newer than the app (the workspace version, 0.2.0 now), and a release built for other Apple firmware than the model
+newer than the app (the workspace version, 0.5.0 now), and a release built for other Apple firmware than the model
 entry's, before downloading anything else. It offers only the catalog's extensions whose `min_api` the release's
 API supports, the same major and a minor no newer, and hides `developer` ones. It downloads the core's patch and
 every offered container, since they are a few kilobytes each and the selection screen needs their hook sites to
