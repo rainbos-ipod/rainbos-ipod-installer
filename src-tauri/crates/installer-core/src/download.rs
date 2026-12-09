@@ -20,9 +20,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The GitHub account that holds the repositories. Not decided yet, so a placeholder until RainbOS is published;
-/// `RAINBOS_GITHUB_OWNER` overrides it.
-pub const OWNER: &str = "OWNER";
+/// The GitHub organisation that holds the repositories; `RAINBOS_GITHUB_OWNER` overrides it.
+pub const OWNER: &str = "rainbos-ipod";
 pub const FIRMWARE_REPOSITORY: &str = "rainbos-4g";
 pub const EXTENSIONS_REPOSITORY: &str = "rainbos-extensions";
 /// The firmware release's asset the app reads first.

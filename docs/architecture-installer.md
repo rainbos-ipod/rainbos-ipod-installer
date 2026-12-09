@@ -433,7 +433,7 @@ again before it is used, so a second install downloads only the manifest and the
 file, a manifest or catalog that can't be read, and a release that needs a newer app each stop the app on the
 Connect step with words for the person and Try again.
 
-The owner is not decided, so `download::OWNER` is the placeholder `OWNER`, and `RAINBOS_GITHUB_OWNER` overrides it.
+The owner is the `rainbos-ipod` GitHub organisation, in `download::OWNER`, and `RAINBOS_GITHUB_OWNER` overrides it.
 The app keeps the release it showed and installs from that one. `RAINBOS_RELEASE` still names a local release
 folder; `RAINBOS_RELEASE=github` downloads in a development build, which otherwise reads
 `../rainbos-4g/build/release` when it is there. Versions of extensions are compared with what is on the player as
