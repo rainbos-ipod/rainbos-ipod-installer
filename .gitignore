@@ -15,4 +15,6 @@ Firmware_*
 patches/**/*.o
 node_modules/
 dist/
+# The Mac release scripts/build-mac.sh makes.
+/build/
 issues/

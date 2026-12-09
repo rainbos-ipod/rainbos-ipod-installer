@@ -35,8 +35,27 @@ npm test               # the flow, driven through the seam by the mock's scenari
 npm run typecheck
 npm run check-release  # builds the release front end and fails if the mock is in it
 cd src-tauri && cargo test --workspace
-npx tauri build        # the release app, which calls only the real commands
+npm run build:mac      # the checks, then the release app, which calls only the real commands
 ```
+
+`npm run build:mac` runs `scripts/build-mac.sh`: the checks above, then `tauri build` for this Mac, leaving the
+`.dmg` and the zipped `.app` in `build/mac/`. `scripts/build-mac.sh universal-apple-darwin` builds for Apple
+silicon and Intel at once (it needs the `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets), and
+`--no-checks` skips the tests. A release build downloads the firmware release from GitHub and holds no mock.
+
+## Releasing the app
+
+The app releases on its own, apart from the firmware. Its version is `version` in `src-tauri/Cargo.toml`'s
+`[workspace.package]`, which the bundle uses too. To release, set that version, commit, and push a tag `v` and the
+version, such as `v0.2.0`; a suffix such as `v0.3.0-beta.1` makes a prerelease. The release workflow
+(`.github/workflows/release.yml`) checks the tag matches the version, runs `scripts/build-mac.sh
+universal-apple-darwin`, and attaches the `.dmg` and the zipped `.app` to a draft GitHub Release with the notes in
+`.github/release-notes.md`, which say how to open the app. Review the draft and publish it. Running the workflow by
+hand builds the same files as the run's artifact without releasing.
+
+The app is unsigned for now: the bundle is ad-hoc signed (`signingIdentity` `-` in `tauri.conf.json`), which Apple
+silicon needs to run it, and is not notarised, so macOS asks the person to allow it once in System Settings.
+Signing and notarising come later.
 
 ## The app
 
@@ -125,6 +144,8 @@ volume such as `/Volumes/PLAYLIST`, adds a test that checks its music database's
 | `src/` | The app's screens, in React and TypeScript. `backend/seam.ts` is the one seam of named commands they call, `flow/` moves the window from step to step, `ui/` draws it, with each model's iPod drawing in `ui/looks.ts`, and `dev/` holds the mock player and its scenario switch, which only development builds include. `package.json`, `vite.config.ts` and `index.html` at the top level build it. |
 | `src-tauri/` | Rust workspace. `firmware-format` parses and assembles firmware areas, `injector` moves bytes (files, and raw disks through `authopen`), `installer-core` holds model entries, input checks, patch files, release folders and downloading a release from GitHub, the build, backups and the backup store, the intent record, finding and recognising an attached player, installing a release on one, firmware area and data volume, recovering an install that stopped part way and putting back any saved copy, and checking and repairing the music database's file sizes, `album-art` reads a player's `iTunesDB` and converts the pictures embedded in its music into the album-art extension's `covers.bin`, `rainbow-installer` is the command line, and `app` is the Tauri app, whose commands answer the seam in `src/backend/seam.ts`. Model entries are data files compiled in. |
 | `docs/` | The installer's architecture, its spec and the prior-art audits. |
+| `scripts/` | `build-mac.sh` builds the Mac release, and `release.mjs` checks an app tag and fills in the release notes. |
+| `.github/` | The release workflow and the release notes' template. |
 
 Patch definitions are not kept here. They come from [rainbos-4g](../rainbos-4g)'s releases, which the installer
 reads as files, so this repository holds no catalogue that could disagree with what ships.

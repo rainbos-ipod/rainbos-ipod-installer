@@ -57,6 +57,13 @@ comes from.
 
 Licence is undecided on purpose, and the repository stays private until something has flashed a player once.
 
+**The app releases on its own**, settled in 0130 and built in 0150. A tag `vX.Y.Z` matching the workspace's
+version builds the universal Mac app in `.github/workflows/release.yml`, through the same `scripts/build-mac.sh` a
+developer runs, and attaches its `.dmg` and zipped `.app` to a draft GitHub Release. The app is ad-hoc signed and
+not notarised for now, and the release notes say how to open it. A release build downloads the firmware release from
+GitHub: the local release folder a development build falls back to is behind `debug_assertions`, and only an
+explicit `RAINBOS_RELEASE` points a release build elsewhere.
+
 ## The one decision everything else follows from
 
 The installer never edits what is on the player. It builds a complete patched firmware image on the Mac and

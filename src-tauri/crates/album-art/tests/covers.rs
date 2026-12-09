@@ -136,7 +136,7 @@ fn solid(side: u32, grey: u8) -> Vec<u8> {
     png(&GrayImage::from_pixel(side, side, Luma([grey])))
 }
 
-// ---- Reading covers.bin, by the layout in docs/research/album-art-on-the-4g-mono.md ----------------------------
+// ---- Reading covers.bin, by the layout in rainbos-4g's docs/research/album-art-on-the-4g-mono.md ---------------
 
 struct Covers {
     entries: Vec<(u64, u32)>,

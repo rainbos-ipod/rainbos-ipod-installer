@@ -24,7 +24,7 @@ export function changeHint(change: Change, name: string): string | null {
 }
 
 const MAIN_MENU = ["Music", "Extras", "Settings", "Shuffle Songs"];
-// Apple's menus in 3.1.1, as docs/research/menus-strings-settings.md and settings-items.md read them.
+// Apple's menus in 3.1.1, as rainbos-4g's docs/research/menus-strings-settings.md and settings-items.md read them.
 const MENUS: Record<string, string[]> = {
   Music: ["Playlists", "Artists", "Albums", "Songs", "Podcasts", "Genres", "Composers", "Audiobooks"],
   Settings: [

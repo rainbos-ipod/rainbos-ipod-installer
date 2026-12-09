@@ -10,7 +10,8 @@
     "check-release": "npm run build && ! grep -rlE 'fresh-found|wrong-file|iTunes6|Michael.s iPod|fuchsia' dist",
     "typecheck": "tsc",
     "test": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:mac": "scripts/build-mac.sh"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
