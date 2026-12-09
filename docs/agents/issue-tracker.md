@@ -1,6 +1,22 @@
 # Issue tracker
 
-This repo uses a local Markdown tracker.
+The tickets are a private Markdown tracker kept out of the public repositories.
+
+## Where the tickets live
+
+`issues/` is its own git repository, `rainbos-tracker`, cloned into this checkout at `issues/`. This repository
+ignores the folder (`.gitignore`), so its files never appear here. Commit tickets inside `issues/`:
+
+```sh
+cd issues
+git add distribution/0149-clean-up-each-repository-for-publishing.md
+git commit -m "..." -- distribution/0149-clean-up-each-repository-for-publishing.md
+git push        # to ~/code/rainbos-tracker, the tracker's main copy
+```
+
+A new checkout of this repository gets the tickets with `git clone ~/code/rainbos-tracker issues`. Tickets were
+committed in this repository until 2026-12-09, so this repository's older history still holds `issues/`; the
+tracker repository kept that history when it was split out with `git subtree split --prefix=issues`.
 
 ## Layout
 
