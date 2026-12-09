@@ -321,14 +321,28 @@ pub struct Outcome {
     pub message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub art: Option<ArtView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 impl Outcome {
     fn from<T>(result: Result<T, String>) -> Outcome {
         match result {
-            Ok(_) => Outcome { ok: true, message: None, art: None },
-            Err(m) => Outcome { ok: false, message: Some(m), art: None },
+            Ok(_) => Outcome { ok: true, message: None, art: None, note: None },
+            Err(m) => Outcome { ok: false, message: Some(m), art: None, note: None },
         }
+    }
+}
+
+/// A restore that wrote the copy back worked, even when the RainbOS folder it was asked to remove stayed; that
+/// becomes a note, with why.
+fn restore_outcome(result: Result<Option<String>, String>) -> Outcome {
+    match result {
+        Ok(left) => Outcome {
+            note: left.map(|why| format!("The RainbOS folder couldn't be removed ({why}). You can delete it in Finder.")),
+            ..Outcome::from(Ok(()))
+        },
+        Err(m) => Outcome::from::<()>(Err(m)),
     }
 }
 
@@ -635,12 +649,17 @@ pub async fn restore_backup(
     watchers: State<'_, Watchers>,
 ) -> Result<Outcome, String> {
     let shared = Arc::clone(&watchers.0);
-    tauri::async_runtime::spawn_blocking(move || Outcome::from(restore_now(&request, &on_progress, &shared)))
+    tauri::async_runtime::spawn_blocking(move || restore_outcome(restore_now(&request, &on_progress, &shared)))
         .await
         .map_err(|e| e.to_string())
 }
 
-fn restore_now(request: &RestoreRequest, on_progress: &Channel<Progress>, shared: &Mutex<Subscribers>) -> Result<(), String> {
+/// Writes back, then answers why the RainbOS folder stayed when it was to be removed, or none.
+fn restore_now(
+    request: &RestoreRequest,
+    on_progress: &Channel<Progress>,
+    shared: &Mutex<Subscribers>,
+) -> Result<Option<String>, String> {
     let model = Model::ipod_4g_mono();
     let player = request.player_id.as_str();
     let (report, disk) = attached(shared, player)?;
@@ -664,13 +683,7 @@ fn restore_now(request: &RestoreRequest, on_progress: &Channel<Progress>, shared
         eprintln!("the music volume's temporary files were not deleted: {why}");
     }
     shared.lock().expect("the watchers' lock").publish(Some(after_restore(report, &done)));
-    match &done.remove_problem {
-        Some(why) => Err(format!(
-            "Your iPod is back as it was, but the RainbOS folder on it couldn't be removed: {why}. You can delete it \
-             in Finder. Your music is untouched."
-        )),
-        None => Ok(()),
-    }
+    Ok(done.remove_problem.clone())
 }
 
 #[cfg(test)]
@@ -777,6 +790,11 @@ mod tests {
         assert_eq!(serde_json::to_value(Outcome::from::<()>(Err("Stopped.".into()))).unwrap(), json!({"ok": false, "message": "Stopped."}));
         let made = Outcome { art: Some(ArtView::from(&install::Art::Made { with_art: 1, without_art: 780 })), ..Outcome::from(Ok(())) };
         assert_eq!(serde_json::to_value(made).unwrap(), json!({"ok": true, "art": {"kind": "made", "withArt": 1, "withoutArt": 780}}));
+        assert_eq!(
+            serde_json::to_value(restore_outcome(Ok(Some("Permission denied".into())))).unwrap(),
+            json!({"ok": true, "note": "The RainbOS folder couldn't be removed (Permission denied). You can delete it in Finder."})
+        );
+        assert_eq!(serde_json::to_value(restore_outcome(Ok(None))).unwrap(), json!({"ok": true}));
         let failed = ArtView::from(&install::Art::Failed("no iTunesDB".into()));
         assert_eq!(serde_json::to_value(failed).unwrap(), json!({"kind": "failed", "problem": "no iTunesDB"}));
         let counting = Progress { steps: vec![], done: 5, count: Some(Count { done: 3, total: 781, unit: "albums".into() }) };

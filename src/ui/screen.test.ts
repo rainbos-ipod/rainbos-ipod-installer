@@ -147,6 +147,8 @@ describe("what the iPod and caption say about the player", () => {
     const confirm = screenFor(at({ phase: "interrupted", unfinished, confirmingRestore: true }), null);
     expect(confirm.caption).toMatch(/music stays.*password/i);
     expect(screenFor(at({ phase: "done", restored: true }), null).caption).toMatch(/^Back as it was/);
+    const left = screenFor(at({ phase: "done", restored: true, note: "The RainbOS folder couldn't be removed. You can delete it in Finder." }), null);
+    expect(left.caption).toMatch(/^Back as it was\..*\n\nThe RainbOS folder couldn't be removed\. You can delete it in Finder\.$/s);
   });
 
   it("warns what a write changes, where the copy is kept and how to put it back", () => {
