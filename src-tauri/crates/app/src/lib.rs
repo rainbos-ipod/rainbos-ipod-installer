@@ -27,6 +27,7 @@ pub fn run() {
             commands::install,
             commands::find_unfinished,
             commands::restore_backup,
+            commands::find_backups,
             commands::backup_folder,
         ])
         .run(tauri::generate_context!())

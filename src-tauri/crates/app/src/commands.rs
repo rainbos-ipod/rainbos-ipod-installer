@@ -581,30 +581,96 @@ fn after_restore(mut report: Report, done: &Restored) -> Report {
     report
 }
 
-/// Writes the attached player's saved backup back, the one its unfinished install started from, streaming progress,
-/// then reports the player as it is now to every window that watches. The write asks macOS for permission first.
+/// The seam's `Backup`: a saved copy of the player's software, by its file name in the backup store.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupView {
+    pub id: String,
+    /// When it was taken, in ISO 8601.
+    pub taken_at: String,
+    /// "apple", "rockbox" or "rainbos", or none when it can't be written back.
+    pub holds: Option<&'static str>,
+    pub problem: Option<String>,
+}
+
+impl From<&recover::Saved> for BackupView {
+    fn from(s: &recover::Saved) -> Self {
+        let holds = s.firmware.as_ref().map(|f| match (f.rockbox, f.stock_osos) {
+            (true, _) => "rockbox",
+            (false, true) => "apple",
+            (false, false) => "rainbos",
+        });
+        BackupView { id: s.name.clone(), taken_at: store::iso8601(s.taken_at_unix), holds, problem: s.problem.clone() }
+    }
+}
+
+/// The saved copies of this player's software on this Mac, newest first.
 #[tauri::command]
-pub async fn restore_backup(player_id: String, on_progress: Channel<Progress>, watchers: State<'_, Watchers>) -> Result<Outcome, String> {
+pub async fn find_backups(player_id: String) -> Vec<BackupView> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let saved = recover::saved(&intent::state_dir(), &player_id, &Model::ipod_4g_mono());
+        saved.iter().map(BackupView::from).collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// The seam's `RestoreRequest`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreRequest {
+    pub player_id: String,
+    /// The saved copy to write back, or none for the one the player's unfinished install started from.
+    pub backup: Option<String>,
+    pub remove_rainbos: bool,
+}
+
+/// Writes a saved copy back over the attached player, the one named or the one its unfinished install started from,
+/// streaming progress, then reports the player as it is now to every window that watches. The write asks macOS for
+/// permission first.
+#[tauri::command]
+pub async fn restore_backup(
+    request: RestoreRequest,
+    on_progress: Channel<Progress>,
+    watchers: State<'_, Watchers>,
+) -> Result<Outcome, String> {
     let shared = Arc::clone(&watchers.0);
-    tauri::async_runtime::spawn_blocking(move || Outcome::from(restore_now(&player_id, &on_progress, &shared)))
+    tauri::async_runtime::spawn_blocking(move || Outcome::from(restore_now(&request, &on_progress, &shared)))
         .await
         .map_err(|e| e.to_string())
 }
 
-fn restore_now(player_id: &str, on_progress: &Channel<Progress>, shared: &Mutex<Subscribers>) -> Result<(), String> {
+fn restore_now(request: &RestoreRequest, on_progress: &Channel<Progress>, shared: &Mutex<Subscribers>) -> Result<(), String> {
     let model = Model::ipod_4g_mono();
-    let (report, disk) = attached(shared, player_id)?;
-    let steps: Vec<String> = recover::STEPS.iter().map(|s| s.to_string()).collect();
+    let player = request.player_id.as_str();
+    let (report, disk) = attached(shared, player)?;
+    let steps: Vec<String> = match request.backup {
+        Some(_) => recover::steps(request.remove_rainbos).to_vec(),
+        None => recover::STEPS.to_vec(),
+    }
+    .into_iter()
+    .map(String::from)
+    .collect();
     let mut progress = |done| {
         let _ = on_progress.send(Progress { steps: steps.clone(), done, count: None });
     };
     let mut mac = MacDisk::new(&disk.bsd, model.clone());
-    let done = recover::run(&mut mac, &model, &intent::state_dir(), player_id, &mut progress)?;
+    let state = intent::state_dir();
+    let done = match &request.backup {
+        Some(name) => recover::put_back(&mut mac, &model, &state, player, name, request.remove_rainbos, &mut progress)?,
+        None => recover::run(&mut mac, &model, &state, player, &mut progress)?,
+    };
     if let Some(why) = &done.tidy_problem {
         eprintln!("the music volume's temporary files were not deleted: {why}");
     }
     shared.lock().expect("the watchers' lock").publish(Some(after_restore(report, &done)));
-    Ok(())
+    match &done.remove_problem {
+        Some(why) => Err(format!(
+            "Your iPod is back as it was, but the RainbOS folder on it couldn't be removed: {why}. You can delete it \
+             in Finder. Your music is untouched."
+        )),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -763,6 +829,41 @@ mod tests {
     }
 
     #[test]
+    fn saved_copies_and_a_restore_request_speak_the_seams_shapes() {
+        let firmware = |rockbox, stock_osos| Some(installer_core::recognise::Firmware { rockbox, stock_osos, osos_sha256: "s".into() });
+        let saved = |name: &str, firmware, problem: Option<&str>| recover::Saved {
+            name: name.into(),
+            taken_at_unix: 1_796_586_242,
+            firmware,
+            problem: problem.map(String::from),
+        };
+        let views: Vec<_> = [
+            saved("a.bin", firmware(false, true), None),
+            saved("b.bin", firmware(true, true), None),
+            saved("c.bin", firmware(false, false), None),
+            saved("d.bin", None, Some("It has changed.")),
+        ]
+        .iter()
+        .map(BackupView::from)
+        .collect();
+        assert_eq!(
+            serde_json::to_value(views).unwrap(),
+            json!([
+                {"id": "a.bin", "takenAt": "2026-12-06T19:44:02Z", "holds": "apple", "problem": null},
+                {"id": "b.bin", "takenAt": "2026-12-06T19:44:02Z", "holds": "rockbox", "problem": null},
+                {"id": "c.bin", "takenAt": "2026-12-06T19:44:02Z", "holds": "rainbos", "problem": null},
+                {"id": "d.bin", "takenAt": "2026-12-06T19:44:02Z", "holds": null, "problem": "It has changed."},
+            ])
+        );
+        let request: RestoreRequest =
+            serde_json::from_value(json!({"playerId": "ipod-0a1b", "backup": "a.bin", "removeRainbos": true})).unwrap();
+        assert_eq!((request.backup.as_deref(), request.remove_rainbos), (Some("a.bin"), true));
+        let unfinished: RestoreRequest =
+            serde_json::from_value(json!({"playerId": "ipod-0a1b", "backup": null, "removeRainbos": false})).unwrap();
+        assert_eq!(unfinished.backup, None);
+    }
+
+    #[test]
     fn a_restore_reports_the_player_as_its_backup_has_it() {
         let half_written = Report {
             player: installer_core::watch::Player {
@@ -784,6 +885,7 @@ mod tests {
             firmware,
             version: version.map(String::from),
             tidy_problem: None,
+            remove_problem: None,
         };
 
         let rockbox = after_restore(half_written.clone(), &restored(firmware(true, false), Some("0.2")));

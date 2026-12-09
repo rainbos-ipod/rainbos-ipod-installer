@@ -64,6 +64,15 @@ pub fn sweep(volume: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(removed)
 }
 
+/// Deletes the `RainbOS/` folder and everything in it, settings included, and nothing else on the volume.
+pub fn remove_all(volume: &Path) -> Result<(), String> {
+    let root = volume.join(ROOT);
+    match fs::remove_dir_all(&root) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(err(&root, e)),
+        _ => Ok(()),
+    }
+}
+
 /// An extension's file name in `RainbOS/ext`, as the loader matches it: a name ending in `.rbx`, in any case.
 fn extension_id(name: &str) -> Option<&str> {
     let n = name.len().checked_sub(4)?;
