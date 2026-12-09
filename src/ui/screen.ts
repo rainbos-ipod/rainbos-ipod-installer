@@ -271,7 +271,7 @@ export function screenFor(s: State, peek: string | null): Screen {
       return { title: "Stopped", rows: [], caption: s.problem ?? "Something went wrong." };
     case "done":
       return s.restored
-        ? { title: "iPod", rows: MAIN_MENU.slice(0, 3).map((label) => ({ label })), caption: "Back as it was. Eject it in Finder and unplug it." }
+        ? { title: "iPod", rows: MAIN_MENU.slice(0, 3).map((label) => ({ label })), caption: `Back as it was. Eject it in Finder and unplug it.${s.note ? `\n\n${s.note}` : ""}` }
         : { title: "Music", rows: onScreen(menu("Music", chosen, null)), caption: doneCaption(s, chosen) };
   }
 }

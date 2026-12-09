@@ -112,7 +112,8 @@ export type Progress = { steps: string[]; done: number; count?: { done: number; 
 export type Art = { kind: "made"; withArt: number; withoutArt: number } | { kind: "failed"; problem: string };
 
 /** How an install or restore ended; an install with Album Art says what the art came to. */
-export type Outcome = { ok: true; art?: Art } | { ok: false; message: string };
+/** `note`: something the person should know about a write that otherwise worked. */
+export type Outcome = { ok: true; art?: Art; note?: string } | { ok: false; message: string };
 
 /** What the player wrote about one extension file at its last start. */
 export type ExtensionNote = {

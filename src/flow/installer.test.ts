@@ -711,6 +711,20 @@ describe("putting back a saved copy", () => {
     expect(state().installed).toEqual([]);
   });
 
+  it("counts a restore whose RainbOS folder stayed as done, with a note", async () => {
+    const backend = await arrive("update");
+    const note = "The RainbOS folder couldn't be removed. You can delete it in Finder.";
+    vi.spyOn(backend, "restoreBackup").mockResolvedValue({ ok: true, note });
+    installer.chooseRestore();
+    installer.toggleRemoveRainbos();
+    installer.restore();
+    await settle();
+    expect(state()).toMatchObject({ phase: "done", restored: true, note });
+    installer.startAgain();
+    await settle();
+    expect(state().note).toBeNull();
+  });
+
   it("offers it for an iPod that won't start, and won't pick a copy that can't be written back", async () => {
     await arrive("broken");
     expect(state().phase).toBe("refused");

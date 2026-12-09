@@ -101,6 +101,8 @@ export type State = {
   restoring: boolean;
   /** True when the last thing done was putting a saved copy back. */
   restored: boolean;
+  /** Something to know about the last write, which worked, such as a RainbOS folder a restore couldn't remove. */
+  note: string | null;
   problem: string | null;
   /** What the music library check found, or null before it answers or when it couldn't. */
   music: MusicCheck | null;
@@ -140,6 +142,7 @@ const initial: State = {
   restoreFrom: null,
   restoring: false,
   restored: false,
+  note: null,
   problem: null,
   music: null,
   repairingMusic: false,
@@ -259,7 +262,7 @@ export function createInstaller(backend: Backend) {
   async function run(work: (onProgress: (p: Progress) => void) => Promise<Outcome>, done: Partial<State>) {
     try {
       const outcome = await work((progress) => set({ progress }));
-      if (outcome.ok) set({ phase: "done", restoring: false, confirmingRestore: false, art: outcome.art ?? null, ...done });
+      if (outcome.ok) set({ phase: "done", restoring: false, confirmingRestore: false, art: outcome.art ?? null, note: outcome.note ?? null, ...done });
       else set({ phase: "failed", problem: outcome.message, restoring: false, confirmingRestore: false });
     } catch (e) {
       fail(e);
