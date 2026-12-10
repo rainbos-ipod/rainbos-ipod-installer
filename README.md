@@ -1,22 +1,57 @@
 # RainbOS iPod Installer
 
-A Mac app that installs [RainbOS](https://github.com/rainbos-ipod/rainbos-4g) and the extensions you pick on an iPod
-4th generation with a monochrome screen (the 4G mono). It backs up the iPod's firmware before writing and can put it
-back. It also updates an iPod that already runs RainbOS and recovers an install that stopped partway. It's built with
-Rust, Tauri and React, and includes `rainbow-installer`, a command line for the same steps.
+Install [RainbOS](https://github.com/rainbos-ipod/rainbos-4g) on an iPod 4th generation with a black-and-white screen
+(the 4G mono). RainbOS keeps Apple's own iPod software, fixes some of its bugs, and adds the features you pick, such
+as album art on Now Playing, gapless playback, lyrics and an Up Next queue. The installer saves a copy of your iPod's
+software before it changes anything, so you can put it back at any time.
 
-## Where it fits
+## What you need
+
+- An iPod 4th generation with a black-and-white screen, on Apple's software 3.1.1. The app checks this and tells you
+  if the iPod needs Apple's update first.
+- A Mac with macOS 10.13 or later, Apple silicon or Intel.
+
+## Install RainbOS
+
+1. Download the `.dmg` from the [latest release](https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/latest), open it and drag the app to
+   Applications.
+2. Open it. The app isn't signed yet, so macOS stops it the first time. On macOS 15 or later, open System Settings,
+   go to Privacy & Security and click Open Anyway. On macOS 14 or earlier, right-click the app and choose Open.
+3. Put the iPod in disk mode and plug it in. Hold Menu and the centre button until the Apple logo shows, then hold
+   the centre button and Play until the disk mode screen shows.
+4. The app asks for Apple's iPod software, `iPod_4.3.1.1.ipsw`. Click Get it from Apple, then come back to the app.
+   It finds the file in Downloads.
+5. Tick the features you want, check the summary and click Install. The app saves a copy of your iPod's software,
+   writes RainbOS, and tells you when to eject.
+
+## Change features or update
+
+Open the app and plug the iPod in again. It shows the features you have, ticked, and marks any that have an update.
+Tick or untick features and click Update. When only features change, the app copies their files and leaves the
+iPod's software alone.
+
+## Go back
+
+To put your iPod back as Apple made it, plug it in, open the app and choose Put back a saved copy. Your music
+stays. To start RainbOS without any features, for example if a feature misbehaves, hold Menu and Play while the
+iPod starts.
+
+If an install stops part way, for example because the cable came out, the iPod may not start. Put it in disk mode as
+in step 3, plug it in and open the app, which offers to put it back as it was.
+
+# For developers
+
+## Repositories
 
 RainbOS has four repositories:
 
 - [`rainbos-4g`](https://github.com/rainbos-ipod/rainbos-4g): the firmware, its releases, and the research notes, specs and developer docs.
 - [`rainbos-extensions`](https://github.com/rainbos-ipod/rainbos-extensions): the extensions and their catalog.
-- `rainbos-ipod-installer`, this one: the app.
+- `rainbos-ipod-installer`, this one: the app, and `rainbow-installer`, a command line for the same steps.
 - [`rainbow-emu`](https://github.com/rainbos-ipod/rainbow-emu): the iPod 4G emulator the firmware's tests run in.
 
 The app downloads the newest firmware release from `rainbos-4g`'s GitHub Releases and the extensions from the
-extensions catalog. It never ships Apple's firmware: the person downloads `iPod_4.3.1.1.ipsw` from Apple, and the app
-finds it in Downloads.
+extensions catalog. It never ships Apple's firmware.
 
 ## Building and testing
 
