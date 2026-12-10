@@ -177,7 +177,7 @@ impl Net {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(15))
             .timeout(Duration::from_secs(120))
-            .user_agent(concat!("rainbow-ipod-installer/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("rainbos-ipod-installer/", env!("CARGO_PKG_VERSION")))
             .build();
         Net { agent }
     }
@@ -294,7 +294,7 @@ pub fn release(source: &Source, cache: &Path, app_version: &str, model: &Model) 
     let app = semver(app_version).unwrap_or_default();
     if needed > app {
         return Err(problem(format!(
-            "RainbOS {version} needs version {needs} or newer of the Rainbow iPod Installer, and this is \
+            "RainbOS {version} needs version {needs} or newer of the RainbOS iPod Installer, and this is \
              {app_version}. Download the newest installer, then try again."
         )));
     }
@@ -402,7 +402,7 @@ fn catalog(net: &Net, source: &Source) -> Result<Vec<Entry>, ReleaseError> {
     let format: Format = serde_json::from_slice(&body).map_err(|e| bad(e.to_string()))?;
     if format.format != CATALOG_FORMAT {
         return Err(bad(format!(
-            "it is format {}, which this app can't read. Download the newest Rainbow iPod Installer, then try again",
+            "it is format {}, which this app can't read. Download the newest RainbOS iPod Installer, then try again",
             format.format
         )));
     }

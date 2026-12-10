@@ -20,7 +20,7 @@ pub fn state_dir() -> PathBuf {
         Some(d) => PathBuf::from(d),
         None => {
             let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-            home.join("Library/Application Support/Rainbow iPod Installer")
+            home.join("Library/Application Support/RainbOS iPod Installer")
         }
     }
 }

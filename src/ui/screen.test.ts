@@ -153,7 +153,7 @@ describe("what the iPod and caption say about the player", () => {
 
   it("warns what a write changes, where the copy is kept and how to put it back", () => {
     const release = { version: "0.4", core: { name: "RainbOS", description: "" }, extensions: [] };
-    const folder = "~/Library/Application Support/Rainbow iPod Installer/backups/p";
+    const folder = "~/Library/Application Support/RainbOS iPod Installer/backups/p";
     const first = writeWarning(at({ phase: "confirm", release, warning: true, backupFolder: folder }));
     expect(first[0]).toBe("This replaces Apple's software on Kim's iPod with RainbOS 0.4. Your music stays.");
     expect(first.join(" ")).toContain(`in ${folder}.`);

@@ -696,8 +696,8 @@ mod tests {
     #[test]
     fn the_backup_folder_is_named_from_the_home_folder() {
         let home = Path::new("/Users/kim");
-        let dir = store::dir(&home.join("Library/Application Support/Rainbow iPod Installer"), "ipod-0a1b2c").unwrap();
-        assert_eq!(home_as_tilde(&dir, Some(home)), "~/Library/Application Support/Rainbow iPod Installer/backups/ipod-0a1b2c");
+        let dir = store::dir(&home.join("Library/Application Support/RainbOS iPod Installer"), "ipod-0a1b2c").unwrap();
+        assert_eq!(home_as_tilde(&dir, Some(home)), "~/Library/Application Support/RainbOS iPod Installer/backups/ipod-0a1b2c");
         assert_eq!(home_as_tilde(Path::new("/state/backups/p"), Some(home)), "/state/backups/p");
         assert_eq!(home_as_tilde(Path::new("/state/backups/p"), None), "/state/backups/p");
         assert!(backup_folder("../etc".into()).is_err());

@@ -34,7 +34,7 @@ export function archLabel(target) {
 }
 
 export function assetNames(version, target) {
-  const base = `Rainbow-iPod-Installer-${version}-mac-${archLabel(target)}`;
+  const base = `RainbOS-iPod-Installer-${version}-mac-${archLabel(target)}`;
   return { dmg: `${base}.dmg`, zip: `${base}.app.zip` };
 }
 

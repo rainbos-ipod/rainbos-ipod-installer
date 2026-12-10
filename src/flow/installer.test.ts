@@ -536,7 +536,7 @@ describe("the warning before the iPod's software is written", () => {
     installer.install();
     expect(state()).toMatchObject({ phase: "confirm", warning: true });
     await settle();
-    expect(state().backupFolder).toBe("~/Library/Application Support/Rainbow iPod Installer/backups/mock-michael");
+    expect(state().backupFolder).toBe("~/Library/Application Support/RainbOS iPod Installer/backups/mock-michael");
     expect(install).not.toHaveBeenCalled();
     installer.agree();
     expect(state()).toMatchObject({ phase: "installing", warning: false });

@@ -30,8 +30,8 @@ describe("the release's files", () => {
     expect(archLabel("x86_64-apple-darwin")).toBe("x86_64");
     expect(() => archLabel("x86_64-pc-windows-msvc")).toThrow();
     expect(assetNames("0.2.0", "universal-apple-darwin")).toEqual({
-      dmg: "Rainbow-iPod-Installer-0.2.0-mac-universal.dmg",
-      zip: "Rainbow-iPod-Installer-0.2.0-mac-universal.app.zip",
+      dmg: "RainbOS-iPod-Installer-0.2.0-mac-universal.dmg",
+      zip: "RainbOS-iPod-Installer-0.2.0-mac-universal.app.zip",
     });
   });
 });
@@ -40,7 +40,7 @@ describe("the release notes", () => {
   it("fill in the version and the files' names", () => {
     const notes = releaseNotes("Get {{dmg}} or {{zip}} for {{version}}; {{version}} again.", "0.2.0");
     expect(notes).toBe(
-      "Get Rainbow-iPod-Installer-0.2.0-mac-universal.dmg or Rainbow-iPod-Installer-0.2.0-mac-universal.app.zip for 0.2.0; 0.2.0 again.",
+      "Get RainbOS-iPod-Installer-0.2.0-mac-universal.dmg or RainbOS-iPod-Installer-0.2.0-mac-universal.app.zip for 0.2.0; 0.2.0 again.",
     );
   });
 });

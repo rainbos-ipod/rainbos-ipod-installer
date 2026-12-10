@@ -1,4 +1,4 @@
-# Rainbow iPod Installer
+# RainbOS iPod Installer
 
 A Mac app that installs [RainbOS](https://github.com/rainbos-ipod/rainbos-4g), patched-stock firmware for the iPod 4th generation with a
 monochrome screen (the 4G mono), and the extensions a person picks. It keeps a backup of the iPod's firmware before
@@ -12,7 +12,7 @@ RainbOS is four repositories, each GPL-3.0:
 
 - [`rainbos-4g`](https://github.com/rainbos-ipod/rainbos-4g): the firmware, its releases, and the research notes, specs and developer docs.
 - [`rainbos-extensions`](https://github.com/rainbos-ipod/rainbos-extensions): the extensions and their catalog.
-- `rainbow-ipod-installer`, this one: the app.
+- `rainbos-ipod-installer`, this one: the app.
 - [`rainbow-emu`](https://github.com/rainbos-ipod/rainbow-emu): the iPod 4G emulator the firmware's tests run in.
 
 The app downloads the newest firmware release from `rainbos-4g`'s GitHub Releases and the extensions from the
@@ -159,5 +159,5 @@ code is not pasted here.
 
 ## Licence
 
-Rainbow iPod Installer is free software under the GNU General Public License, version 3 only; see
+RainbOS iPod Installer is free software under the GNU General Public License, version 3 only; see
 [LICENSE](LICENSE).

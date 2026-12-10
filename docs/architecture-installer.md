@@ -16,7 +16,7 @@ where it lands, and the affected tickets carry an amendment.
 Ruled with the product owner on 2026-11-27 in
 ticket 0020.
 
-The application and the repository are both **Rainbow iPod Installer**. The patched firmware for the first
+The application and the repository are both **RainbOS iPod Installer**. The patched firmware for the first
 target is **RainbOS 4G**, which is the naming basis for later models rather than a name that has to be retired
 when a second model arrives.
 

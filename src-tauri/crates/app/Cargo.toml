@@ -1,6 +1,6 @@
 [package]
 name = "rainbow-installer-app"
-description = "The Rainbow iPod Installer's window: a Tauri app whose commands are the seam the screens call."
+description = "The RainbOS iPod Installer's window: a Tauri app whose commands are the seam the screens call."
 edition.workspace = true
 version.workspace = true
 publish.workspace = true

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Rainbow iPod Installer",
+  "productName": "RainbOS iPod Installer",
   "identifier": "org.rainbos.installer",
   "build": {
     "beforeDevCommand": "npm run web",
@@ -11,7 +11,7 @@
   "app": {
     "windows": [
       {
-        "title": "Rainbow iPod Installer",
+        "title": "RainbOS iPod Installer",
         "width": 1040,
         "height": 780,
         "minWidth": 900,

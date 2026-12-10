@@ -32,7 +32,7 @@ echo "== Building for $target"
 npx tauri build --target "$target" --bundles app,dmg -- --locked
 
 bundle="src-tauri/target/$target/release/bundle"
-app="$bundle/macos/Rainbow iPod Installer.app"
+app="$bundle/macos/RainbOS iPod Installer.app"
 dmg="$(ls -t "$bundle"/dmg/*.dmg | head -1)"
 
 out=build/mac

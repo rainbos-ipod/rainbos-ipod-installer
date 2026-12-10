@@ -1,4 +1,4 @@
-# First-target spec: Rainbow iPod Installer on the iPod 4G mono
+# First-target spec: RainbOS iPod Installer on the iPod 4G mono
 
 Assembled 2026-11-27 from the installer decisions (ticket 0001). It is deliberately not complete: what it does not answer is listed at the end, and
 naming those gaps honestly is part of the deliverable.
