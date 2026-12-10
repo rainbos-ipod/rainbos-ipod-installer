@@ -447,14 +447,12 @@ before (ticket 0122). Old downloads are never deleted yet.
 
 - The attached player does not identify as a model we have an entry for.
 - The player is not on the supported build: its `aupd` is not byte-identical to the one in the supported stock
-  binary, wherever the directory places it; the development player's is relocated and identical. The screen tells the person to update it with Apple's tools first. Added 2026-12-01, borrowed from
-  [the shipped 5.5G patcher](prior-art-ipod55firm-backend.md), which refuses on the same condition.
+  binary, wherever the directory places it; the development player's is relocated and identical. The screen tells the person to update it with Apple's tools first.
 - The supplied binary's hash is not the supported build.
 - The selected features write overlapping bytes, or do not fit.
 - The firmware area cannot be read cleanly, or the device cannot be opened for writing.
-- The backup just taken does not read back as written. This one is borrowed from
-  [the shipped 5.5G patcher](prior-art-ipod55firm-backend.md), which treats a backup it cannot trust as worse
-  than no backup, and it is the cheapest guarantee available.
+- The backup just taken does not read back as written. A backup that can't be trusted is worse than no
+  backup, and this is the cheapest guarantee available.
 - For a restore: the backup on the Mac no longer hashes to what was recorded when it was taken.
 
 ## Consent, not refusal
