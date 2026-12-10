@@ -33,8 +33,7 @@ Changing it is the only thing that needs a firmware write. See
 
 A file on the player's data volume that the core loads at boot and that adds or changes behaviour through hooks
 and the RainbOS API, without a firmware write. Every feature that can be an extension is one, the project's own
-included, and anyone may write and share them, at their own risk. The concept is borrowed from RepriseOS, its
-code is not. Holding the safe-boot combination at boot skips every extension.
+included, and anyone may write and share them, at their own risk. Holding the safe-boot combination at boot skips every extension.
 
 Each extension has a version, `major.minor`, carried inside its `.rbx`, so a file on the player says which version
 it is. An update copies an installed extension again only when the release's version is newer. A file built before

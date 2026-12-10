@@ -25,8 +25,7 @@ thin **core**, flashed into the firmware image and always whole, holding every b
 and **extensions**, files on the player's data volume that add features without a firmware write. This spec
 describes the installer that carries both, and it does not depend on which features arrive.
 
-**Written in Rust with a Tauri interface**, in the shape of the Reprise installer, whose workflow was copied and
-whose code was not. The injector is a crate inside the application, and the development loop is a mock device
+**Written in Rust with a Tauri interface**, in the shape of the RepriseOS installer. The injector is a crate inside the application, and the development loop is a mock device
 behind the one seam that faces hardware, so the entire application can be built and tested with no player
 attached. Decided in ticket 0020.
 
@@ -224,8 +223,6 @@ Handed on, not glossed over.
 - **How a downloaded patch set is verified before it is trusted, and where a release comes from.** Settled in
   ticket 0146: GitHub Releases and the extensions catalog, every file checked against its listed SHA-256 and size.
   See [the installer architecture](../architecture-installer.md).
-- **Licence, and whether the repository goes public.** Deferred by the product owner until something has flashed
-  a player once.
 - **The memory allowance and screen geometry for the model entry.** Both measurable on hardware we have.
 - **Whether the firmware area sits at the same place on other 4G mono capacities, and whether it is ever
   anywhere other than the first partition entry.** Development has been on one player.

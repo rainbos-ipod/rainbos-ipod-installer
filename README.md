@@ -1,14 +1,13 @@
 # RainbOS iPod Installer
 
-A Mac app that installs [RainbOS](https://github.com/rainbos-ipod/rainbos-4g), patched-stock firmware for the iPod 4th generation with a
-monochrome screen (the 4G mono), and the extensions a person picks. It keeps a backup of the iPod's firmware before
-it writes and can put it back, updates a player that already has RainbOS, and recovers an install that stopped part
-way. It is written in Rust with a Tauri and React interface, and includes `rainbow-installer`, a command line for the
-same steps.
+A Mac app that installs [RainbOS](https://github.com/rainbos-ipod/rainbos-4g) and the extensions you pick on an iPod
+4th generation with a monochrome screen (the 4G mono). It backs up the iPod's firmware before writing and can put it
+back. It also updates an iPod that already runs RainbOS and recovers an install that stopped partway. It's built with
+Rust, Tauri and React, and includes `rainbow-installer`, a command line for the same steps.
 
 ## Where it fits
 
-RainbOS is four repositories, each GPL-3.0:
+RainbOS has four repositories:
 
 - [`rainbos-4g`](https://github.com/rainbos-ipod/rainbos-4g): the firmware, its releases, and the research notes, specs and developer docs.
 - [`rainbos-extensions`](https://github.com/rainbos-ipod/rainbos-extensions): the extensions and their catalog.
@@ -18,12 +17,6 @@ RainbOS is four repositories, each GPL-3.0:
 The app downloads the newest firmware release from `rainbos-4g`'s GitHub Releases and the extensions from the
 extensions catalog. It never ships Apple's firmware: the person downloads `iPod_4.3.1.1.ipsw` from Apple, and the app
 finds it in Downloads.
-
-## How RainbOS differs from RepriseOS
-
-[RepriseOS](https://github.com/RepriseOS) patches Apple's stock firmware on the iPod Classic (6G, 6.5G and 7G) and
-installs it with a Tauri app. RainbOS does the same for the 4G mono, on Apple's RetailOS 3.1.1. This app follows the
-RepriseOS installer's workflow and shape, with its own code: nothing here is forked or copied from it.
 
 ## Building and testing
 
@@ -132,8 +125,6 @@ volume such as `/Volumes/PLAYLIST`, adds a test that checks its music database's
 - [docs/architecture-installer.md](docs/architecture-installer.md): the installer's architecture, as decided.
 - [docs/specs/4g-mono-installer.md](docs/specs/4g-mono-installer.md): the spec the installer was built from.
 - [GLOSSARY.md](GLOSSARY.md): the domain terms.
-- Prior art, audited: [the RepriseOS installer](docs/prior-art-reprise-installer.md) and
-  [the 5.5G patcher](docs/prior-art-ipod55firm-backend.md). Nothing here is built on either.
 - The firmware spec, the research notes on the device and Apple's firmware, and the release manifest's format are in
   [rainbos-4g](https://github.com/rainbos-ipod/rainbos-4g/tree/main/docs).
 
@@ -143,21 +134,22 @@ volume such as `/Volumes/PLAYLIST`, adds a test that checks its music database's
 |---|---|
 | `src/` | The app's screens, in React and TypeScript. `backend/seam.ts` is the one seam of named commands they call, `flow/` moves the window from step to step, `ui/` draws it, with each model's iPod drawing in `ui/looks.ts`, and `dev/` holds the mock player and its scenario switch, which only development builds include. `package.json`, `vite.config.ts` and `index.html` at the top level build it. |
 | `src-tauri/` | Rust workspace. `firmware-format` parses and assembles firmware areas, `injector` moves bytes (files, and raw disks through `authopen`), `installer-core` holds model entries, input checks, patch files, release folders and downloading a release from GitHub, the build, backups and the backup store, the intent record, finding and recognising an attached player, installing a release on one, firmware area and data volume, recovering an install that stopped part way and putting back any saved copy, and checking and repairing the music database's file sizes, `album-art` reads a player's `iTunesDB` and converts the pictures embedded in its music into the album-art extension's `covers.bin`, `rainbow-installer` is the command line, and `app` is the Tauri app, whose commands answer the seam in `src/backend/seam.ts`. Model entries are data files compiled in. |
-| `docs/` | The installer's architecture, its spec and the prior-art audits. |
+| `docs/` | The installer's architecture and its spec. |
 | `scripts/` | `build-mac.sh` builds the Mac release, and `release.mjs` checks an app tag and fills in the release notes. |
 | `.github/` | The release workflow and the release notes' template. |
 
 Patch definitions are not kept here. They come from [rainbos-4g](https://github.com/rainbos-ipod/rainbos-4g)'s releases, which the installer
 reads as files, so this repository holds no catalogue that could disagree with what ships.
 
-## Two rules
+## No Apple firmware
 
-**No Apple firmware in this repository.** No stock image, no dump of a player, no image built from one.
+This repository holds no stock image, no dump of a player and no image built from one.
 
-**No code copied from GPL-3.0 prior art.** The RepriseOS installer's workflow and structure are ours to follow; its
-code is not pasted here.
+## Thanks
+
+RainbOS is inspired by [RepriseOS](https://github.com/RepriseOS), which brings patched firmware and extensions to the
+iPod Classic 6th generation. We wanted the same for the 4th generation mono. Thanks to the RepriseOS developers.
 
 ## Licence
 
-RainbOS iPod Installer is free software under the GNU General Public License, version 3 only; see
-[LICENSE](LICENSE).
+GPL-3.0. See [LICENSE](LICENSE).

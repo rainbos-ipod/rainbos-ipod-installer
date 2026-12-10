@@ -20,13 +20,12 @@ The application and the repository are both **RainbOS iPod Installer**. The patc
 target is **RainbOS 4G**, which is the naming basis for later models rather than a name that has to be retired
 when a second model arrives.
 
-The stack is **Rust with a Tauri interface**, in the shape of the Reprise installer, whose structure we match
-deliberately so a future comparison or merge is directory-to-directory rather than a rewrite. The reason is the
+The stack is **Rust with a Tauri interface**, in the shape of the RepriseOS installer, so a future comparison or
+merge is directory to directory rather than a rewrite. The reason is the
 development loop it comes with: one `Backend.invoke(command, args)` seam in front of the device, with a mock
 backend and a scenario file standing in for attached players and their failure states, which is how a screen
 gets built and tested with no hardware on the desk. Our own rule, that nothing which lacks a player may require
-one, is the same requirement in other words. We write our own code, since these are different models, and the
-Reprise installer stays GPL-3 prior art that nothing here is copied from.
+one, is the same requirement in other words.
 
 **Firmware work has its own repository now**, `rainbos-4g` beside this one, created empty apart from the ARMv4T
 spike. Firmware build work, patch tooling and analysis scripts go there; the installer, the decision map, the
@@ -54,8 +53,6 @@ rather than data baked into the binary. This repository holds no separate catalo
 can disagree with what ships. Ticket 0018
 settled that, and left two things open on purpose: how a downloaded patch set is verified, and where a release
 comes from.
-
-Licence is undecided on purpose, and the repository stays private until something has flashed a player once.
 
 **The app releases on its own**, settled in 0130 and built in 0150. A tag `vX.Y.Z` matching the workspace's
 version builds the universal Mac app in `.github/workflows/release.yml`, through the same `scripts/build-mac.sh` a
