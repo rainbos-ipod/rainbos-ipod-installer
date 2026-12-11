@@ -125,6 +125,12 @@ The raw disk access on macOS goes through `/usr/libexec/authopen`, which is alre
 [`tools/probe_firmware_partition.swift`](https://github.com/rainbos-ipod/rainbos-4g/blob/main/tools/probe_firmware_partition.swift) and needs no root and no
 chmod.
 
+On Linux the app finds the iPod in sysfs, as a whole disk under `/sys/block` whose USB device has Apple's vendor id,
+and reads the music volume's mount point from `/proc/self/mountinfo`. It opens the raw disk directly when the
+person may, as root or in the `disk` group, and otherwise through udisks' `OpenDevice`, which asks polkit and passes
+back an open descriptor, so nothing runs as root. Unmounting and mounting the music volume around a write also go
+through udisks.
+
 ## Inputs
 
 The person running the installer supplies the firmware for the supported build, and the installer checks its
