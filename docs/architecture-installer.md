@@ -129,7 +129,10 @@ On Linux the app finds the iPod in sysfs, as a whole disk under `/sys/block` who
 and reads the music volume's mount point from `/proc/self/mountinfo`. It opens the raw disk directly when the
 person may, as root or in the `disk` group, and otherwise through udisks' `OpenDevice`, which asks polkit and passes
 back an open descriptor, so nothing runs as root. Unmounting and mounting the music volume around a write also go
-through udisks.
+through udisks. For tests, `RAINBOW_INSTALLER_SYSFS` names a tree read in place of `/sys`,
+as `RAINBOW_INSTALLER_STATE` names the state folder, so a loop device can stand in for an iPod on a USB port. The
+tree is believed only about loop devices, major number 7 in the real `/sys`, so it can't make a real disk pass for an
+iPod.
 
 On Windows, `\\.\PhysicalDriveN` opens only with administrator rights, and the installer runs without them. When
 an open is refused, the installer starts a copy of itself through User Account Control with the paths to open;
