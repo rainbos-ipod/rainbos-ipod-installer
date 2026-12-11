@@ -371,23 +371,19 @@ fn names_windows_disks_by_number() {
     assert!(r.out.contains("name it as PhysicalDriveN"), "{}", r.out);
 }
 
-/// The copy of the command line that opens disks as administrator hands an open disk to this process, started
-/// plainly and through User Account Control, when `RAINBOW_SCRATCH_DISK` names a scratch disk this process could
-/// open itself. It is only read.
+/// The copy of the command line that opens disks as administrator serves only the same program, so this test,
+/// another program, can't have it open the system disk. Through User Account Control too when
+/// `RAINBOW_SCRATCH_DISK` is set, as in CI, where the prompt approves itself; elsewhere it would ask.
 #[cfg(windows)]
 #[test]
-fn the_administrator_copy_hands_over_an_open_disk() {
-    use installer_core::platform::{self, pnp};
-    let Ok(name) = std::env::var("RAINBOW_SCRATCH_DISK") else {
-        eprintln!("skipped: set RAINBOW_SCRATCH_DISK");
-        return;
-    };
-    let path = pnp::disk_path(pnp::disk_number(&name).expect("RAINBOW_SCRATCH_DISK names a disk"));
+fn the_administrator_copy_serves_no_other_program() {
+    use installer_core::platform;
     let helper = Path::new(env!("CARGO_BIN_EXE_rainbow-installer"));
-    for elevate in [false, true] {
-        let files = platform::open_with_helper(helper, elevate, &[path.clone()], false).unwrap();
-        let sector0 = injector::disk::read_sector0(&files[0]).unwrap();
-        assert_eq!(sector0[510..], [0x55, 0xaa], "elevate: {elevate}");
+    let system = [r"\\.\PhysicalDrive0".to_string()];
+    let elevated = std::env::var_os("RAINBOW_SCRATCH_DISK").is_some();
+    for elevate in [false, elevated] {
+        let refused = platform::open_with_helper(helper, elevate, &system, true).unwrap_err();
+        assert!(refused.contains("only RainbOS iPod Installer itself"), "elevate: {elevate}: {refused}");
     }
     let refused = platform::open_with_helper(helper, false, &[r"C:\Windows\win.ini".to_string()], false).unwrap_err();
     assert!(refused.contains("couldn't open"), "{refused}");
