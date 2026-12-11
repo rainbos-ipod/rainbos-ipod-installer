@@ -9,14 +9,21 @@ software before it changes anything, so you can put it back at any time.
 
 - An iPod 4th generation with a black-and-white screen, on Apple's software 3.1.1. The app checks this and tells you
   if the iPod needs Apple's update first.
-- A Mac with macOS 10.13 or later, Apple silicon or Intel.
+- A Mac with macOS 10.13 or later, Apple silicon or Intel, or an x86_64 PC with Linux or Windows 10 or later.
 
 ## Install RainbOS
 
-1. Download the `.dmg` from the [latest release](https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/latest), open it and drag the app to
-   Applications.
-2. Open it. The app isn't signed yet, so macOS stops it the first time. On macOS 15 or later, open System Settings,
-   go to Privacy & Security and click Open Anyway. On macOS 14 or earlier, right-click the app and choose Open.
+1. Download the file for your computer from the
+   [latest release](https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/latest):
+   - Mac: the `.dmg`. Open it and drag the app to Applications. The `.app.zip` holds the same app.
+   - Linux: the `.AppImage` or the `.deb`. Run `chmod +x RainbOS-iPod-Installer-*.AppImage` to make the AppImage
+     runnable, then open it. On Debian or Ubuntu, install the `.deb` with
+     `sudo apt install ./RainbOS-iPod-Installer-*.deb`.
+   - Windows: the `.msi`. Open it to install the app.
+2. Open the app. It isn't signed yet, so your system warns you the first time.
+   - Mac: on macOS 15 or later, open System Settings, go to Privacy & Security and click Open Anyway. On macOS 14 or
+     earlier, right-click the app and choose Open.
+   - Windows: SmartScreen stops the `.msi`. Click More info, then Run anyway.
 3. Put the iPod in disk mode and plug it in. Hold Menu and the centre button until the Apple logo shows, then hold
    the centre button and Play until the disk mode screen shows.
 4. The app asks for Apple's iPod software, `iPod_4.3.1.1.ipsw`. Click Get it from Apple, then come back to the app.
@@ -111,13 +118,14 @@ The app releases on its own, apart from the firmware. Its version is `version` i
 `[workspace.package]`, which the bundle uses too. To release, set that version, commit, and push a tag `v` and the
 version, such as `v0.2.0`; a suffix such as `v0.3.0-beta.1` makes a prerelease. The release workflow
 (`.github/workflows/release.yml`) checks the tag matches the version, runs `scripts/build-mac.sh
-universal-apple-darwin`, and attaches the `.dmg` and the zipped `.app` to a draft GitHub Release with the notes in
-`.github/release-notes.md`, which say how to open the app. Review the draft and publish it. Running the workflow by
-hand builds the same files as the run's artifact without releasing.
+universal-apple-darwin`, `scripts/build-linux.sh` and `scripts/build-windows.sh`, and attaches the Mac `.dmg` and
+zipped `.app`, the Linux AppImage and `.deb`, and the Windows `.msi`, all x86_64 apart from the universal Mac app, to
+a draft GitHub Release with the notes in `.github/release-notes.md`, which say how to open the app. Review the draft
+and publish it. Running the workflow by hand builds the same files as the run's artifacts without releasing.
 
 The app is unsigned for now: the bundle is ad-hoc signed (`signingIdentity` `-` in `tauri.conf.json`), which Apple
-silicon needs to run it, and is not notarised, so macOS asks the person to allow it once in System Settings.
-Signing and notarising come later.
+silicon needs to run it, and is not notarised, so macOS asks the person to allow it once in System Settings. The
+Windows `.msi` is unsigned too, so SmartScreen warns before it installs. Signing and notarising come later.
 
 ## The app
 

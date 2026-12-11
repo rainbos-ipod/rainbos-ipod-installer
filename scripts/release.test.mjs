@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { archLabel, assetNames, checkTag, releaseNotes, workspaceVersion } from "./release.mjs";
+import { archLabel, assetNames, checkTag, msiVersion, releaseNotes, workspaceVersion } from "./release.mjs";
 
 const cargo = `[workspace]
 members = ["crates/app"]
@@ -34,6 +34,20 @@ describe("the release's files", () => {
       zip: "RainbOS-iPod-Installer-0.2.0-mac-universal.app.zip",
     });
   });
+
+  it("are named for Linux and Windows too", () => {
+    expect(assetNames("0.2.0", "x86_64-unknown-linux-gnu")).toEqual({
+      appimage: "RainbOS-iPod-Installer-0.2.0-linux-x86_64.AppImage",
+      deb: "RainbOS-iPod-Installer-0.2.0-linux-x86_64.deb",
+    });
+    expect(assetNames("0.2.0", "x86_64-pc-windows-msvc")).toEqual({ msi: "RainbOS-iPod-Installer-0.2.0-windows-x86_64.msi" });
+    expect(() => assetNames("0.2.0", "aarch64-unknown-linux-gnu")).toThrow();
+  });
+
+  it("give the .msi a version of numbers only", () => {
+    expect(msiVersion("0.2.0")).toBe("0.2.0");
+    expect(msiVersion("0.3.0-beta.1")).toBe("0.3.0");
+  });
 });
 
 describe("the release notes", () => {
@@ -41,6 +55,9 @@ describe("the release notes", () => {
     const notes = releaseNotes("Get {{dmg}} or {{zip}} for {{version}}; {{version}} again.", "0.2.0");
     expect(notes).toBe(
       "Get RainbOS-iPod-Installer-0.2.0-mac-universal.dmg or RainbOS-iPod-Installer-0.2.0-mac-universal.app.zip for 0.2.0; 0.2.0 again.",
+    );
+    expect(releaseNotes("{{appimage}} {{deb}} {{msi}}", "0.2.0")).toBe(
+      "RainbOS-iPod-Installer-0.2.0-linux-x86_64.AppImage RainbOS-iPod-Installer-0.2.0-linux-x86_64.deb RainbOS-iPod-Installer-0.2.0-windows-x86_64.msi",
     );
   });
 });
