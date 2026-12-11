@@ -5,7 +5,8 @@
 //! never asked. The reading is in `sysfs`, apart from the system, so it is tested on every system.
 //!
 //! `RAINBOW_INSTALLER_SYSFS` names a tree to read in place of `/sys`, so a test can stand a loop device in for an
-//! iPod on a USB port.
+//! iPod on a USB port. It is believed only about loop devices, as the real `/sys` names them, so it can't make a
+//! real disk pass for an iPod.
 
 use super::sysfs::{self, identity_under, ipods_under, label_from_link, mount_of, mounts_in, partitions_under, size_under, Mount};
 use crate::install::Disk;
@@ -18,14 +19,33 @@ use injector::disk;
 use injector::{BlockDevice, FileDevice};
 use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 pub struct Linux;
 
-fn sys() -> PathBuf {
-    std::env::var_os("RAINBOW_INSTALLER_SYSFS").map_or_else(|| PathBuf::from("/sys"), PathBuf::from)
+const SYS: &str = "/sys";
+
+/// The tree standing in for sysfs, when one is named.
+fn stand_in() -> Option<PathBuf> {
+    std::env::var_os("RAINBOW_INSTALLER_SYSFS").map(PathBuf::from)
+}
+
+/// Whether the whole disk `name` is a loop device, by its major number, 7, in the real sysfs.
+fn is_loop(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains('/')
+        && !name.starts_with('.')
+        && fs::read_to_string(format!("{SYS}/block/{name}/dev")).is_ok_and(|d| d.trim().split(':').next() == Some("7"))
+}
+
+/// The sysfs to read about the disk `name`: the stand-in for a loop device when one is named, otherwise the real one.
+fn sys(name: &str) -> PathBuf {
+    match stand_in() {
+        Some(tree) if is_loop(name) => tree,
+        _ => PathBuf::from(SYS),
+    }
 }
 
 fn mounts() -> Vec<Mount> {
@@ -34,7 +54,7 @@ fn mounts() -> Vec<Mount> {
 
 /// The devices that may hold the disk's volumes: its partitions, or the disk itself when it has none.
 fn volumes(name: &str) -> Vec<String> {
-    let parts = partitions_under(&sys(), name);
+    let parts = partitions_under(&sys(name), name);
     if parts.is_empty() {
         vec![name.to_string()]
     } else {
@@ -52,7 +72,7 @@ fn label(name: &str) -> Option<String> {
 
 /// The USB device that the whole disk `name`, such as `sdb`, sits under, or `None` if it is not a USB disk.
 pub fn identity(name: &str) -> Result<Option<Identity>, String> {
-    Ok(identity_under(&sys(), name))
+    Ok(identity_under(&sys(name), name))
 }
 
 /// Where the disk `name`'s music volume is mounted, if it is.
@@ -139,11 +159,17 @@ fn open_device(name: &str, write: bool) -> Result<File, String> {
 
 impl Computer for Linux {
     fn ipods(&self) -> Result<Vec<UsbDisk>, String> {
-        Ok(ipods_under(&sys()))
+        let mut found = ipods_under(Path::new(SYS));
+        if let Some(tree) = stand_in() {
+            let loops: Vec<UsbDisk> =
+                ipods_under(&tree).into_iter().filter(|d| is_loop(&d.bsd) && !found.contains(d)).collect();
+            found.extend(loops);
+        }
+        Ok(found)
     }
 
     fn describe(&self, disk: &UsbDisk) -> Described {
-        let Some(size) = size_under(&sys(), &disk.bsd) else { return Described::default() };
+        let Some(size) = size_under(&sys(&disk.bsd), &disk.bsd) else { return Described::default() };
         let m = mounts();
         let vols = volumes(&disk.bsd);
         let mounted = vols.iter().find_map(|v| Some((v, mount_of(&m, v)?)));
@@ -174,7 +200,11 @@ impl Computer for Linux {
 pub fn open_firmware(name: &str, model: &Model, write: bool) -> Result<(FileDevice, Vec<u8>), String> {
     let path = format!("/dev/{name}");
     if write {
-        unmount_disk(name)?;
+        // A volume that did unmount before another refused goes back.
+        if let Err(e) = unmount_disk(name) {
+            let _ = mount_disk(name);
+            return Err(e);
+        }
     }
     let opened = (|| {
         let file = open_device(name, write)?;
@@ -340,5 +370,26 @@ mod tests {
         assert_eq!(declined("read"), "Linux didn't give read access");
         assert_eq!(declined("write"), "Linux didn't give write access");
         assert_eq!(declined("unmount"), "Linux didn't allow the unmount of /dev/sdb");
+    }
+
+    #[test]
+    fn a_stand_in_sysfs_vouches_for_no_disk_but_a_loop_device() {
+        let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-linux-stand-in");
+        let _ = fs::remove_dir_all(&tree);
+        let usb = tree.join("devices/usb9/9-1");
+        fs::create_dir_all(usb.join("9-1:1.0/block/sdzz")).unwrap();
+        fs::write(usb.join("9-1:1.0/block/sdzz/size"), "64\n").unwrap();
+        for (k, v) in [("idVendor", "05ac"), ("idProduct", "1203"), ("product", "iPod")] {
+            fs::write(usb.join(k), v).unwrap();
+        }
+        fs::create_dir_all(tree.join("block")).unwrap();
+        std::os::unix::fs::symlink("../devices/usb9/9-1/9-1:1.0/block/sdzz", tree.join("block/sdzz")).unwrap();
+        assert!(identity_under(&tree, "sdzz").is_some(), "the tree itself says sdzz is an iPod");
+
+        std::env::set_var("RAINBOW_INSTALLER_SYSFS", &tree);
+        let (id, found) = (identity("sdzz"), Linux.ipods());
+        std::env::remove_var("RAINBOW_INSTALLER_SYSFS");
+        assert_eq!(id, Ok(None));
+        assert!(!found.unwrap().iter().any(|d| d.bsd == "sdzz"));
     }
 }
