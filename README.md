@@ -164,8 +164,9 @@ temporary files an interrupted copy left under `RainbOS/`.
 ## The command line
 
 `rainbow-installer` backs up, builds, writes and restores a firmware area, against a
-player in disk mode (`--disk diskN`) or a file that holds a firmware area (`--file area.bin`). Run it with no
-arguments for usage. When a 4G connects in disk mode, Finder says it needs to be restored: dismiss that dialog
+player in disk mode (`--disk diskN` on a Mac, `--disk PhysicalDriveN` on Windows) or a file that holds a firmware
+area (`--file area.bin`). Run it with no arguments for usage. On Windows a disk opens only with administrator
+rights, so it asks for them through User Account Control unless the terminal already has them. When a 4G connects in disk mode, Finder says it needs to be restored: dismiss that dialog
 without restoring before running a command, because the disk does not read reliably while it is open.
 
 ```sh
