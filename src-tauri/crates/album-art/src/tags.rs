@@ -67,12 +67,16 @@ fn id3(f: &mut File, header: &[u8]) -> Result<Option<Vec<u8>>, String> {
         at = len;
     }
     let (id_len, head_len) = if major == 2 { (3, 6) } else { (4, 10) };
+    // iTunes writes v2.4 frame sizes as plain integers. Read them so when the syncsafe ones don't step from frame to
+    // frame and the plain ones do, as mutagen does.
+    let plain = major == 4 && !steps(&tag, at, syncsafe) && steps(&tag, at, |b| u32be(b, 0));
     let mut first = None;
     while at + head_len <= tag.len() && tag[at] != 0 {
         let id = &tag[at..at + id_len];
         let size = match major {
             2 => (tag[at + 3] as usize) << 16 | (tag[at + 4] as usize) << 8 | tag[at + 5] as usize,
             3 => u32be(&tag, at + 4),
+            _ if plain => u32be(&tag, at + 4),
             _ => syncsafe(&tag[at + 4..]),
         };
         let body_at = at + head_len;
@@ -106,6 +110,21 @@ fn id3(f: &mut File, header: &[u8]) -> Result<Option<Vec<u8>>, String> {
         at = body_at + size;
     }
     Ok(first)
+}
+
+/// Whether v2.3 and v2.4 frames from `at`, each `size` long as read from its four size bytes, step from one frame ID
+/// to the next and end at padding or at the tag's end.
+fn steps(tag: &[u8], mut at: usize, size: impl Fn(&[u8]) -> usize) -> bool {
+    loop {
+        if at == tag.len() || tag.get(at) == Some(&0) {
+            return true;
+        }
+        let Some(head) = tag.get(at..at + 10) else { return false };
+        if !head[..4].iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) {
+            return false;
+        }
+        at += 10 + size(&head[4..8]);
+    }
 }
 
 fn u32be(b: &[u8], at: usize) -> usize {
