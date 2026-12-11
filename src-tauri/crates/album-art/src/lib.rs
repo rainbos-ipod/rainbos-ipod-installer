@@ -100,8 +100,7 @@ pub fn build(volume: &Path, progress: &mut dyn FnMut(usize, usize)) -> Result<(V
     for (done, (k, album)) in albums.iter().enumerate() {
         for t in album {
             let file = volume.join(t.path.trim_start_matches(':').replace(':', "/"));
-            let converted = tags::picture(&file).and_then(|p| p.map(|bytes| picture::convert(&bytes)).transpose());
-            match converted {
+            match first_decoded(&file) {
                 Ok(Some(px)) => {
                     let index = *picture_index.entry(px.clone()).or_insert_with(|| {
                         pictures.push(px);
@@ -141,6 +140,21 @@ pub fn build(volume: &Path, progress: &mut dyn FnMut(usize, usize)) -> Result<(V
     }
     summary.pictures = pictures.len();
     Ok((out, summary))
+}
+
+/// The first of `file`'s pictures, front covers first, that converts; `None` when it has none, and the first one's
+/// error when it has some and none converts.
+fn first_decoded(file: &Path) -> Result<Option<Vec<u8>>, String> {
+    let mut error = None;
+    for bytes in tags::pictures(file)? {
+        match picture::convert(&bytes) {
+            Ok(px) => return Ok(Some(px)),
+            Err(e) => {
+                error.get_or_insert(e);
+            }
+        }
+    }
+    error.map_or(Ok(None), Err)
 }
 
 /// Builds covers.bin and writes it to `volume`'s `RainbOS/art/`, through a temporary name and a rename, so the

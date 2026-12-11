@@ -1,12 +1,13 @@
-//! Finding the picture embedded in a music file: an ID3v2 `APIC` (or v2.2 `PIC`) frame in MP3, or the `covr` item
-//! of an MP4 file's `moov/udta/meta/ilst`. Returns the image file's bytes, not decoded.
+//! Finding the pictures embedded in a music file: the ID3v2 `APIC` (or v2.2 `PIC`) frames in MP3, or the `data`
+//! atoms of the `covr` item of an MP4 file's `moov/udta/meta/ilst`. Returns the image files' bytes, not decoded.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-/// The front cover if the file has one, else its first picture, else `None`.
-pub fn picture(path: &Path) -> Result<Option<Vec<u8>>, String> {
+/// The file's pictures, front covers first and then the rest, each in the file's order, so the caller can take the
+/// first that decodes. A linked picture, which holds a URL, is left out.
+pub fn pictures(path: &Path) -> Result<Vec<Vec<u8>>, String> {
     let mut f = File::open(path).map_err(|e| e.to_string())?;
     let mut head = [0u8; 12];
     let n = read_up_to(&mut f, &mut head)?;
@@ -16,7 +17,7 @@ pub fn picture(path: &Path) -> Result<Option<Vec<u8>>, String> {
     if n >= 8 && &head[4..8] == b"ftyp" {
         return mp4(&mut f);
     }
-    Ok(None)
+    Ok(Vec::new())
 }
 
 fn read_up_to(f: &mut File, buf: &mut [u8]) -> Result<usize, String> {
@@ -48,10 +49,10 @@ fn resync(b: &[u8]) -> Vec<u8> {
     out
 }
 
-fn id3(f: &mut File, header: &[u8]) -> Result<Option<Vec<u8>>, String> {
+fn id3(f: &mut File, header: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     let (major, flags) = (header[3], header[5]);
     if !(2..=4).contains(&major) {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let mut tag = vec![0u8; syncsafe(&header[6..10])];
     f.seek(SeekFrom::Start(10)).map_err(|e| e.to_string())?;
@@ -70,7 +71,7 @@ fn id3(f: &mut File, header: &[u8]) -> Result<Option<Vec<u8>>, String> {
     // iTunes writes v2.4 frame sizes as plain integers. Read them so when the syncsafe ones don't step from frame to
     // frame and the plain ones do, as mutagen does.
     let plain = major == 4 && !steps(&tag, at, syncsafe) && steps(&tag, at, |b| u32be(b, 0));
-    let mut first = None;
+    let (mut front, mut other) = (Vec::new(), Vec::new());
     while at + head_len <= tag.len() && tag[at] != 0 {
         let id = &tag[at..at + id_len];
         let size = match major {
@@ -99,17 +100,17 @@ fn id3(f: &mut File, header: &[u8]) -> Result<Option<Vec<u8>>, String> {
                         body = resync(&body);
                     }
                 }
-                if let Some((kind, data)) = picture_frame(&body, major == 2) {
-                    if kind == 3 {
-                        return Ok(Some(data));
-                    }
-                    first.get_or_insert(data);
+                match picture_frame(&body, major == 2) {
+                    Some((_, b"-->", _)) | None => {}
+                    Some((3, _, data)) => front.push(data),
+                    Some((_, _, data)) => other.push(data),
                 }
             }
         }
         at = body_at + size;
     }
-    Ok(first)
+    front.extend(other);
+    Ok(front)
 }
 
 /// Whether v2.3 and v2.4 frames from `at`, each `size` long as read from its four size bytes, step from one frame ID
@@ -131,15 +132,17 @@ fn u32be(b: &[u8], at: usize) -> usize {
     b.get(at..at + 4).map_or(0, |s| u32::from_be_bytes(s.try_into().unwrap()) as usize)
 }
 
-/// An APIC body: encoding, MIME type (v2.2: three-letter format), picture type, description, data.
-fn picture_frame(b: &[u8], v22: bool) -> Option<(u8, Vec<u8>)> {
+/// An APIC body: encoding, MIME type (v2.2: three-letter format), picture type, description, data. Returns the
+/// type, the MIME type and the data.
+fn picture_frame(b: &[u8], v22: bool) -> Option<(u8, &[u8], Vec<u8>)> {
     let encoding = *b.first()?;
-    let mut at = 1;
-    if v22 {
-        at += 3;
+    let mime = if v22 {
+        b.get(1..4)?
     } else {
-        at += b.get(at..)?.iter().position(|&c| c == 0)? + 1;
-    }
+        let len = b.get(1..)?.iter().position(|&c| c == 0)?;
+        &b[1..1 + len]
+    };
+    let mut at = 1 + mime.len() + usize::from(!v22);
     let kind = *b.get(at)?;
     at += 1;
     // The description ends with one zero byte, or two on a unit boundary in UTF-16.
@@ -154,7 +157,7 @@ fn picture_frame(b: &[u8], v22: bool) -> Option<(u8, Vec<u8>)> {
     } else {
         at += b.get(at..)?.iter().position(|&c| c == 0)? + 1;
     }
-    Some((kind, b.get(at..)?.to_vec()))
+    Some((kind, mime, b.get(at..)?.to_vec()))
 }
 
 /// Walks the atoms from `start` to `end`, returning each child's (type, body start, body end).
@@ -191,26 +194,29 @@ fn child(f: &mut File, (start, end): (u64, u64), tag: &[u8; 4]) -> Result<Option
     Ok(atoms(f, start, end)?.into_iter().find(|(t, _, _)| t == tag).map(|(_, s, e)| (s, e)))
 }
 
-fn mp4(f: &mut File) -> Result<Option<Vec<u8>>, String> {
+fn mp4(f: &mut File) -> Result<Vec<Vec<u8>>, String> {
     let len = f.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
     let mut at = (0, len);
     for tag in [b"moov", b"udta", b"meta"] {
         match child(f, at, tag)? {
             Some(a) => at = a,
-            None => return Ok(None),
+            None => return Ok(Vec::new()),
         }
     }
     // meta is a full box: a version and flags word before its children.
     at.0 += 4;
-    let Some(ilst) = child(f, at, b"ilst")? else { return Ok(None) };
-    let Some(covr) = child(f, ilst, b"covr")? else { return Ok(None) };
-    let Some((start, end)) = child(f, covr, b"data")? else { return Ok(None) };
-    // data: a type word and a locale word, then the image.
-    if end < start + 8 || end - start > 64 << 20 {
-        return Ok(None);
+    let Some(ilst) = child(f, at, b"ilst")? else { return Ok(Vec::new()) };
+    let Some(covr) = child(f, ilst, b"covr")? else { return Ok(Vec::new()) };
+    let mut out = Vec::new();
+    for (tag, start, end) in atoms(f, covr.0, covr.1)? {
+        // data: a type word and a locale word, then the image.
+        if &tag != b"data" || end < start + 8 || end - start > 64 << 20 {
+            continue;
+        }
+        let mut data = vec![0u8; (end - start - 8) as usize];
+        f.seek(SeekFrom::Start(start + 8)).map_err(|e| e.to_string())?;
+        read_up_to(f, &mut data)?;
+        out.push(data);
     }
-    let mut data = vec![0u8; (end - start - 8) as usize];
-    f.seek(SeekFrom::Start(start + 8)).map_err(|e| e.to_string())?;
-    read_up_to(f, &mut data)?;
-    Ok(Some(data))
+    Ok(out)
 }

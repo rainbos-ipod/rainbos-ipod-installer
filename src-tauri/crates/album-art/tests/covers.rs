@@ -77,25 +77,35 @@ fn syncsafe(n: usize) -> [u8; 4] {
     [(n >> 21) as u8 & 0x7f, (n >> 14) as u8 & 0x7f, (n >> 7) as u8 & 0x7f, n as u8 & 0x7f]
 }
 
-/// An MP3 with an ID3v2.3 tag holding one APIC frame per picture, each `(picture type, image bytes)`.
-fn mp3_with(pictures: &[(u8, Vec<u8>)]) -> Vec<u8> {
-    let mut frames = Vec::new();
-    for (kind, data) in pictures {
-        let mut body = vec![0u8]; // Latin-1 description
-        body.extend_from_slice(b"image/png\0");
-        body.push(*kind);
-        body.extend_from_slice(b"cover\0");
-        body.extend_from_slice(data);
-        frames.extend_from_slice(b"APIC");
-        frames.extend_from_slice(&(body.len() as u32).to_be_bytes());
-        frames.extend_from_slice(&[0, 0]);
-        frames.extend_from_slice(&body);
-    }
+/// An ID3v2.3 APIC frame: Latin-1 description `desc`, then the picture.
+fn apic(mime: &str, kind: u8, desc: &str, data: &[u8]) -> Vec<u8> {
+    let mut body = vec![0u8];
+    body.extend_from_slice(mime.as_bytes());
+    body.push(0);
+    body.push(kind);
+    body.extend_from_slice(desc.as_bytes());
+    body.push(0);
+    body.extend_from_slice(data);
+    let mut frame = b"APIC".to_vec();
+    frame.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    frame.extend_from_slice(&[0, 0]);
+    frame.extend_from_slice(&body);
+    frame
+}
+
+/// An MP3 with an ID3v2.3 tag holding these frames.
+fn mp3_of(frames: &[Vec<u8>]) -> Vec<u8> {
+    let frames = frames.concat();
     let mut f = b"ID3\x03\x00\x00".to_vec();
     f.extend_from_slice(&syncsafe(frames.len()));
     f.extend_from_slice(&frames);
     f.extend_from_slice(&AUDIO);
     f
+}
+
+/// An MP3 with an ID3v2.3 tag holding one APIC frame per picture, each `(picture type, image bytes)`.
+fn mp3_with(pictures: &[(u8, Vec<u8>)]) -> Vec<u8> {
+    mp3_of(&pictures.iter().map(|(kind, data)| apic("image/png", *kind, "cover", data)).collect::<Vec<_>>())
 }
 
 /// An MP3 with an ID3v2.4 tag holding a title frame and then one front cover APIC frame, with a description long
@@ -134,9 +144,18 @@ fn atom(tag: &[u8; 4], body: &[u8]) -> Vec<u8> {
 
 /// An MP4 file with a `covr` item in moov/udta/meta/ilst, after a media data atom as iTunes lays them out.
 fn m4a_with(picture: &[u8]) -> Vec<u8> {
-    let mut data = vec![0, 0, 0, 13, 0, 0, 0, 0]; // type 13, JPEG; the converter reads either
-    data.extend_from_slice(picture);
-    let ilst = atom(b"ilst", &atom(b"covr", &atom(b"data", &data)));
+    m4a_with_all(&[picture])
+}
+
+/// An MP4 file whose `covr` item holds one `data` atom for each picture, in order.
+fn m4a_with_all(pictures: &[&[u8]]) -> Vec<u8> {
+    let mut covr = Vec::new();
+    for picture in pictures {
+        let mut data = vec![0, 0, 0, 13, 0, 0, 0, 0]; // type 13, JPEG; the converter reads either
+        data.extend_from_slice(picture);
+        covr.extend(atom(b"data", &data));
+    }
+    let ilst = atom(b"ilst", &atom(b"covr", &covr));
     let mut meta = vec![0u8; 4];
     meta.extend(atom(b"hdlr", &[0u8; 25]));
     meta.extend(ilst);
@@ -261,10 +280,12 @@ fn an_album_without_art_gets_a_no_art_entry_one_without_a_name_none_and_a_shared
 }
 
 #[test]
-fn an_album_takes_the_picture_of_a_later_track_when_its_first_has_none() {
+fn an_album_takes_the_picture_of_a_later_track_when_its_first_have_none() {
     let root = library("later", &[
         Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: AUDIO.to_vec() },
-        Track { album: "Owls", artist: "Birds", file: "B.mp3", bytes: mp3_with(&[(3, solid(64, 0))]) },
+        Track { album: "Owls", artist: "Birds", file: "B.mp3", bytes: AUDIO.to_vec() },
+        Track { album: "Owls", artist: "Birds", file: "C.mp3", bytes: mp3_with(&[(4, b"broken".to_vec())]) },
+        Track { album: "Owls", artist: "Birds", file: "D.mp3", bytes: mp3_with(&[(3, solid(64, 0))]) },
     ]);
     let summary = album_art::write(&root, &mut |_, _| {}).unwrap();
     assert_eq!((summary.entries, summary.without_art), (1, 0));
@@ -405,4 +426,28 @@ fn transparent_areas_of_a_png_come_out_white() {
     );
     assert!(left.iter().all(|&l| l == 3), "the opaque half is black");
     assert!(right.iter().all(|&l| l == 0), "the transparent half is white");
+}
+
+#[test]
+fn each_picture_in_a_file_is_tried_front_cover_first_until_one_decodes() {
+    let (black, white) = (solid(64, 0), solid(64, 255));
+    let root = library("every", &[
+        // A broken front cover, then a good other picture.
+        Track { album: "Owls", artist: "Birds", file: "A.mp3",
+            bytes: mp3_with(&[(4, b"broken back".to_vec()), (3, b"broken front".to_vec()), (0, black.clone())]) },
+        // A linked front cover, which holds a URL and no picture, then an embedded other picture.
+        Track { album: "Night", artist: "Birds", file: "B.mp3",
+            bytes: mp3_of(&[apic("-->", 3, "", b"http://example.com/cover.png"), apic("image/png", 0, "", &black)]) },
+        // A picture whose description runs to 300 bytes.
+        Track { album: "Owls", artist: "Moths", file: "C.mp3", bytes: mp3_of(&[apic("image/png", 3, &"d".repeat(300), &black)]) },
+        // A BMP, which the converter does not read, then a picture it does.
+        Track { album: "Bare", artist: "Moths", file: "D.m4a", bytes: m4a_with_all(&[b"BM a bitmap", &black, &white]) },
+    ]);
+    let summary = album_art::write(&root, &mut |_, _| {}).unwrap();
+    assert!(summary.problems.is_empty(), "{:?}", summary.problems);
+    let c = read_covers(&root);
+    let mut expected = vec![(OWLS_BIRDS, 0), (NIGHT_BIRDS, 0), (OWLS_MOTHS, 0), (BARE_MOTHS, 0)];
+    expected.sort();
+    assert_eq!(c.entries, expected);
+    assert_eq!(c.pictures, vec![vec![0xff; 576]]);
 }
