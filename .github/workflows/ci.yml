@@ -95,7 +95,7 @@ jobs:
         run: |
           sudo apt-get install -y udisks2 dosfstools
           sudo systemctl start udisks2
-          bin=$(cargo test -p rainbow-installer --test linux_loop --no-run --message-format=json | jq -r 'select(.executable != null) | .executable')
+          bin=$(cargo test -p rainbow-installer --test linux_loop --no-run --message-format=json | jq -r 'select(.profile.test and .executable != null) | .executable')
           # The user who declines runs the command line from the build folder.
           chmod o+x "$HOME"
           trap 'sudo chown -R "$(id -u):$(id -g)" target' EXIT
