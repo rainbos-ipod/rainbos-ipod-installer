@@ -361,8 +361,10 @@ each other or conflict, that relationship is written in the extension or patch i
 the interface says so and why. An extension may depend on the core, and cannot switch a fix off. Extensions the
 person wrote or got from someone else are installed the same way, at their own risk, with their origin shown.
 
-**Some extensions need data the installer makes.** Album art is the first: the 4G mono's database has no
-artwork, so the installer reads the pictures embedded in the library's music files and writes
+**Some extensions need data the installer makes.** Album art is the first: the 4G mono's firmware shows no
+artwork, so the installer takes each album's picture from the thumbnails iOpenPod writes into
+`iPod_Control/Artwork` (its F1060 layout, 320 x 320 RGB565), or, when none of the album's songs has one, from the
+pictures embedded in its music files (ticket 0157), and writes
 `RainbOS\art\covers.bin` to the data volume, 48 x 48 pictures already in the screen's format, and the album-art
 extension only reads and blits them. The conversion is the `album-art` crate, run as `rainbow-installer covers`;
 the file follows the library only when the installer runs, so it is rewritten on every run with the extension

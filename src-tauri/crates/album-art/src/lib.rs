@@ -1,8 +1,16 @@
-//! Album art for the 4G mono's Now Playing. The 4G mono's database has no artwork, so the installer reads the
-//! pictures embedded in the library's music files and writes `RainbOS/art/covers.bin`, which the album-art
-//! extension reads: one 48 x 48 picture in the screen's own format for each album and artist that has art, and a
-//! "no art" entry for each one it scanned and found none for. The layout and the reasons are in
-//! rainbos-4g's docs/research/album-art-on-the-4g-mono.md.
+//! Album art for the 4G mono's Now Playing. The 4G mono's firmware shows no artwork, so the installer finds each
+//! album's picture and writes `RainbOS/art/covers.bin`, which the album-art extension reads: one 48 x 48 picture in
+//! the screen's own format for each album and artist that has art, and a "no art" entry for each one it scanned and
+//! found none for. The layout and the reasons are in rainbos-4g's docs/research/album-art-on-the-4g-mono.md.
+//!
+//! Where an album's picture comes from, in order:
+//!
+//! 1. The thumbnails iOpenPod writes into `iPod_Control/Artwork` (see `artworkdb`): the first of the album's songs,
+//!    in the database's order, with one that reads. iOpenPod makes them from the song's embedded cover or a folder
+//!    cover, and an edit in iOpenPod changes only the thumbnail, so a file's own cover can be stale.
+//! 2. When none of the album's songs has a thumbnail, as for songs Apple's sync put there, the pictures embedded in
+//!    its music files: an ID3v2 `APIC` frame in MP3, a `covr` item in MP4. The first song whose file holds one that
+//!    decodes gives it, trying each picture in a file, front covers first.
 //!
 //! The file, all numbers little-endian:
 //!
@@ -23,6 +31,7 @@
 //! The key is FNV-1a, 64-bit, over the bytes of the album's UTF-16LE units, one zero unit, and the artist's units,
 //! each string cut to its first 255 units as the firmware's string pool hands it to Now Playing.
 
+pub mod artworkdb;
 pub mod itunesdb;
 mod picture;
 mod tags;
@@ -93,25 +102,48 @@ pub fn build(volume: &Path, progress: &mut dyn FnMut(usize, usize)) -> Result<(V
         albums[at].1.push(t);
     }
 
+    let thumbnails = match std::fs::read(volume.join(artworkdb::PATH)) {
+        Ok(db) => artworkdb::Thumbnails::read(&db).unwrap_or_else(|e| {
+            summary.problems.push((volume.join(artworkdb::PATH), e));
+            artworkdb::Thumbnails::default()
+        }),
+        Err(_) => artworkdb::Thumbnails::default(),
+    };
+
     let mut entries: BTreeMap<u64, u32> = BTreeMap::new();
     let mut pictures: Vec<Vec<u8>> = Vec::new();
     let mut picture_index: HashMap<Vec<u8>, usize> = HashMap::new();
     progress(0, albums.len());
     for (done, (k, album)) in albums.iter().enumerate() {
+        let mut found = None;
         for t in album {
-            let file = volume.join(t.path.trim_start_matches(':').replace(':', "/"));
-            match first_decoded(&file) {
-                Ok(Some(px)) => {
-                    let index = *picture_index.entry(px.clone()).or_insert_with(|| {
-                        pictures.push(px);
-                        pictures.len() - 1
-                    });
-                    entries.insert(*k, index as u32);
+            let Some(thumbnail) = thumbnails.for_track(t.dbid, t.artwork_id) else { continue };
+            match artworkdb::pixels(volume, thumbnail).and_then(picture::convert_image) {
+                Ok(px) => {
+                    found = Some(px);
                     break;
                 }
+                Err(e) => summary.problems.push((volume.join(&thumbnail.file), e)),
+            }
+        }
+        // A file's own cover stands in only when no song of the album has a thumbnail that reads.
+        for t in album {
+            if found.is_some() {
+                break;
+            }
+            let file = volume.join(t.path.trim_start_matches(':').replace(':', "/"));
+            match first_decoded(&file) {
+                Ok(Some(px)) => found = Some(px),
                 Ok(None) => {}
                 Err(e) => summary.problems.push((file, e)),
             }
+        }
+        if let Some(px) = found {
+            let index = *picture_index.entry(px.clone()).or_insert_with(|| {
+                pictures.push(px);
+                pictures.len() - 1
+            });
+            entries.insert(*k, index as u32);
         }
         progress(done + 1, albums.len());
     }

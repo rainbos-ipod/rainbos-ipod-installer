@@ -12,7 +12,11 @@ pub fn convert(file: &[u8]) -> Result<Vec<u8>, String> {
     if file.starts_with(&[0xff, 0xd8]) && !jpeg_ends(file) {
         return Err("the JPEG is cut off before its end".into());
     }
-    let img = image::load_from_memory(file).map_err(|e| e.to_string())?;
+    convert_image(image::load_from_memory(file).map_err(|e| e.to_string())?)
+}
+
+/// As `convert`, for a picture already decoded.
+pub fn convert_image(img: image::DynamicImage) -> Result<Vec<u8>, String> {
     // Transparent areas show the white they are drawn on.
     let img = if img.color().has_alpha() {
         let mut rgb = image::RgbImage::new(img.width(), img.height());

@@ -6,6 +6,8 @@
 //! section type 1 (`+0x0c`) holds an `mhlt` whose `+8` counts the `mhit` track records after it. A track's file size
 //! in bytes is at `+0x24` in its `mhit`, and 3.1.1 reads no further into the file than that. A track's strings are `mhod` chunks after its header, `+0x0c` their kind: 2 the
 //! path, 3 the album, 4 the artist. A string's length in bytes is at `+0x1c` and its UTF-16LE units at `+0x28`.
+//! A track's database ID, a u64 at `+0x70`, and in longer headers its ArtworkDB image ID at `+0x160`, link it to a
+//! thumbnail (see `artworkdb`).
 
 pub struct Track {
     /// UTF-16 code units exactly as the database holds them; empty when the track has none.
@@ -17,9 +19,15 @@ pub struct Track {
     pub size: u32,
     /// Where in the database that size is, so it can be set.
     pub size_at: usize,
+    /// The track's database ID, `+0x70`, which an ArtworkDB image names as its track; 0 when the header is shorter.
+    pub dbid: u64,
+    /// The ArtworkDB image ID at `+0x160`, in headers that reach it; 0 when it has none.
+    pub artwork_id: u32,
 }
 
 pub const SIZE_FIELD: usize = 0x24;
+const DBID_FIELD: usize = 0x70;
+const ARTWORK_ID_FIELD: usize = 0x160;
 
 const KIND_PATH: u32 = 2;
 const KIND_ALBUM: u32 = 3;
@@ -76,7 +84,21 @@ fn read_track_list(db: &[u8], at: usize, out: &mut Vec<Track>) -> Result<(), Str
         let (header, total, strings) =
             (u32_at(db, at + 4)? as usize, u32_at(db, at + 8)? as usize, u32_at(db, at + 12)?);
         let size = u32_at(db, at + SIZE_FIELD)?;
-        let mut t = Track { album: Vec::new(), artist: Vec::new(), path: String::new(), size, size_at: at + SIZE_FIELD };
+        let dbid = if header >= DBID_FIELD + 8 {
+            u32_at(db, at + DBID_FIELD)? as u64 | (u32_at(db, at + DBID_FIELD + 4)? as u64) << 32
+        } else {
+            0
+        };
+        let artwork_id = if header >= ARTWORK_ID_FIELD + 4 { u32_at(db, at + ARTWORK_ID_FIELD)? } else { 0 };
+        let mut t = Track {
+            album: Vec::new(),
+            artist: Vec::new(),
+            path: String::new(),
+            size,
+            size_at: at + SIZE_FIELD,
+            dbid,
+            artwork_id,
+        };
         let mut m = at + header;
         for _ in 0..strings {
             expect(db, m, b"mhod")?;
