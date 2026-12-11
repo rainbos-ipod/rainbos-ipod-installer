@@ -1,4 +1,4 @@
-The RainbOS iPod Installer {{version}} for Mac. It installs [RainbOS](https://github.com/rainbos-ipod/rainbos-4g),
+The RainbOS iPod Installer {{version}} for Mac, Linux and Windows. It installs [RainbOS](https://github.com/rainbos-ipod/rainbos-4g),
 patched-stock firmware for the iPod 4th generation with a monochrome screen, and the extensions you pick.
 
 ## Download
@@ -8,12 +8,17 @@ patched-stock firmware for the iPod 4th generation with a monochrome screen, and
 
 Both run on Apple silicon and Intel Macs.
 
+- **{{appimage}}**: for any x86_64 Linux. Run `chmod +x {{appimage}}` once, then open it.
+- **{{deb}}**: for Debian, Ubuntu and their relatives on x86_64. Install it with `sudo apt install ./{{deb}}`.
+- **{{msi}}**: for Windows 10 or later on x86_64. It isn't signed yet, so SmartScreen stops it the first time: click
+  **More info**, then **Run anyway**.
+
 The app downloads the newest RainbOS firmware release and the extensions catalog from GitHub when you reach the
 features step, so it needs an internet connection. It never ships Apple's firmware: download `iPod_4.3.1.1.ipsw`
 from Apple as the [README](https://github.com/rainbos-ipod/rainbos-ipod-installer#readme) explains, and the app
 finds it in your Downloads folder.
 
-## Opening the app
+## Opening the app on a Mac
 
 This app is not signed or notarised by Apple yet, so macOS refuses to open it the first time and says Apple could
 not check it for malicious software. To open it:
