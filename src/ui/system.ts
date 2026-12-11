@@ -53,7 +53,7 @@ const WORDS: Record<System, Words> = {
   windows: {
     system: "Windows",
     computer: "computer",
-    asksPermission: "Windows asks for permission first",
+    asksPermission: "Windows asks for administrator permission first",
     appleApp: "iTunes or Apple Devices",
     offersRestore: true,
     lastResort: "Apple's restore in iTunes or Apple Devices is the last resort. It erases your music.",
