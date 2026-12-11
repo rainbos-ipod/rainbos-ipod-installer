@@ -5,7 +5,6 @@
 use crate::recognise::is_ipod;
 use crate::usb::Identity;
 use crate::watch::UsbDisk;
-use std::path::{Path, PathBuf};
 
 /// One device in a disk's chain, from the disk up towards the root, such as `USB\VID_05AC&PID_1203\000A2700...`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,11 +99,12 @@ pub fn raw_path_allowed(path: &str) -> bool {
 pub const HELPER_FLAG: &str = "--rainbos-open";
 
 /// What the elevated copy is asked to do: open `paths`, for writing or only reading, hand the open handles to the
-/// process `parent`, and write their values to `reply`.
+/// process `parent`, and write their values to `reply`, a file the parent created and holds open, named by its handle
+/// in the parent. The copy writes only through that handle, so it never opens a file by a name it was given.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelperRequest {
     pub parent: u32,
-    pub reply: PathBuf,
+    pub reply: usize,
     pub write: bool,
     pub paths: Vec<String>,
 }
@@ -114,7 +114,7 @@ pub fn helper_args(req: &HelperRequest) -> Vec<String> {
     let mut args = vec![
         HELPER_FLAG.to_string(),
         req.parent.to_string(),
-        req.reply.display().to_string(),
+        req.reply.to_string(),
         if req.write { "write" } else { "read" }.to_string(),
     ];
     args.extend(req.paths.iter().cloned());
@@ -130,16 +130,15 @@ pub fn helper_request(args: &[String]) -> Option<Result<HelperRequest, String>> 
     Some(match rest {
         [parent, reply, mode, paths @ ..] if !paths.is_empty() => {
             let parent = parent.parse().map_err(|_| format!("{parent} is not a process id"));
+            let reply = reply.parse().ok().filter(|&h| h != 0).ok_or_else(|| format!("{reply} is not a handle"));
             let write = match mode.as_str() {
                 "read" => Ok(false),
                 "write" => Ok(true),
                 m => Err(format!("{m} is neither read nor write")),
             };
-            parent.and_then(|parent| {
-                Ok(HelperRequest { parent, reply: Path::new(reply).to_path_buf(), write: write?, paths: paths.to_vec() })
-            })
+            parent.and_then(|parent| Ok(HelperRequest { parent, reply: reply?, write: write?, paths: paths.to_vec() }))
         }
-        _ => Err(format!("{HELPER_FLAG} needs a process id, a reply file, read or write, and the paths to open")),
+        _ => Err(format!("{HELPER_FLAG} needs a process id, a reply handle, read or write, and the paths to open")),
     })
 }
 
@@ -188,13 +187,42 @@ pub const ERROR_CANCELLED: u32 = 1223;
 /// the volume open.
 pub const ERROR_ACCESS_DENIED: u32 = 5;
 
-/// What the person is told when opening a disk failed with Windows error `code`, with Windows' own words for it.
+/// The elevated copy's exit code when it can't reach the process that asked, which happens when the person who
+/// allowed it signed in as a different, administrator, account: the copy runs as that account.
+pub const HELPER_OTHER_ACCOUNT: u32 = 0x2000_0001;
+/// The elevated copy's exit code when the process that asked isn't the same program.
+pub const HELPER_NOT_INSTALLER: u32 = 0x2000_0002;
+/// The elevated copy's exit code when a path is neither a supported iPod's disk nor a volume on one.
+pub const HELPER_NOT_IPOD: u32 = 0x2000_0003;
+
+/// What the person is told when opening a disk failed with Windows error `code`, or the elevated copy's own exit
+/// code, with Windows' own words for it.
 pub fn refused(code: u32, write: bool, windows_says: &str) -> String {
     let access = if write { "write" } else { "read" };
     match code {
         ERROR_CANCELLED => format!("Windows didn't give {access} access"),
+        HELPER_OTHER_ACCOUNT => "the administrator account that allowed access can't pass the iPod to your account. \
+             Right-click RainbOS iPod Installer and choose Run as administrator, or sign in to an administrator account"
+            .to_string(),
+        HELPER_NOT_INSTALLER => "only RainbOS iPod Installer itself may ask for administrator access to an iPod".to_string(),
+        HELPER_NOT_IPOD => "administrator access is given only to a supported iPod and its music volume".to_string(),
         _ => format!("Windows couldn't open the iPod for {access}ing: {windows_says}"),
     }
+}
+
+/// Whether two paths name the same program, as Windows compares them: ignoring case and the `\\?\` prefix.
+pub fn same_program(a: &str, b: &str) -> bool {
+    let plain = |p: &str| p.strip_prefix(r"\\?\").unwrap_or(p).replace('/', "\\").to_lowercase();
+    plain(a) == plain(b)
+}
+
+/// The bus a VHD or VHDX file attached as a disk reports, `BusTypeFileBackedVirtual`.
+pub const BUS_FILE_BACKED_VIRTUAL: u32 = 15;
+
+/// Whether a disk may stand in for an iPod in a test: a virtual disk backed by a file, and smaller than 1 GB, so it
+/// can't be one that holds anything.
+pub fn is_scratch(bus: u32, size: u64) -> bool {
+    bus == BUS_FILE_BACKED_VIRTUAL && size > 0 && size < 1 << 30
 }
 
 /// What the person is told when the music volume can't be locked before a write.
@@ -291,7 +319,7 @@ mod tests {
     fn a_helper_request_goes_through_its_arguments_and_back() {
         let req = HelperRequest {
             parent: 4242,
-            reply: PathBuf::from(r"C:\Users\Kim\AppData\Roaming\RainbOS iPod Installer\open-4242-1.txt"),
+            reply: 0x2a4,
             write: true,
             paths: vec![r"\\.\PhysicalDrive2".into(), r"\\.\E:".into()],
         };
@@ -299,12 +327,22 @@ mod tests {
         assert_eq!(helper_request(&["identify".into()]), None);
         assert!(helper_request(&[HELPER_FLAG.into(), "x".into(), "r".into(), "read".into(), "p".into()]).unwrap().is_err());
         assert!(helper_request(&[HELPER_FLAG.into(), "1".into(), "r".into(), "read".into()]).unwrap().is_err());
+        assert!(helper_request(&[HELPER_FLAG.into(), "1".into(), r"C:\x.txt".into(), "read".into(), "p".into()]).unwrap().is_err());
     }
 
     #[test]
     fn quotes_a_command_line_as_windows_splits_it() {
         let args: Vec<String> = [r"\\.\PhysicalDrive2", r"C:\A Folder\open.txt", r#"say "hi""#, r"ends\"].map(String::from).into();
         assert_eq!(command_line(&args), r#""\\.\PhysicalDrive2" "C:\A Folder\open.txt" "say \"hi\"" "ends\\""#);
+    }
+
+    #[test]
+    fn knows_its_own_program_and_a_scratch_disk() {
+        assert!(same_program(r"\\?\C:\Program Files\RainbOS\RainbOS iPod Installer.exe", r"c:\program files\rainbos\rainbos ipod installer.exe"));
+        assert!(!same_program(r"C:\Users\Kim\Downloads\RainbOS iPod Installer.exe", r"C:\Program Files\RainbOS\RainbOS iPod Installer.exe"));
+        assert!(is_scratch(BUS_FILE_BACKED_VIRTUAL, 128 << 20));
+        // A USB disk, a large virtual disk such as WSL's, and one whose size is unknown.
+        assert!(!is_scratch(7, 128 << 20) && !is_scratch(BUS_FILE_BACKED_VIRTUAL, 256 << 30) && !is_scratch(BUS_FILE_BACKED_VIRTUAL, 0));
     }
 
     #[test]
@@ -319,6 +357,7 @@ mod tests {
     fn a_declined_prompt_says_windows_gave_no_access() {
         assert_eq!(refused(ERROR_CANCELLED, false, "x"), "Windows didn't give read access");
         assert_eq!(refused(ERROR_CANCELLED, true, "x"), "Windows didn't give write access");
+        assert!(refused(HELPER_OTHER_ACCOUNT, false, "x").contains("Run as administrator"));
         assert_eq!(refused(2, false, "The system cannot find the file specified."), "Windows couldn't open the iPod for reading: The system cannot find the file specified.");
     }
 }

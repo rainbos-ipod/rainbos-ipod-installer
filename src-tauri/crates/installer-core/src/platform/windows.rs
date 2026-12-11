@@ -6,7 +6,11 @@
 //! Opening `\\.\PhysicalDriveN` takes administrator rights, and the installer runs without them. When an open is
 //! refused, the installer starts a copy of itself through User Account Control, which asks the person, opens the
 //! disk and volumes as administrator, hands the open handles to this process, and exits, much as `authopen` does
-//! on the Mac. Each open is one prompt, and an installer that already runs as administrator opens directly.
+//! on the Mac. Each open is one prompt, and an installer that already runs as administrator opens directly. The copy
+//! serves only this same program, opens only a supported iPod's disk and the volumes on it, and writes nothing but
+//! the pipe it is handed, so its prompt can't be borrowed to reach another disk or file. When the person allows it
+//! with another account's password, the copy runs as that account and can't hand anything back, and the person is
+//! told to run the installer as administrator instead.
 
 use super::pnp::{self, HelperRequest, Node, PnpDisk};
 use crate::install::Disk;
@@ -18,12 +22,11 @@ use crate::watch::{Computer, Described, UsbDisk};
 use injector::{disk, BlockDevice, FileDevice};
 use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
-use std::io;
+use std::io::{self, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
@@ -40,10 +43,11 @@ use windows_sys::Win32::Storage::FileSystem::{GetLogicalDrives, GetVolumeInforma
 use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
 use windows_sys::Win32::System::Ioctl::{
     FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME, FSCTL_UNLOCK_VOLUME, GUID_DEVINTERFACE_DISK,
-    IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_STORAGE_GET_DEVICE_NUMBER,
+    IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetExitCodeProcess, OpenProcess, WaitForSingleObject, PROCESS_DUP_HANDLE,
+    GetCurrentProcess, GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject, PROCESS_DUP_HANDLE,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::UI::Shell::{
@@ -74,14 +78,19 @@ fn open_raw(path: &str, read: bool, write: bool) -> io::Result<File> {
 
 /// Sends `code` to an open device, and returns how many bytes of `out` it filled.
 fn ioctl(f: &File, code: u32, out: &mut [u8]) -> io::Result<usize> {
+    ioctl_with(f, code, &[], out)
+}
+
+/// Sends `code` with `input` to an open device, and returns how many bytes of `out` it filled.
+fn ioctl_with(f: &File, code: u32, input: &[u8], out: &mut [u8]) -> io::Result<usize> {
     let mut returned = 0u32;
-    // SAFETY: the handle is open while `f` lives, and `out` has the length given.
+    // SAFETY: the handle is open while `f` lives, and `input` and `out` have the lengths given.
     let ok = unsafe {
         DeviceIoControl(
             f.as_raw_handle() as HANDLE,
             code,
-            null(),
-            0,
+            input.as_ptr().cast(),
+            input.len() as u32,
             out.as_mut_ptr().cast(),
             out.len() as u32,
             &mut returned,
@@ -112,6 +121,16 @@ fn disk_size(number: u32) -> Option<u64> {
     let mut out = [0u8; 256];
     ioctl(&f, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, &mut out).ok()?;
     Some(u64::from_le_bytes(out[24..32].try_into().unwrap()))
+}
+
+/// The bus disk `number` is on, as `STORAGE_BUS_TYPE` numbers it.
+fn bus_type(number: u32) -> Option<u32> {
+    let f = open_raw(&pnp::disk_path(number), false, false).ok()?;
+    // STORAGE_PROPERTY_QUERY for StorageDeviceProperty, a standard query; the STORAGE_DEVICE_DESCRIPTOR it answers
+    // with holds the bus type at byte 28.
+    let mut out = [0u8; 1024];
+    ioctl_with(&f, IOCTL_STORAGE_QUERY_PROPERTY, &[0u8; 12], &mut out).ok()?;
+    Some(u32::from_le_bytes(out[28..32].try_into().unwrap()))
 }
 
 /// The drive letters of the volumes on disk `number`.
@@ -358,26 +377,29 @@ fn open_all(paths: &[String], write: bool) -> Result<Vec<File>, String> {
     }
 }
 
-static REPLIES: AtomicU32 = AtomicU32::new(0);
-
 /// Opens `paths` through `helper`, a copy of the installer, which calls `serve_elevated` first thing: started through
 /// User Account Control when `elevate` is set, which asks the person, or started plainly, which only an installer
-/// already running as administrator has a use for, as in a test. The helper hands its handles to this process.
+/// already running as administrator has a use for. The helper hands its handles to this process, and writes their
+/// values to a pipe whose writing end it takes from this process too.
 pub fn open_with_helper(helper: &Path, elevate: bool, paths: &[String], write: bool) -> Result<Vec<File>, String> {
-    let dir = crate::intent::state_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let pid = std::process::id();
-    let reply = dir.join(format!("open-{pid}-{}.txt", REPLIES.fetch_add(1, Ordering::Relaxed)));
-    let _ = std::fs::remove_file(&reply);
-    let args = pnp::helper_args(&HelperRequest { parent: pid, reply: reply.clone(), write, paths: paths.to_vec() });
+    let (mut reader, writer) = io::pipe().map_err(|e| e.to_string())?;
+    let req = HelperRequest {
+        parent: std::process::id(),
+        reply: writer.as_raw_handle() as usize,
+        write,
+        paths: paths.to_vec(),
+    };
+    let args = pnp::helper_args(&req);
     let code = if elevate {
         run_elevated(helper, &pnp::command_line(&args)).map_err(|code| pnp::refused(code, write, &os_words(code)))?
     } else {
         let status = std::process::Command::new(helper).args(&args).status().map_err(|e| e.to_string())?;
         status.code().unwrap_or(-1) as u32
     };
-    let text = std::fs::read_to_string(&reply).unwrap_or_default();
-    let _ = std::fs::remove_file(&reply);
+    // The helper has exited, so with this end closed too the pipe ends after what it wrote.
+    drop(writer);
+    let mut text = String::new();
+    let _ = reader.read_to_string(&mut text);
     if code != 0 {
         return Err(pnp::refused(code, write, &os_words(code)));
     }
@@ -443,13 +465,63 @@ pub fn serve_elevated() {
     std::process::exit(code as i32);
 }
 
+/// Checks the request before opening anything as administrator: the process that asked must be this same program,
+/// and every path must be a supported iPod's disk or a volume on one, as the installer judges a player that arrives.
+/// So another program can't use this one's prompt to reach any other disk.
 fn serve(r: &HelperRequest) -> u32 {
     // SAFETY: plain values; the handle is closed below.
-    let parent = unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, r.parent) };
+    let parent = unsafe { OpenProcess(PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION, 0, r.parent) };
     if parent.is_null() {
         // SAFETY: takes nothing.
-        return unsafe { GetLastError() };
+        return match unsafe { GetLastError() } {
+            pnp::ERROR_ACCESS_DENIED => pnp::HELPER_OTHER_ACCOUNT,
+            e => e,
+        };
     }
+    let result = if !is_this_program(parent) {
+        Err(pnp::HELPER_NOT_INSTALLER)
+    } else if !r.paths.iter().all(|p| on_supported_ipod(p)) {
+        Err(pnp::HELPER_NOT_IPOD)
+    } else {
+        hand_over(parent, r)
+    };
+    // SAFETY: opened above.
+    unsafe { CloseHandle(parent) };
+    result.err().unwrap_or(0)
+}
+
+/// Whether `process` runs the same program file as this one.
+fn is_this_program(process: HANDLE) -> bool {
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    // SAFETY: `buf` has the length given, and `len` is updated to the length written.
+    if unsafe { QueryFullProcessImageNameW(process, 0, buf.as_mut_ptr(), &mut len) } == 0 {
+        return false;
+    }
+    let theirs = String::from_utf16_lossy(&buf[..len as usize]);
+    std::env::current_exe().is_ok_and(|mine| pnp::same_program(&theirs, &mine.display().to_string()))
+}
+
+/// Whether `path`, a whole disk or a volume, is on a disk whose USB identity is the supported model's.
+fn on_supported_ipod(path: &str) -> bool {
+    let number = pnp::disk_number(path).or_else(|| open_raw(path, false, false).ok().and_then(|f| disk_number_of(&f)));
+    number.is_some_and(|n| {
+        identity(&pnp::disk_name(n)).ok().flatten().is_some_and(|id| supported(&id, &Model::ipod_4g_mono()))
+    })
+}
+
+/// Opens the request's paths, hands each handle to `parent`, and writes their values through the reply handle,
+/// taken from `parent`. A failure closes, in `parent`, every handle already given.
+fn hand_over(parent: HANDLE, r: &HelperRequest) -> Result<(), u32> {
+    // SAFETY: takes nothing.
+    let last = || unsafe { GetLastError() };
+    let mut reply: HANDLE = null_mut();
+    // SAFETY: both process handles are open, and the duplicate is owned by `reply_file` below.
+    if unsafe { DuplicateHandle(parent, r.reply as HANDLE, GetCurrentProcess(), &mut reply, 0, 0, DUPLICATE_SAME_ACCESS) } == 0 {
+        return Err(last());
+    }
+    // SAFETY: duplicated just now, for this process alone.
+    let mut reply_file = unsafe { File::from_raw_handle(reply as RawHandle) };
     let mut given: Vec<HANDLE> = Vec::new();
     let result = (|| {
         for p in &r.paths {
@@ -460,13 +532,12 @@ fn serve(r: &HelperRequest) -> u32 {
                 DuplicateHandle(GetCurrentProcess(), f.as_raw_handle() as HANDLE, parent, &mut theirs, 0, 0, DUPLICATE_SAME_ACCESS)
             };
             if ok == 0 {
-                // SAFETY: takes nothing.
-                return Err(unsafe { GetLastError() });
+                return Err(last());
             }
             given.push(theirs);
         }
         let text = pnp::reply_text(&given.iter().map(|&h| h as usize).collect::<Vec<_>>());
-        std::fs::write(&r.reply, text).map_err(|e| e.raw_os_error().unwrap_or(1) as u32)
+        reply_file.write_all(text.as_bytes()).map_err(|e| e.raw_os_error().unwrap_or(1) as u32)
     })();
     if result.is_err() {
         for &h in &given {
@@ -474,9 +545,7 @@ fn serve(r: &HelperRequest) -> u32 {
             unsafe { DuplicateHandle(parent, h, null_mut::<c_void>(), null_mut(), 0, 0, DUPLICATE_CLOSE_SOURCE) };
         }
     }
-    // SAFETY: opened above.
-    unsafe { CloseHandle(parent) };
-    result.err().unwrap_or(0)
+    result
 }
 
 /// A player in disk mode, as an install opens it: the firmware area for writing, then the music volume.
@@ -484,7 +553,7 @@ pub struct WinDisk {
     bsd: String,
     model: Model,
     unmounted: bool,
-    check_usb: bool,
+    scratch: bool,
 }
 
 /// How long an install waits for the music volume to mount again after the write.
@@ -492,14 +561,15 @@ const MOUNT_WAIT: Duration = Duration::from_secs(20);
 
 impl WinDisk {
     pub fn new(bsd: &str, model: Model) -> WinDisk {
-        WinDisk { bsd: bsd.to_string(), model, unmounted: false, check_usb: true }
+        WinDisk { bsd: bsd.to_string(), model, unmounted: false, scratch: false }
     }
 
-    /// A disk that is not a USB iPod, such as a scratch virtual disk in a test. Never give it an iPod or any disk
-    /// that holds something to keep: nothing checks it before writing.
+    /// A scratch virtual disk standing in for an iPod in a test. Opening it refuses any disk that isn't a VHD under
+    /// 1 GB, so it can't reach a real one.
+    #[doc(hidden)]
     pub fn scratch(bsd: &str, model: Model) -> WinDisk {
         let mut disk = WinDisk::new(bsd, model);
-        disk.check_usb = false;
+        disk.scratch = true;
         disk
     }
 }
@@ -511,7 +581,13 @@ impl Disk for WinDisk {
 
     fn open_firmware(&mut self) -> Result<(Box<dyn BlockDevice>, Option<Vec<u8>>), String> {
         // The disk was named when the player arrived, and Windows may give its number to another disk since.
-        if self.check_usb && !identity(&self.bsd)?.is_some_and(|id| supported(&id, &self.model)) {
+        if self.scratch {
+            let n = number(&self.bsd)?;
+            let (bus, size) = (bus_type(n).unwrap_or(0), disk_size(n).unwrap_or(0));
+            if !pnp::is_scratch(bus, size) {
+                return Err(format!("{} is not a scratch virtual disk (bus type {bus}, {size} bytes)", self.bsd));
+            }
+        } else if !identity(&self.bsd)?.is_some_and(|id| supported(&id, &self.model)) {
             return Err(format!("{} is no longer the {}", self.bsd, self.model.name));
         }
         let (dev, sector0) = open_firmware(&self.bsd, &self.model, true)?;
@@ -543,5 +619,37 @@ impl Drop for WinDisk {
         if self.unmounted {
             let _ = mount_disk(&self.bsd);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The handover itself, into this process, on the scratch disk `RAINBOW_SCRATCH_DISK` names, which this process
+    /// can open as administrator. `serve` refuses that disk, which is not an iPod, before it gets here.
+    #[test]
+    fn hands_an_open_disk_and_its_handle_value_to_the_asking_process() {
+        let Ok(name) = std::env::var("RAINBOW_SCRATCH_DISK") else {
+            eprintln!("skipped: set RAINBOW_SCRATCH_DISK");
+            return;
+        };
+        let path = pnp::disk_path(pnp::disk_number(&name).unwrap());
+        assert!(!on_supported_ipod(&path));
+        let (mut reader, writer) = io::pipe().unwrap();
+        let req = HelperRequest { parent: std::process::id(), reply: writer.as_raw_handle() as usize, write: false, paths: vec![path] };
+        // SAFETY: plain values; closed below.
+        let me = unsafe { OpenProcess(PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION, 0, req.parent) };
+        assert!(is_this_program(me));
+        hand_over(me, &req).unwrap();
+        // SAFETY: opened above.
+        unsafe { CloseHandle(me) };
+        drop(writer);
+        let mut text = String::new();
+        reader.read_to_string(&mut text).unwrap();
+        let handle = pnp::handles_in(&text, 1).unwrap()[0];
+        // SAFETY: duplicated into this process for this test alone.
+        let disk = unsafe { File::from_raw_handle(handle as RawHandle) };
+        assert_eq!(disk::read_sector0(&disk).unwrap()[510..], [0x55, 0xaa]);
     }
 }
