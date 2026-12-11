@@ -184,7 +184,8 @@ pub fn handles_in(reply: &str, count: usize) -> Option<Vec<usize>> {
 
 /// Windows' error for a request the person declined in the User Account Control prompt.
 pub const ERROR_CANCELLED: u32 = 1223;
-/// Windows' error for an open refused without administrator rights.
+/// Windows' error for an open refused without administrator rights, or a lock refused while something else has
+/// the volume open.
 pub const ERROR_ACCESS_DENIED: u32 = 5;
 
 /// What the person is told when opening a disk failed with Windows error `code`, with Windows' own words for it.
@@ -195,6 +196,10 @@ pub fn refused(code: u32, write: bool, windows_says: &str) -> String {
         _ => format!("Windows couldn't open the iPod for {access}ing: {windows_says}"),
     }
 }
+
+/// What the person is told when the music volume can't be locked before a write.
+pub const VOLUME_IN_USE: &str =
+    "its music volume is in use. Close any File Explorer windows and programs that show the iPod's files, then try again";
 
 #[cfg(test)]
 mod tests {
