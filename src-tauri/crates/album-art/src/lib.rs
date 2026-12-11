@@ -32,6 +32,10 @@ use std::path::{Path, PathBuf};
 
 /// Where the file goes on the player's data volume.
 pub const COVERS_PATH: &str = "RainbOS/art/covers.bin";
+/// What the player's Update Album Art leaves in `RainbOS/art/` when a run stops part way: a whole copy of a
+/// covers.bin it made, which the extension copies over covers.bin at its next open, and the pictures of a run not
+/// yet merged. Both belong to an older covers.bin than the one the installer writes, so writing it deletes them.
+pub const PLAYER_LEFTOVERS: [&str; 2] = ["RainbOS/art/covers.new", "RainbOS/art/update.tmp"];
 /// The music database on the player's data volume.
 pub const DB_PATH: &str = "iPod_Control/iTunes/iTunesDB";
 const HEADER: usize = 32;
@@ -141,7 +145,8 @@ pub fn build(volume: &Path, progress: &mut dyn FnMut(usize, usize)) -> Result<(V
 
 /// Builds covers.bin and writes it to `volume`'s `RainbOS/art/`, through a temporary name and a rename, so the
 /// player never reads half a file. The temporary name is the real one with `.tmp` added, as for every file the
-/// installer writes under `RainbOS/`, so the next install deletes one left behind. `progress` is as for `build`.
+/// installer writes under `RainbOS/`, so the next install deletes one left behind. Then it deletes what a player's
+/// Update Album Art left behind. `progress` is as for `build`.
 pub fn write(volume: &Path, progress: &mut dyn FnMut(usize, usize)) -> Result<Summary, String> {
     let (bytes, summary) = build(volume, progress)?;
     let out = volume.join(COVERS_PATH);
@@ -150,5 +155,19 @@ pub fn write(volume: &Path, progress: &mut dyn FnMut(usize, usize)) -> Result<Su
     let tmp = dir.join("covers.bin.tmp");
     std::fs::write(&tmp, &bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &out).map_err(|e| format!("{}: {e}", out.display()))?;
+    remove_player_leftovers(volume)?;
     Ok(summary)
+}
+
+/// Deletes `PLAYER_LEFTOVERS` from `volume`. Call it once a new covers.bin is in place: before then, a covers.new
+/// is still the newest art there is.
+pub fn remove_player_leftovers(volume: &Path) -> Result<(), String> {
+    for rel in PLAYER_LEFTOVERS {
+        let path = volume.join(rel);
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{}: {e}", path.display())),
+            _ => {}
+        }
+    }
+    Ok(())
 }

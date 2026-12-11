@@ -206,7 +206,8 @@ pub fn run(
 /// Sets `RainbOS/ext` to the chosen extensions, copying only those added or updated, records the version and what the release offered, and makes the
 /// album art when Album Art is chosen. Each extension's saved settings, the `.set` files beside `ext`, are kept,
 /// so an extension added back finds them. Reports steps from `done` on, and returns what the album art came to.
-/// Album art that can't be made leaves an earlier `covers.bin` whole, since it is replaced only by a rename.
+/// Album art that can't be made leaves an earlier `covers.bin` whole, since it is replaced only by a rename. Once
+/// the new one is in place, what a player's Update Album Art left behind is deleted, since it is older.
 fn add_features(
     volume: &Path,
     req: &Request,
@@ -233,6 +234,7 @@ fn add_features(
     let mut albums = |read, of| progress(Progress { done: done + 1, count: Some((read, of)) });
     let made = album_art::build(volume, &mut albums).and_then(|(bytes, summary)| {
         volume::put(volume, album_art::COVERS_PATH, &bytes)?;
+        album_art::remove_player_leftovers(volume)?;
         Ok(Art::Made { with_art: summary.entries, without_art: summary.without_art })
     });
     progress(Progress::step(done + 2));

@@ -213,6 +213,10 @@ fn installs_the_core_and_exactly_the_chosen_extensions_with_a_backup_in_the_stor
     fs::create_dir_all(disk.volume.join("RainbOS/ext")).unwrap();
     fs::write(disk.volume.join("RainbOS/ext/up-next.rbx"), b"old").unwrap();
     fs::write(disk.volume.join("RainbOS/ext/long-names.rbx.tmp"), b"half").unwrap();
+    // What a player's Update Album Art left: a copy of its covers.bin and its pictures, both older than the new art.
+    fs::create_dir_all(disk.volume.join("RainbOS/art")).unwrap();
+    fs::write(disk.volume.join("RainbOS/art/covers.new"), b"RBA1 older").unwrap();
+    fs::write(disk.volume.join("RainbOS/art/update.tmp"), b"pictures").unwrap();
     fs::write(disk.volume.join("RainbOS/notes.txt"), b"the core's own file").unwrap();
 
     let chosen = ids(&["album-artists", "album-art"]);
