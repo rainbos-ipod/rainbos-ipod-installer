@@ -312,3 +312,17 @@ fn progress_counts_albums_read_from_none_to_all_one_at_a_time() {
     assert_eq!(seen, vec![(0, 2), (1, 2), (2, 2)]);
     assert_eq!((summary.entries, summary.without_art), (1, 1));
 }
+
+#[test]
+fn writing_covers_removes_what_a_players_update_left_behind() {
+    // A whole covers.new would replace the new covers.bin at the player's next open, and update.tmp holds pictures
+    // for an older file's entries.
+    let root = library("leftovers", &[Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: mp3_with(&[(3, solid(64, 0))]) }]);
+    std::fs::create_dir_all(root.join("RainbOS/art")).unwrap();
+    std::fs::write(root.join("RainbOS/art/covers.new"), b"RBA1 older").unwrap();
+    std::fs::write(root.join("RainbOS/art/update.tmp"), b"pictures").unwrap();
+    album_art::write(&root, &mut |_, _| {}).unwrap();
+    assert!(!root.join("RainbOS/art/covers.new").exists());
+    assert!(!root.join("RainbOS/art/update.tmp").exists());
+    assert_eq!(read_covers(&root).entries, vec![(OWLS_BIRDS, 0)]);
+}

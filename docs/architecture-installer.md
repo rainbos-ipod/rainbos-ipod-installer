@@ -366,7 +366,9 @@ artwork, so the installer reads the pictures embedded in the library's music fil
 `RainbOS\art\covers.bin` to the data volume, 48 x 48 pictures already in the screen's format, and the album-art
 extension only reads and blits them. The conversion is the `album-art` crate, run as `rainbow-installer covers`;
 the file follows the library only when the installer runs, so it is rewritten on every run with the extension
-selected. Reading the music files is most of its time, so the converter reports the albums it has read of how
+selected. Once the new file is in place the installer deletes `RainbOS/art/covers.new` and `RainbOS/art/update.tmp`,
+what the player's Update Album Art leaves when a run stops part way, since both are older than the new file and a
+whole `covers.new` would replace it at the player's next open (ticket 0154). Reading the music files is most of its time, so the converter reports the albums it has read of how
 many, and the app shows that count on the iPod and in the caption, as the command line prints it; the done step
 says how many albums got art and how many have no picture (ticket 0110). Added 2026-12-05 in
 ticket 0079, on the findings of
