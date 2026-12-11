@@ -75,7 +75,7 @@ fn read(volume: &Path) -> Result<(Vec<u8>, Vec<Track>), String> {
 /// such as macOS's `._` files.
 fn music_files(volume: &Path) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
-    let mut dirs = vec![PathBuf::from(MUSIC_DIR)];
+    let mut dirs = vec![MUSIC_DIR.to_string()];
     while let Some(rel) = dirs.pop() {
         let dir = volume.join(&rel);
         let entries = match fs::read_dir(&dir) {
@@ -91,9 +91,9 @@ fn music_files(volume: &Path) -> Result<Vec<String>, String> {
             }
             let kind = entry.file_type().map_err(|e| err(&entry.path(), e))?;
             if kind.is_dir() {
-                dirs.push(rel.join(&name));
+                dirs.push(format!("{rel}/{name}"));
             } else {
-                out.push(rel.join(&name).to_string_lossy().into_owned());
+                out.push(format!("{rel}/{name}"));
             }
         }
     }
@@ -120,7 +120,8 @@ pub fn check(volume: &Path) -> Result<Check, String> {
         }
         if let Some(rel) = relative(&t.path) {
             // FAT ignores case, so a file is listed whatever case the database spells it in.
-            listed.insert(rel.to_string_lossy().to_lowercase());
+            let parts: Vec<_> = rel.iter().map(|p| p.to_string_lossy()).collect();
+            listed.insert(parts.join("/").to_lowercase());
         }
         match real {
             None => check.missing.push(t.path.clone()),
