@@ -19,7 +19,8 @@ usage:
   rainbow-installer restore  <target> --backup <backup>
   rainbow-installer covers   --volume <volume>
 
-<target> is --disk <diskN>, a player in disk mode, or --file <area>, a file that holds one firmware area.
+<target> is --disk <disk>, a player in disk mode, or --file <area>, a file that holds one firmware area.
+<disk> is diskN on a Mac and PhysicalDriveN on Windows.
 <firmware> is Apple's firmware binary or the restore image (.ipsw) that holds it.
 A write needs the backup taken from the same player, and refuses one whose player has changed since.
 covers reads the pictures embedded in the music on <volume>, the player's mounted data volume or a folder that
@@ -46,7 +47,7 @@ fn parse_args() -> Result<Args, String> {
     while let Some(flag) = it.next() {
         let mut val = || it.next().ok_or_else(|| format!("{flag} needs a value"));
         match flag.as_str() {
-            "--disk" => a.disk = Some(val()?.trim_start_matches("/dev/").trim_start_matches('r').to_string()),
+            "--disk" => a.disk = Some(disk_arg(&val()?)),
             "--file" => a.file = Some(val()?.into()),
             "--stock" => a.stock = Some(val()?.into()),
             "--base" => a.base = Some(val()?.into()),
@@ -61,6 +62,16 @@ fn parse_args() -> Result<Args, String> {
         }
     }
     Ok(a)
+}
+
+/// A disk as the person gave it, as the platform names it: `/dev/rdisk4` is `disk4` on a Mac, and
+/// `\\.\PhysicalDrive2` or `2` is `PhysicalDrive2` on Windows.
+fn disk_arg(arg: &str) -> String {
+    if cfg!(windows) {
+        platform::pnp::disk_arg(arg)
+    } else {
+        arg.trim_start_matches("/dev/").trim_start_matches('r').to_string()
+    }
 }
 
 fn need<'a, T>(v: &'a Option<T>, flag: &str) -> Result<&'a T, String> {
@@ -124,6 +135,8 @@ fn open_disk(disk: &str, model: &Model, write: bool) -> Result<Target, String> {
     }
     #[cfg(target_os = "macos")]
     println!("asking macOS for {} access to /dev/r{disk}", if write { "write" } else { "read" });
+    #[cfg(windows)]
+    println!("asking Windows for {} access to \\\\.\\{disk}", if write { "write" } else { "read" });
     let (dev, sector0) = platform::open_firmware(disk, model, write)?;
     Ok(Target {
         dev: Some(dev),
@@ -270,6 +283,7 @@ fn run_covers(a: &Args) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    platform::serve_elevated();
     let model = Model::ipod_4g_mono();
     let result = parse_args().and_then(|a| match a.command.as_str() {
         "identify" => identify(&a, &model),
