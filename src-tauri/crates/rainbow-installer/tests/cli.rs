@@ -334,11 +334,22 @@ fn against_a_captured_area_builds_reproducibly_and_rehearses_a_write() {
     assert_eq!(std::fs::read(&area).unwrap(), captured);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 #[test]
 fn says_a_disk_cant_be_reached_on_this_system_yet() {
     let dir = tmp("unsupported");
     let r = cli(&dir, &["identify", "--disk", "sdb"]);
     assert!(!r.ok);
     assert!(r.out.contains("can't reach an iPod on"), "{}", r.out);
+}
+
+#[cfg(windows)]
+#[test]
+fn names_windows_disks_by_number() {
+    let dir = tmp("windows-disks");
+    let r = cli(&dir, &["identify", "--disk", r"\\.\PhysicalDrive99"]);
+    assert!(!r.ok);
+    assert!(r.out.contains("PhysicalDrive99 is not a USB disk"), "{}", r.out);
+    let r = cli(&dir, &["identify", "--disk", "sdb"]);
+    assert!(r.out.contains("name it as PhysicalDriveN"), "{}", r.out);
 }
