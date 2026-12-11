@@ -8,7 +8,8 @@ export type Words = {
   system: string;
   /** What "this …" calls the computer: "Mac" on a Mac, otherwise "computer". */
   computer: string;
-  /** Who asks before the iPod is read or written. */
+  /** Who asks before the iPod is read or written. Linux asks through udisks only when the person can't open the
+   * disk themselves, as they can when they are in the disk group. */
   asksPermission: string;
   /** Where Apple's software on an iPod is updated and restored. */
   appleApp: string;
@@ -41,7 +42,7 @@ const WORDS: Record<System, Words> = {
   linux: {
     system: "Linux",
     computer: "computer",
-    asksPermission: "Linux asks for your password first",
+    asksPermission: "Linux may ask for your password first",
     appleApp: "iTunes or Apple Devices on Windows",
     offersRestore: false,
     lastResort: "Apple's restore, in iTunes or Apple Devices on Windows, is the last resort. It erases your music.",

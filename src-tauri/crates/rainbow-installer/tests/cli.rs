@@ -334,7 +334,24 @@ fn against_a_captured_area_builds_reproducibly_and_rehearses_a_write() {
     assert_eq!(std::fs::read(&area).unwrap(), captured);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+#[test]
+fn takes_a_linux_disk_by_name_or_path_and_refuses_one_not_on_usb() {
+    let dir = tmp("not-usb");
+    for disk in ["sdz", "/dev/sdz"] {
+        let o = Command::new(env!("CARGO_BIN_EXE_rainbow-installer"))
+            .args(["identify", "--disk", disk])
+            .env("RAINBOW_INSTALLER_STATE", dir.join("state"))
+            .env("RAINBOW_INSTALLER_SYSFS", dir.join("no-sysfs"))
+            .output()
+            .unwrap();
+        assert!(!o.status.success());
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(err.contains("sdz is not a USB disk"), "{err}");
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 #[test]
 fn says_a_disk_cant_be_reached_on_this_system_yet() {
     let dir = tmp("unsupported");

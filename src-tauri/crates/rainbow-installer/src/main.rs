@@ -19,7 +19,8 @@ usage:
   rainbow-installer restore  <target> --backup <backup>
   rainbow-installer covers   --volume <volume>
 
-<target> is --disk <diskN>, a player in disk mode, or --file <area>, a file that holds one firmware area.
+<target> is --disk <disk>, a player in disk mode such as disk4 on a Mac or sdb on Linux, or --file <area>, a
+file that holds one firmware area.
 <firmware> is Apple's firmware binary or the restore image (.ipsw) that holds it.
 A write needs the backup taken from the same player, and refuses one whose player has changed since.
 covers reads the pictures embedded in the music on <volume>, the player's mounted data volume or a folder that
@@ -46,7 +47,7 @@ fn parse_args() -> Result<Args, String> {
     while let Some(flag) = it.next() {
         let mut val = || it.next().ok_or_else(|| format!("{flag} needs a value"));
         match flag.as_str() {
-            "--disk" => a.disk = Some(val()?.trim_start_matches("/dev/").trim_start_matches('r').to_string()),
+            "--disk" => a.disk = Some(disk_name(&val()?)),
             "--file" => a.file = Some(val()?.into()),
             "--stock" => a.stock = Some(val()?.into()),
             "--base" => a.base = Some(val()?.into()),
@@ -61,6 +62,17 @@ fn parse_args() -> Result<Args, String> {
         }
     }
     Ok(a)
+}
+
+/// The disk's name as the system's tools give it: `disk4` for the Mac's `/dev/rdisk4` or `/dev/disk4`, and `sdb`
+/// for Linux's `/dev/sdb`.
+fn disk_name(arg: &str) -> String {
+    let name = arg.strip_prefix("/dev/").unwrap_or(arg);
+    if cfg!(target_os = "macos") {
+        name.strip_prefix('r').unwrap_or(name).to_string()
+    } else {
+        name.to_string()
+    }
 }
 
 fn need<'a, T>(v: &'a Option<T>, flag: &str) -> Result<&'a T, String> {
@@ -289,6 +301,9 @@ fn main() -> ExitCode {
                     "If Finder is showing a dialog saying the iPod needs to be restored, dismiss it without \
                      restoring, then run this again. Restoring erases the disk."
                 );
+            }
+            if cfg!(target_os = "linux") && e.contains("Linux didn't") {
+                eprintln!("Run this again with sudo, or allow access when Linux asks for your password.");
             }
             ExitCode::FAILURE
         }
