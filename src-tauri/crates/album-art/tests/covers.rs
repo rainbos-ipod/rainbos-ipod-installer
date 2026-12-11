@@ -40,8 +40,14 @@ fn chunk(tag: &[u8; 4], header_len: usize, fields: &[(usize, u32)], children: &[
     c
 }
 
-/// An iTunesDB in the shape the 3.1.1 importer reads: mhbd, one track list, mhits with string mhods.
+/// An iTunesDB in the shape the 3.1.1 importer reads: mhbd, one track list, mhits with string mhods. Each track's
+/// database ID, at `+0x70`, is its place in the list from 1.
 fn itunesdb(tracks: &[Track]) -> Vec<u8> {
+    itunesdb_shaped(tracks, 0xf4, &[])
+}
+
+/// As `itunesdb`, with mhit headers `mhit_len` long, and the artwork IDs at `+0x160` when they reach it.
+fn itunesdb_shaped(tracks: &[Track], mhit_len: usize, artwork_ids: &[u32]) -> Vec<u8> {
     let mut mhits = Vec::new();
     for (i, t) in tracks.iter().enumerate() {
         let mut mhods = string_mhod(1, &format!("Song {i}"));
@@ -51,7 +57,11 @@ fn itunesdb(tracks: &[Track]) -> Vec<u8> {
         mhods.extend(string_mhod(4, t.artist));
         mhods.extend(string_mhod(2, &format!(":iPod_Control:Music:F00:{}", t.file)));
         let n = if t.album.is_empty() { 3 } else { 4 };
-        mhits.extend(chunk(b"mhit", 0xf4, &[(0x0c, n), (0x10, 100 + i as u32)], &mhods, true));
+        let mut fields = vec![(0x0c, n), (0x10, 100 + i as u32), (0x70, i as u32 + 1)];
+        if let Some(&id) = artwork_ids.get(i) {
+            fields.push((0x160, id));
+        }
+        mhits.extend(chunk(b"mhit", mhit_len, &fields, &mhods, true));
     }
     let mhlt = chunk(b"mhlt", 0x5c, &[(8, tracks.len() as u32)], &mhits, false);
     let mhsd = chunk(b"mhsd", 0x60, &[(0x0c, 1)], &mhlt, true);
@@ -59,11 +69,15 @@ fn itunesdb(tracks: &[Track]) -> Vec<u8> {
 }
 
 fn library(name: &str, tracks: &[Track]) -> PathBuf {
+    library_with_db(name, tracks, itunesdb(tracks))
+}
+
+fn library_with_db(name: &str, tracks: &[Track], db: Vec<u8>) -> PathBuf {
     let root = std::env::temp_dir().join(format!("album-art-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("iPod_Control/iTunes")).unwrap();
     std::fs::create_dir_all(root.join("iPod_Control/Music/F00")).unwrap();
-    std::fs::write(root.join("iPod_Control/iTunes/iTunesDB"), itunesdb(tracks)).unwrap();
+    std::fs::write(root.join("iPod_Control/iTunes/iTunesDB"), db).unwrap();
     for t in tracks {
         std::fs::write(root.join("iPod_Control/Music/F00").join(t.file), &t.bytes).unwrap();
     }
@@ -180,6 +194,49 @@ fn jpeg(img: &RgbImage) -> Vec<u8> {
 
 fn solid(side: u32, grey: u8) -> Vec<u8> {
     png(&GrayImage::from_pixel(side, side, Luma([grey])))
+}
+
+// ---- iOpenPod's thumbnails ------------------------------------------------------------------------------------------
+
+/// A 320 x 320 RGB565 little-endian thumbnail, each pixel from `px(x, y)`.
+fn thumbnail(px: impl Fn(u32, u32) -> u16) -> Vec<u8> {
+    (0..320).flat_map(|y| (0..320).map(move |x| (x, y))).flat_map(|(x, y)| px(x, y).to_le_bytes()).collect()
+}
+
+/// An ArtworkDB string mhod, type 3, holding `name` in UTF-16LE.
+fn name_mhod(name: &str) -> Vec<u8> {
+    let units: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut body = (units.len() as u32).to_le_bytes().to_vec();
+    body.extend_from_slice(&[2, 0, 0, 0, 0, 0, 0, 0]);
+    body.extend_from_slice(&units);
+    chunk(b"mhod", 0x18, &[(0x0c, 3)], &body, true)
+}
+
+/// Writes iPod_Control/Artwork/ArtworkDB and F1060_1.ithmb as iOpenPod writes them for a player without native
+/// artwork: one mhii for each `(image ID, the track's database ID or 0, thumbnail)`, whose type 2 mhod holds an mhni
+/// naming the file and the thumbnail's offset in it, then the album list and the file list.
+fn artworkdb(root: &Path, images: &[(u32, u64, Vec<u8>)]) {
+    let mut ithmb = Vec::new();
+    let mut mhiis = Vec::new();
+    for (id, track, px) in images {
+        let mhni = chunk(b"mhni", 0x4c, &[(0x0c, 1), (0x10, 1060), (0x14, ithmb.len() as u32), (0x18, px.len() as u32),
+            (0x20, 320 | 320 << 16), (0x28, px.len() as u32)], &name_mhod(":F1060_1.ithmb"), true);
+        let container = chunk(b"mhod", 0x18, &[(0x0c, 2)], &mhni, true);
+        let mut mhii = chunk(b"mhii", 0x98, &[(0x0c, 1), (0x10, *id), (0x30, 750000)], &container, true);
+        mhii[0x14..0x1c].copy_from_slice(&track.to_le_bytes());
+        mhiis.extend(mhii);
+        ithmb.extend_from_slice(px);
+    }
+    let mhli = chunk(b"mhli", 0x5c, &[(8, images.len() as u32)], &mhiis, false);
+    let images_ds = chunk(b"mhsd", 0x60, &[(0x0c, 1)], &mhli, true);
+    let albums_ds = chunk(b"mhsd", 0x60, &[(0x0c, 2)], &chunk(b"mhla", 0x5c, &[], &[], false), true);
+    let mhif = chunk(b"mhif", 0x7c, &[(0x10, 1060), (0x14, 204800)], &[], true);
+    let files_ds = chunk(b"mhsd", 0x60, &[(0x0c, 3)], &chunk(b"mhlf", 0x5c, &[(8, 1)], &mhif, false), true);
+    let mhfd = chunk(b"mhfd", 0x84, &[(0x10, 2), (0x14, 3), (0x1c, 100 + images.len() as u32)],
+        &[images_ds, albums_ds, files_ds].concat(), true);
+    std::fs::create_dir_all(root.join("iPod_Control/Artwork")).unwrap();
+    std::fs::write(root.join("iPod_Control/Artwork/ArtworkDB"), mhfd).unwrap();
+    std::fs::write(root.join("iPod_Control/Artwork/F1060_1.ithmb"), ithmb).unwrap();
 }
 
 // ---- Reading covers.bin, by the layout in rainbos-4g's docs/research/album-art-on-the-4g-mono.md ---------------
@@ -450,4 +507,55 @@ fn each_picture_in_a_file_is_tried_front_cover_first_until_one_decodes() {
     expected.sort();
     assert_eq!(c.entries, expected);
     assert_eq!(c.pictures, vec![vec![0xff; 576]]);
+}
+
+#[test]
+fn iopenpod_thumbnails_give_an_album_its_picture_ahead_of_embedded_covers() {
+    let (black, white) = (thumbnail(|_, _| 0), thumbnail(|_, _| 0xffff));
+    let root = library("thumbnails", &[
+        // 1, 2: an album whose files have no cover; only its second song has a thumbnail.
+        Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: AUDIO.to_vec() },
+        Track { album: "Owls", artist: "Birds", file: "B.mp3", bytes: AUDIO.to_vec() },
+        // 3: a cover edited in iOpenPod: the file keeps the old white one, the thumbnail holds the new black one.
+        Track { album: "Night", artist: "Birds", file: "C.mp3", bytes: mp3_with(&[(3, solid(64, 255))]) },
+        // 4: an Apple-synced song, with no thumbnail, keeps its embedded cover.
+        Track { album: "Owls", artist: "Moths", file: "D.mp3", bytes: mp3_with(&[(3, solid(64, 255))]) },
+        // 5: pure blue, which reads as a light green if the bytes are taken big-endian.
+        Track { album: "Bare", artist: "Moths", file: "E.mp3", bytes: AUDIO.to_vec() },
+    ]);
+    artworkdb(&root, &[(100, 2, black.clone()), (101, 3, black), (102, 5, thumbnail(|_, _| 0x001f)), (103, 0, white)]);
+    let summary = album_art::write(&root, &mut |_, _| {}).unwrap();
+    assert!(summary.problems.is_empty(), "{:?}", summary.problems);
+    let c = read_covers(&root);
+    let picture = |k| c.pictures[c.entries.iter().find(|e| e.0 == k).unwrap().1 as usize].clone();
+    assert_eq!(c.entries.len(), 4);
+    assert_eq!(picture(OWLS_BIRDS), vec![0xff; 576]);
+    assert_eq!(picture(NIGHT_BIRDS), vec![0xff; 576]);
+    assert_eq!(picture(OWLS_MOTHS), vec![0; 576]);
+    let blue: Vec<u8> = levels(&picture(BARE_MOTHS)).into_iter().flatten().collect();
+    // Luminance 0.07: black with about one pixel in five dark grey.
+    assert!(blue.iter().all(|&l| l >= 2) && blue.iter().filter(|&&l| l == 3).count() > 1600, "blue is nearly black");
+}
+
+#[test]
+fn a_thumbnail_keeps_its_rows_and_is_found_by_the_tracks_artwork_id_when_the_mhit_has_one() {
+    // Left half black, right half white. The mhii names no track; the mhit's +0x160 names the image.
+    let tracks = [Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: AUDIO.to_vec() }];
+    let root = library_with_db("direct", &tracks, itunesdb_shaped(&tracks, 0x184, &[107]));
+    artworkdb(&root, &[(106, 1, thumbnail(|_, _| 0xffff)), (107, 0, thumbnail(|x, _| if x < 160 { 0 } else { 0xffff }))]);
+    album_art::write(&root, &mut |_, _| {}).unwrap();
+    let px = levels(&read_covers(&root).pictures[0]);
+    assert!(px.iter().all(|r| r[..20].iter().all(|&l| l == 3) && r[28..].iter().all(|&l| l == 0)));
+}
+
+#[test]
+fn a_thumbnail_that_cannot_be_read_falls_back_to_the_embedded_cover_and_is_reported() {
+    let root = library("thumb-gone", &[
+        Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: mp3_with(&[(3, solid(64, 0))]) },
+    ]);
+    artworkdb(&root, &[(100, 1, thumbnail(|_, _| 0xffff))]);
+    std::fs::write(root.join("iPod_Control/Artwork/F1060_1.ithmb"), b"cut").unwrap();
+    let summary = album_art::write(&root, &mut |_, _| {}).unwrap();
+    assert_eq!(summary.problems.len(), 1, "{:?}", summary.problems);
+    assert_eq!(read_covers(&root).pictures, vec![vec![0xff; 576]]);
 }
