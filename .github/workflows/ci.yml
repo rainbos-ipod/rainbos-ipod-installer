@@ -86,3 +86,17 @@ jobs:
       - name: Rust tests
         working-directory: src-tauri
         run: cargo test --workspace --no-fail-fast
+
+      # Linux's disk tests: loop devices standing in for an iPod, opened, unmounted and mounted through udisks as
+      # root, and refused to an ordinary user. The runner has passwordless sudo, and no real disk is touched.
+      - name: Linux loop-device tests
+        if: runner.os == 'Linux'
+        working-directory: src-tauri
+        run: |
+          sudo apt-get install -y udisks2 dosfstools
+          sudo systemctl start udisks2
+          bin=$(cargo test -p rainbow-installer --test linux_loop --no-run --message-format=json | jq -r 'select(.executable != null) | .executable')
+          # The user who declines runs the command line from the build folder.
+          chmod o+x "$HOME"
+          trap 'sudo chown -R "$(id -u):$(id -g)" target' EXIT
+          sudo RAINBOW_LOOP_TESTS=1 "$bin"
