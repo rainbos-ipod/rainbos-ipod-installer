@@ -1,7 +1,8 @@
 # The app's release. Pushing an app tag, vX.Y.Z matching the version in src-tauri/Cargo.toml, runs the checks,
-# builds the universal Mac app (unsigned, ad-hoc signed so Apple silicon runs it) and attaches its .dmg and zipped
-# .app to a draft GitHub Release, with the notes from .github/release-notes.md. Run it by hand to build without
-# releasing; the files are then the run's artifact. It needs no Apple firmware and no secrets beyond GITHUB_TOKEN.
+# builds the universal Mac app (unsigned, ad-hoc signed so Apple silicon runs it), the x86_64 Linux AppImage and .deb,
+# and the unsigned x86_64 Windows .msi, and attaches them all to a draft GitHub Release, with the notes from
+# .github/release-notes.md. Run it by hand to build without releasing; the files are then the run's artifacts. It
+# needs no Apple firmware and no secrets beyond GITHUB_TOKEN.
 name: Release
 
 on:
@@ -21,8 +22,6 @@ jobs:
     name: Mac app
     runs-on: macos-15
     timeout-minutes: 60
-    permissions:
-      contents: write
     env:
       CARGO_BUILD_JOBS: '4'
       TARGET: universal-apple-darwin
@@ -62,8 +61,113 @@ jobs:
           path: build/mac/
           if-no-files-found: error
 
+  linux:
+    name: Linux app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: '4'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Tauri's system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          cache: npm
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install front-end dependencies
+        run: npm ci
+
+      - name: Build
+        run: scripts/build-linux.sh
+
+      - name: Keep the build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-app
+          path: build/linux/
+          if-no-files-found: error
+
+  windows:
+    name: Windows app
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: '4'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          cache: npm
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install front-end dependencies
+        run: npm ci
+
+      - name: Build
+        run: scripts/build-windows.sh
+
+      - name: Keep the build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-app
+          path: build/windows/
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    if: github.event_name == 'push'
+    needs: [mac, linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the builds
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: build/release
+          merge-multiple: true
+
       - name: Attach to a draft release
-        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -71,10 +175,10 @@ jobs:
           version="$(node scripts/release.mjs version)"
           node scripts/release.mjs notes > "$RUNNER_TEMP/notes.md"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$TAG" build/mac/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$TAG" build/release/* --repo "$GITHUB_REPOSITORY" --clobber
           else
             prerelease=()
             if [[ "$TAG" == *-* ]]; then prerelease=(--prerelease); fi
-            gh release create "$TAG" build/mac/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft "${prerelease[@]}" \
+            gh release create "$TAG" build/release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft "${prerelease[@]}" \
               --title "RainbOS iPod Installer $version" --notes-file "$RUNNER_TEMP/notes.md"
           fi
