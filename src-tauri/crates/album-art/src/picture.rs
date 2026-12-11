@@ -9,7 +9,21 @@ pub const ROWBYTES: usize = 12;
 pub const BYTES: usize = ROWBYTES * SIDE as usize;
 
 pub fn convert(file: &[u8]) -> Result<Vec<u8>, String> {
+    if file.starts_with(&[0xff, 0xd8]) && !jpeg_ends(file) {
+        return Err("the JPEG is cut off before its end".into());
+    }
     let img = image::load_from_memory(file).map_err(|e| e.to_string())?;
+    // Transparent areas show the white they are drawn on.
+    let img = if img.color().has_alpha() {
+        let mut rgb = image::RgbImage::new(img.width(), img.height());
+        for (out, p) in rgb.pixels_mut().zip(img.to_rgba8().pixels()) {
+            let a = p[3] as u32;
+            *out = image::Rgb(std::array::from_fn(|c| ((p[c] as u32 * a + 255 * (255 - a) + 127) / 255) as u8));
+        }
+        image::DynamicImage::ImageRgb8(rgb)
+    } else {
+        img
+    };
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 {
         return Err("the picture is empty".into());
@@ -39,4 +53,30 @@ pub fn convert(file: &[u8]) -> Result<Vec<u8>, String> {
         }
     }
     Ok(out)
+}
+
+/// Whether a JPEG's segments and scans run whole to its end of image marker. The decoder fills a picture cut off
+/// part way with grey and reports nothing, so a cut-off one is found here.
+fn jpeg_ends(b: &[u8]) -> bool {
+    let mut i = 2;
+    loop {
+        match (b.get(i), b.get(i + 1)) {
+            (Some(0xff), Some(0xd9)) => return true,
+            (Some(0xff), Some(0xff)) => i += 1,
+            (Some(0xff), Some(0x01 | 0xd0..=0xd7)) => i += 2,
+            (Some(0xff), Some(&marker)) => {
+                let Some(len) = b.get(i + 2..i + 4).map(|l| u16::from_be_bytes([l[0], l[1]]) as usize) else {
+                    return false;
+                };
+                i += 2 + len;
+                if marker == 0xda {
+                    // Entropy-coded data runs to the next marker that is not a stuffed zero or a restart.
+                    while i + 1 < b.len() && !(b[i] == 0xff && b[i + 1] != 0 && !(0xd0..=0xd7).contains(&b[i + 1])) {
+                        i += 1;
+                    }
+                }
+            }
+            _ => return false,
+        }
+    }
 }

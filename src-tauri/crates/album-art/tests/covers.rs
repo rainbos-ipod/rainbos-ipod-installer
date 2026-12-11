@@ -98,6 +98,33 @@ fn mp3_with(pictures: &[(u8, Vec<u8>)]) -> Vec<u8> {
     f
 }
 
+/// An MP3 with an ID3v2.4 tag holding a title frame and then one front cover APIC frame, with a description long
+/// enough that the frame's size reads differently as a syncsafe and as a plain integer. iTunes writes the plain one.
+fn mp3_v24(picture: &[u8], plain_sizes: bool, apic_first: bool) -> Vec<u8> {
+    let frame = |id: &[u8; 4], body: &[u8]| {
+        let mut f = id.to_vec();
+        f.extend_from_slice(&if plain_sizes { (body.len() as u32).to_be_bytes() } else { syncsafe(body.len()) });
+        f.extend_from_slice(&[0, 0]);
+        f.extend_from_slice(body);
+        f
+    };
+    let mut apic = vec![0u8];
+    apic.extend_from_slice(b"image/png\0\x03");
+    apic.extend_from_slice(&[b'd'; 200]);
+    apic.push(0);
+    apic.extend_from_slice(picture);
+    let title = frame(b"TIT2", b"\0A song title long enough that its size passes one hundred and twenty-seven bytes, \
+        as a long title does when iTunes writes it in plain sizes and a syncsafe reader steps somewhere else");
+    let apic = frame(b"APIC", &apic);
+    let frames = if apic_first { [apic, title].concat() } else { [title, apic].concat() };
+    let mut f = b"ID3\x04\x00\x00".to_vec();
+    f.extend_from_slice(&syncsafe(frames.len() + 64));
+    f.extend_from_slice(&frames);
+    f.extend_from_slice(&[0; 64]);
+    f.extend_from_slice(&AUDIO);
+    f
+}
+
 fn atom(tag: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let mut a = ((8 + body.len()) as u32).to_be_bytes().to_vec();
     a.extend_from_slice(tag);
@@ -325,4 +352,57 @@ fn writing_covers_removes_what_a_players_update_left_behind() {
     assert!(!root.join("RainbOS/art/covers.new").exists());
     assert!(!root.join("RainbOS/art/update.tmp").exists());
     assert_eq!(read_covers(&root).entries, vec![(OWLS_BIRDS, 0)]);
+}
+
+#[test]
+fn id3v24_frames_are_read_with_syncsafe_sizes_and_with_the_plain_sizes_itunes_writes() {
+    let black = solid(64, 0);
+    let root = library("v24", &[
+        Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: mp3_v24(&black, false, false) },
+        Track { album: "Night", artist: "Birds", file: "B.mp3", bytes: mp3_v24(&black, true, false) },
+        Track { album: "Owls", artist: "Moths", file: "C.mp3", bytes: mp3_v24(&black, true, true) },
+    ]);
+    let summary = album_art::write(&root, &mut |_, _| {}).unwrap();
+    assert!(summary.problems.is_empty(), "{:?}", summary.problems);
+    let c = read_covers(&root);
+    let mut expected = vec![(OWLS_BIRDS, 0), (NIGHT_BIRDS, 0), (OWLS_MOTHS, 0)];
+    expected.sort();
+    assert_eq!(c.entries, expected);
+    assert_eq!(c.pictures, vec![vec![0xff; 576]]);
+}
+
+#[test]
+fn a_jpeg_cut_off_before_its_end_is_a_broken_picture_not_art() {
+    let mut img = RgbImage::new(300, 300);
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        *p = Rgb([(x * 255 / 299) as u8, (y * 255 / 299) as u8, 128]);
+    }
+    let whole = jpeg(&img);
+    let root = library("cut", &[
+        Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: mp3_with(&[(3, whole[..whole.len() / 2].to_vec())]) },
+        Track { album: "Night", artist: "Birds", file: "B.mp3", bytes: mp3_with(&[(3, whole.clone())]) },
+    ]);
+    let summary = album_art::write(&root, &mut |_, _| {}).unwrap();
+    assert_eq!(summary.problems.len(), 1, "{:?}", summary.problems);
+    assert!(summary.problems[0].0.ends_with("A.mp3"));
+    let mut expected = vec![(NIGHT_BIRDS, 0), (OWLS_BIRDS, NO_ART)];
+    expected.sort();
+    assert_eq!(read_covers(&root).entries, expected);
+}
+
+#[test]
+fn transparent_areas_of_a_png_come_out_white() {
+    // Black everywhere, with the right half fully transparent: it shows as the white it is drawn on.
+    let img = image::RgbaImage::from_fn(96, 96, |x, _| image::Rgba([0, 0, 0, if x < 48 { 255 } else { 0 }]));
+    let mut bytes = Cursor::new(Vec::new());
+    img.write_to(&mut bytes, ImageFormat::Png).unwrap();
+    let root = library("alpha", &[Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: mp3_with(&[(3, bytes.into_inner())]) }]);
+    album_art::write(&root, &mut |_, _| {}).unwrap();
+    let px = levels(&read_covers(&root).pictures[0]);
+    let (left, right): (Vec<u8>, Vec<u8>) = (
+        px.iter().flat_map(|r| r[..20].to_vec()).collect(),
+        px.iter().flat_map(|r| r[28..].to_vec()).collect(),
+    );
+    assert!(left.iter().all(|&l| l == 3), "the opaque half is black");
+    assert!(right.iter().all(|&l| l == 0), "the transparent half is white");
 }
