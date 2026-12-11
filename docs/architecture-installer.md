@@ -131,6 +131,13 @@ person may, as root or in the `disk` group, and otherwise through udisks' `OpenD
 back an open descriptor, so nothing runs as root. Unmounting and mounting the music volume around a write also go
 through udisks.
 
+On Windows, `\\.\PhysicalDriveN` opens only with administrator rights, and the installer runs without them. When
+an open is refused, the installer starts a copy of itself through User Account Control with the paths to open;
+the copy opens them as administrator, duplicates the handles into the installer with `DuplicateHandle`, writes
+their values to a reply file, and exits. That is one prompt per open, as `authopen` is on the Mac, and declining it
+leaves nothing open. Before a write the music volume is opened the same way, locked with `FSCTL_LOCK_VOLUME` and
+dismounted with `FSCTL_DISMOUNT_VOLUME`, and unlocked afterwards, so Windows mounts it again.
+
 ## Inputs
 
 The person running the installer supplies the firmware for the supported build, and the installer checks its

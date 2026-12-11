@@ -60,12 +60,20 @@ pub struct DiskLayout {
 
 const FAT32: [u8; 2] = [0x0b, 0x0c];
 
+/// Why a disk with an Apple partition map is refused. Apple's restore on Windows formats an iPod for Windows, and
+/// on a Mac it formats it for a Mac again.
+const MAC_FORMATTED: &str = if cfg!(windows) {
+    "it is formatted for a Mac; restore it in iTunes or Apple Devices on this computer to format it for Windows"
+} else {
+    "it is formatted for a Mac; restore it formatted for Windows"
+};
+
 /// Reads the partition table in sector 0: the firmware area must be in the model's MBR entry, and the FAT32 music
 /// volume is found wherever it starts, as long as it lies after the firmware area.
 pub fn disk_layout(sector0: &[u8], model: &Model) -> Result<DiskLayout, Refusal> {
     let Some(parts) = mbr_partitions(sector0) else {
         if sector0.starts_with(b"ER") {
-            return Err(layout("it is formatted for a Mac; restore it formatted for Windows"));
+            return Err(layout(MAC_FORMATTED));
         }
         return Err(layout("its disk has no partition table"));
     };

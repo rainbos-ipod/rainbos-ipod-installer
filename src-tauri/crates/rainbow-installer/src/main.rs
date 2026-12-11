@@ -19,8 +19,8 @@ usage:
   rainbow-installer restore  <target> --backup <backup>
   rainbow-installer covers   --volume <volume>
 
-<target> is --disk <disk>, a player in disk mode such as disk4 on a Mac or sdb on Linux, or --file <area>, a
-file that holds one firmware area.
+<target> is --disk <disk>, a player in disk mode such as disk4 on a Mac, sdb on Linux or PhysicalDrive2 on
+Windows, or --file <area>, a file that holds one firmware area.
 <firmware> is Apple's firmware binary or the restore image (.ipsw) that holds it.
 A write needs the backup taken from the same player, and refuses one whose player has changed since.
 covers reads the pictures embedded in the music on <volume>, the player's mounted data volume or a folder that
@@ -64,9 +64,12 @@ fn parse_args() -> Result<Args, String> {
     Ok(a)
 }
 
-/// The disk's name as the system's tools give it: `disk4` for the Mac's `/dev/rdisk4` or `/dev/disk4`, and `sdb`
-/// for Linux's `/dev/sdb`.
+/// The disk's name as the system's tools give it: `disk4` for the Mac's `/dev/rdisk4` or `/dev/disk4`, `sdb` for
+/// Linux's `/dev/sdb`, and `PhysicalDrive2` for Windows' `\\.\PhysicalDrive2` or `2`.
 fn disk_name(arg: &str) -> String {
+    if cfg!(windows) {
+        return platform::pnp::disk_arg(arg);
+    }
     let name = arg.strip_prefix("/dev/").unwrap_or(arg);
     if cfg!(target_os = "macos") {
         name.strip_prefix('r').unwrap_or(name).to_string()
@@ -136,6 +139,8 @@ fn open_disk(disk: &str, model: &Model, write: bool) -> Result<Target, String> {
     }
     #[cfg(target_os = "macos")]
     println!("asking macOS for {} access to /dev/r{disk}", if write { "write" } else { "read" });
+    #[cfg(windows)]
+    println!("asking Windows for {} access to \\\\.\\{disk}", if write { "write" } else { "read" });
     let (dev, sector0) = platform::open_firmware(disk, model, write)?;
     Ok(Target {
         dev: Some(dev),
@@ -282,6 +287,7 @@ fn run_covers(a: &Args) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    platform::serve_elevated();
     let model = Model::ipod_4g_mono();
     let result = parse_args().and_then(|a| match a.command.as_str() {
         "identify" => identify(&a, &model),

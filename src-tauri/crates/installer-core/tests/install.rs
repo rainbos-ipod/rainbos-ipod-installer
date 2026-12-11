@@ -125,7 +125,7 @@ impl Disk for FakeDisk {
         let file = fs::OpenOptions::new().read(true).write(true).open(&self.area).unwrap();
         let dev = FileDevice::whole(file).unwrap();
         Ok(match self.pulled_after {
-            Some(writes) => (Box::new(Pulled { dev, writes }), None),
+            Some(writes) => (Box::new(Pulled { dev: Box::new(dev), writes }), None),
             None => (Box::new(dev), None),
         })
     }
@@ -137,7 +137,7 @@ impl Disk for FakeDisk {
 
 /// A firmware area whose cable is pulled after `writes` writes: every write after that fails.
 struct Pulled {
-    dev: FileDevice,
+    dev: Box<dyn BlockDevice>,
     writes: usize,
 }
 
@@ -715,4 +715,142 @@ fn copies_over_a_file_with_no_version_and_keeps_a_newer_one_unless_asked() {
     assert_eq!(container_version(&fs::read(ext.join("album-art.rbx")).unwrap()), v(1, 2));
     assert_eq!(volume::set_extensions(&volume, &wanted, &ids(&["album-art"])).unwrap(), ["album-art"]);
     assert!(volume::versions(&volume).unwrap().values().all(|&x| x == v(1, 0)));
+}
+
+/// A real disk whose cable is pulled after `writes` writes to its firmware area.
+#[cfg(windows)]
+struct Cut {
+    disk: platform::HostDisk,
+    writes: usize,
+}
+
+#[cfg(windows)]
+impl Disk for Cut {
+    fn name(&self) -> String {
+        self.disk.name()
+    }
+    fn open_firmware(&mut self) -> Result<(Box<dyn BlockDevice>, Option<Vec<u8>>), String> {
+        let (dev, sector0) = self.disk.open_firmware()?;
+        Ok((Box::new(Pulled { dev, writes: self.writes }), sector0))
+    }
+    fn volume(&mut self) -> Result<PathBuf, String> {
+        self.disk.volume()
+    }
+}
+
+/// Lays a scratch disk out as an iPod's: `area` as the firmware area at LBA 63 in MBR entry 0, and the FAT32
+/// volume, which must start after it, moved to entry 1. Refuses a disk of 1 GB or more, which is no scratch disk.
+#[cfg(windows)]
+fn lay_out_as_ipod(number: u32, size: u64, area: &[u8]) {
+    assert!(size > 0 && size < 1 << 30, "PhysicalDrive{number} is {size} bytes, too big for a scratch disk");
+    let disk = fs::OpenOptions::new().read(true).write(true).open(platform::pnp::disk_path(number)).unwrap();
+    let mut sector0 = injector::disk::read_sector0(&disk).unwrap();
+    let parts = injector::disk::mbr_partitions(&sector0).expect("the scratch disk has a master boot record");
+    let fat = *parts.iter().find(|p| [0x0b, 0x0c].contains(&p.kind)).expect("the scratch disk has a FAT32 volume");
+    let sectors = (area.len() / injector::SECTOR) as u32;
+    assert!(fat.start_lba >= 63 + sectors, "the scratch volume starts at LBA {}, inside the firmware area", fat.start_lba);
+    for n in 0..4 {
+        let (kind, start, len) = match n {
+            0 => (0, 63, sectors),
+            1 => (fat.kind, fat.start_lba, fat.sectors),
+            _ => (0, 0, 0),
+        };
+        let e = 0x1be + n * 16;
+        sector0[e..e + 16].fill(0);
+        sector0[e + 4] = kind;
+        sector0[e + 8..e + 12].copy_from_slice(&start.to_le_bytes());
+        sector0[e + 12..e + 16].copy_from_slice(&len.to_le_bytes());
+    }
+    injector::write_all_at(&disk, &sector0, 0).unwrap();
+    injector::write_all_at(&disk, area, 63 * injector::SECTOR as u64).unwrap();
+    disk.sync_all().unwrap();
+}
+
+#[cfg(windows)]
+fn firmware_area_of(bsd: &str) -> Vec<u8> {
+    let (mut dev, _) = platform::open_firmware(bsd, &model(), false).unwrap();
+    injector::read_area(&mut dev as &mut dyn BlockDevice).unwrap()
+}
+
+/// What the watcher, an install, an update, a recovery and a restore do on a scratch virtual disk laid out as an
+/// iPod's, when `RAINBOW_SCRATCH_DISK` names it, such as `PhysicalDrive2`. CI makes one with `diskpart`: a FAT32
+/// volume with a drive letter, starting 1 MiB in. Never point it at an iPod or any disk that holds something.
+#[cfg(windows)]
+#[test]
+fn installs_updates_recovers_and_restores_on_a_scratch_windows_disk() {
+    use installer_core::recognise;
+    use installer_core::usb::Identity;
+    use installer_core::watch::{Computer, UsbDisk};
+    let Ok(name) = std::env::var("RAINBOW_SCRATCH_DISK") else {
+        eprintln!("skipped: set RAINBOW_SCRATCH_DISK");
+        return;
+    };
+    let number = platform::pnp::disk_number(&name).expect("RAINBOW_SCRATCH_DISK names a disk");
+    let bsd = platform::pnp::disk_name(number);
+    let usb = UsbDisk { bsd: bsd.clone(), usb: Identity { vendor: 0x05ac, product: 0x1203, name: "iPod".into() }, serial: None };
+    let stock = synthetic::stock();
+    let size = platform::Host.describe(&usb).size;
+    lay_out_as_ipod(number, size, &stock);
+
+    // What the watcher reads: a disk that isn't on USB, its volume, and an iPod's layout.
+    assert_eq!(platform::identity(&bsd), Ok(None));
+    assert!(platform::Host.ipods().unwrap().iter().all(|d| d.bsd != bsd));
+    let volume = platform::mount_point(&bsd).expect("the scratch volume is mounted");
+    let mut whole = platform::Host.open(&usb, size).unwrap();
+    let mut sector0 = vec![0u8; injector::SECTOR];
+    whole.read_at(0, &mut sector0).unwrap();
+    drop(whole);
+    let layout = recognise::disk_layout(&sector0, &model()).unwrap();
+    assert_eq!((layout.firmware.start_lba, layout.data_index), (63, 1));
+    assert_eq!(firmware_area_of(&bsd), stock);
+
+    let dir = folder("windows-disk");
+    let state = dir.join("state");
+    let _ = fs::remove_dir_all(volume.join("RainbOS"));
+    let first = release(&dir, 0x1000, "c0ffee00");
+    let artists = ids(&["album-artists"]);
+
+    // An install writes the firmware area with the volume dismounted, then adds the features once it is back.
+    let mut disk = platform::HostDisk::scratch(&bsd, model());
+    let done = install::run(&mut disk, &model(), &state, &request(&first, &stock, &artists, false), &mut |_| {}).unwrap();
+    drop(disk);
+    let installed = firmware_area_of(&bsd);
+    let osos = parse(&installed).unwrap().find("osos").unwrap().data();
+    assert_eq!(&installed[osos][0x1000..], [0xc0, 0xff, 0xee, 0x00]);
+    assert_eq!(fs::read(done.backup.unwrap()).unwrap(), stock);
+    assert_eq!(platform::mount_point(&bsd), Some(volume.clone()));
+    assert_eq!(volume::extensions(&volume).unwrap(), artists);
+
+    // An update that changes only the features leaves the firmware area alone.
+    let both = ids(&["album-artists", "album-art"]);
+    let on_player = osos_sha(&installed);
+    let req = Request { osos_on_player: Some(&on_player), ..request(&first, &stock, &both, false) };
+    let mut disk = platform::HostDisk::scratch(&bsd, model());
+    assert!(install::run(&mut disk, &model(), &state, &req, &mut |_| {}).unwrap().backup.is_none());
+    drop(disk);
+    assert_eq!(firmware_area_of(&bsd), installed);
+    assert_eq!(volume::extensions(&volume).unwrap(), ids(&["album-art", "album-artists"]));
+
+    // A write cut off part way brings the volume back, and recovery writes the backup taken before it.
+    let second = versioned(&dir, "0.3", 0x1000, "deadbeef0badf00d");
+    let mut cut = Cut { disk: platform::HostDisk::scratch(&bsd, model()), writes: 1 };
+    let err = install::run(&mut cut, &model(), &state, &request(&second, &stock, &artists, false), &mut |_| {}).unwrap_err();
+    assert!(err.starts_with("Writing stopped part way"), "{err}");
+    drop(cut);
+    assert_ne!(firmware_area_of(&bsd), installed);
+    assert!(volume.join("RainbOS").is_dir(), "the volume didn't come back after the failed write");
+    let mut disk = platform::HostDisk::scratch(&bsd, model());
+    recover::run(&mut disk, &model(), &state, PLAYER, &mut |_| {}).unwrap();
+    drop(disk);
+    assert_eq!(firmware_area_of(&bsd), installed);
+    assert!(recover::unfinished(&state, PLAYER).is_none());
+
+    // Apple's software goes back from the first copy saved, and RainbOS's folder with it when asked.
+    let saved = recover::saved(&state, PLAYER, &model());
+    let apple = saved.iter().find(|s| s.firmware.as_ref().is_some_and(|f| f.stock_osos)).expect("a copy of Apple's software");
+    let mut disk = platform::HostDisk::scratch(&bsd, model());
+    recover::put_back(&mut disk, &model(), &state, PLAYER, &apple.name, true, &mut |_| {}).unwrap();
+    drop(disk);
+    assert_eq!(firmware_area_of(&bsd), stock);
+    assert!(!volume.join("RainbOS").exists());
 }
