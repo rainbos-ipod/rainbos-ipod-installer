@@ -15,7 +15,7 @@ use firmware_format::FormatError;
 use injector::BlockDevice;
 use std::path::{Path, PathBuf};
 
-/// The player's disk, as installing needs it. `attached::MacDisk` is a player in disk mode on this Mac.
+/// The player's disk, as installing needs it. `platform::HostDisk` is a player in disk mode on this computer.
 pub trait Disk {
     /// What the backup's record names as its source, such as `disk4`.
     fn name(&self) -> String;
@@ -127,7 +127,7 @@ pub fn writes_firmware(model: &Model, req: &Request) -> bool {
 const NOTHING: &str = "Nothing was written to your iPod.";
 
 fn saved(path: &Path) -> String {
-    format!("A copy of its software is saved on this Mac at {}.", path.display())
+    format!("A copy of its software is saved on {} at {}.", crate::platform::THIS_COMPUTER, path.display())
 }
 
 /// Installs `req` on `disk`. `progress` is told how many of `steps(req)` are done, from 0, and while the album art

@@ -333,3 +333,12 @@ fn against_a_captured_area_builds_reproducibly_and_rehearses_a_write() {
     assert!(r.ok, "{}", r.out);
     assert_eq!(std::fs::read(&area).unwrap(), captured);
 }
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn says_a_disk_cant_be_reached_on_this_system_yet() {
+    let dir = tmp("unsupported");
+    let r = cli(&dir, &["identify", "--disk", "sdb"]);
+    assert!(!r.ok);
+    assert!(r.out.contains("can't reach an iPod on"), "{}", r.out);
+}

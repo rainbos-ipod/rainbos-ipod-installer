@@ -1,15 +1,17 @@
-//! Raw disk access on macOS through `/usr/libexec/authopen`, which asks the person for permission and passes back
-//! an open descriptor over a socketpair, so nothing runs as root and nothing is chmod'd. Each open is one prompt,
-//! and the descriptor is closed as soon as its work is done.
+//! A whole disk's master boot record and partitions, and on macOS raw disk access through `/usr/libexec/authopen`,
+//! which asks the person for permission and passes back an open descriptor over a socketpair, so nothing runs as
+//! root and nothing is chmod'd. Each open is one prompt, and the descriptor is closed as soon as its work is done.
 
 use crate::{FileDevice, SECTOR};
 use std::fs::File;
 use std::io;
+#[cfg(target_os = "macos")]
 use std::os::fd::{FromRawFd, RawFd};
-use std::os::unix::fs::FileExt;
+#[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
 
 /// Opens `path`, such as `/dev/rdisk4`, read-only or for reading and writing, through `authopen`.
+#[cfg(target_os = "macos")]
 pub fn authopen(path: &str, write: bool) -> io::Result<File> {
     let mut pair = [0 as RawFd; 2];
     // SAFETY: `pair` has room for the two descriptors socketpair writes.
@@ -41,6 +43,7 @@ pub fn authopen(path: &str, write: bool) -> io::Result<File> {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn receive_descriptor(sock: &File) -> Option<RawFd> {
     use std::os::fd::AsRawFd;
     let mut data = [0u8; 4096];
@@ -95,7 +98,7 @@ pub fn mbr_partitions(sector0: &[u8]) -> Option<[Partition; 4]> {
 /// Reads sector 0 of an open disk.
 pub fn read_sector0(disk: &File) -> io::Result<Vec<u8>> {
     let mut s = vec![0u8; SECTOR];
-    disk.read_exact_at(&mut s, 0)?;
+    crate::read_exact_at(disk, &mut s, 0)?;
     Ok(s)
 }
 
@@ -105,6 +108,7 @@ pub fn partition_device(disk: File, p: &Partition) -> FileDevice {
 }
 
 /// Unmounts or mounts every volume of a disk such as `disk4`, through `diskutil`.
+#[cfg(target_os = "macos")]
 pub fn diskutil(verb: &str, disk: &str) -> io::Result<()> {
     let out = Command::new("/usr/sbin/diskutil").args([verb, disk]).output()?;
     if out.status.success() {

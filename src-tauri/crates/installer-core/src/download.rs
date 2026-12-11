@@ -170,7 +170,10 @@ struct Net {
     agent: ureq::Agent,
 }
 
+#[cfg(target_os = "macos")]
 const OFFLINE: &str = "This Mac couldn't reach GitHub to get RainbOS. Check that it's online, then try again.";
+#[cfg(not(target_os = "macos"))]
+const OFFLINE: &str = "This computer couldn't reach GitHub to get RainbOS. Check that it's online, then try again.";
 
 impl Net {
     fn new() -> Net {

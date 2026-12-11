@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const FILE: &str = "devices.json";
 
-/// The id this Mac gave the player that `fingerprint` identifies, giving it a new one on first contact.
+/// The id this computer gave the player that `fingerprint` identifies, giving it a new one on first contact.
 pub fn id_for(state_dir: &Path, fingerprint: &str) -> Result<String, String> {
     let path = state_dir.join(FILE);
     let mut known: BTreeMap<String, String> = match std::fs::read_to_string(&path) {

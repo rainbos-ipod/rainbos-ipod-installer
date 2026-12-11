@@ -1,14 +1,15 @@
-// "Saved copies on this Mac": the player's backups, newest first, each with when it was taken and what it holds, one
+// "Saved copies on this Mac", or this computer: the player's backups, newest first, each with when it was taken and what it holds, one
 // chosen to put back. A copy that can't be written back is greyed out with the reason. Under the list, the choice to
 // remove the RainbOS folder from the iPod too, off until ticked.
 import type { Installer, State } from "../flow/installer";
 import { holdsLabel, takenOn } from "./screen";
+import { HERE } from "./system";
 
 export default function Backups({ state, installer }: { state: State; installer: Installer }) {
   const busy = state.restoring;
   return (
     <div className="flex w-80 flex-col">
-      <h2 className="mb-3 text-sm tracking-wide text-zinc-400 uppercase">Saved copies on this Mac</h2>
+      <h2 className="mb-3 text-sm tracking-wide text-zinc-400 uppercase">Saved copies on this {HERE.computer}</h2>
       <ul role="radiogroup" className="max-h-80 divide-y divide-white/5 overflow-y-auto rounded-xl bg-white/5 ring-1 ring-white/10">
         {state.backups.map((b) => {
           const on = state.restoreChoice === b.id;

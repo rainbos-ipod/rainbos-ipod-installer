@@ -8,8 +8,9 @@ the seam had a shape. The 2026-11-27 revision dropped the family vocabulary alto
 
 ## Backup store
 
-Where the app keeps each player's backups on the Mac: `backups/<device id>/` in the installer's state directory,
-`~/Library/Application Support/RainbOS iPod Installer/`, keyed by the id the installer gave the player rather than
+Where the app keeps each player's backups on the computer: `backups/<device id>/` in the installer's state directory,
+`RainbOS iPod Installer` in `~/Library/Application Support` on a Mac, in `$XDG_DATA_HOME` or `~/.local/share` on
+Linux and in `%APPDATA%` on Windows, or `RAINBOW_INSTALLER_STATE` when set. It is keyed by the id the installer gave the player rather than
 its serial number. Each backup is the firmware area as read, named by the time it was taken in UTC, with a
 sidecar recording its SHA-256, so the command line's `restore --backup` takes it as it is. Backups are never
 overwritten or removed.

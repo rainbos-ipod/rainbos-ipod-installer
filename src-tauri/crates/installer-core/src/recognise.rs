@@ -1,6 +1,6 @@
 //! Recognising a player from what it holds, without the stock binary and without writing: its partition table,
-//! its firmware area, and the plain facts macOS reports. Each judgement here works on bytes or text, so it is tested
-//! on fixtures; reading those bytes from a real player is `attached`'s job.
+//! its firmware area, and the plain facts the system reports. Each judgement here works on bytes or text, so it is
+//! tested on fixtures; reading those bytes from a real player is `platform`'s job.
 
 use crate::model::Model;
 use crate::stock::sha256_hex;

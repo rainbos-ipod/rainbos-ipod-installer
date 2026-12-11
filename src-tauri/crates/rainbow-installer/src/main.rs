@@ -1,11 +1,10 @@
 //! `rainbow-installer`: back up, build, write and restore a firmware area from the command line, against a player
 //! in disk mode or a file that holds a firmware area, and write the album art file to a player's volume.
 
-use injector::disk;
 use injector::{BlockDevice, FileDevice, WriteReport};
 use installer_core::model::Model;
 use installer_core::patch::Patch;
-use installer_core::{attached, backup, build, checks, intent, ops, recognise, stock, usb};
+use installer_core::{backup, build, checks, intent, ops, platform, recognise, stock};
 use std::fs::OpenOptions;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -87,7 +86,7 @@ impl Drop for Target {
         // The disk mounts only once nothing holds it open.
         drop(self.dev.take());
         if let Some(disk) = &self.unmounted {
-            if let Err(e) = disk::diskutil("mountDisk", disk) {
+            if let Err(e) = platform::mount_disk(disk) {
                 eprintln!("warning: {e}");
             }
         }
@@ -107,7 +106,7 @@ fn open_target(a: &Args, model: &Model, write: bool) -> Result<Target, String> {
 }
 
 fn open_disk(disk: &str, model: &Model, write: bool) -> Result<Target, String> {
-    match usb::identity(disk)? {
+    match platform::identity(disk)? {
         None => return Err(format!("{disk} is not a USB disk; attach the player in disk mode")),
         Some(id) => {
             println!("{disk}: USB {:04x}:{:04x} \"{}\"", id.vendor, id.product, id.name);
@@ -123,9 +122,9 @@ fn open_disk(disk: &str, model: &Model, write: bool) -> Result<Target, String> {
             }
         }
     }
-    let raw = format!("/dev/r{disk}");
-    println!("asking macOS for {} access to {raw}", if write { "write" } else { "read" });
-    let (dev, sector0) = attached::open_firmware(disk, model, write)?;
+    #[cfg(target_os = "macos")]
+    println!("asking macOS for {} access to /dev/r{disk}", if write { "write" } else { "read" });
+    let (dev, sector0) = platform::open_firmware(disk, model, write)?;
     Ok(Target {
         dev: Some(dev),
         name: disk.to_string(),
@@ -285,7 +284,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
-            if e.contains("Input/output error") {
+            if cfg!(target_os = "macos") && e.contains("Input/output error") {
                 eprintln!(
                     "If Finder is showing a dialog saying the iPod needs to be restored, dismiss it without \
                      restoring, then run this again. Restoring erases the disk."

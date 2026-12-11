@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Backend, Extension, Player, Refusal } from "../backend/seam";
 import { createInstaller, type State } from "../flow/installer";
-import { holdsLabel, menu, onScreen, screenFor, writeWarning } from "./screen";
+import { holdsLabel, menu, musicNotice, onScreen, screenFor, writeWarning } from "./screen";
+import { systemOf, wordsFor } from "./system";
 
 const ext = (id: string, label: string, after: string, menuName = "Music"): Extension => ({
   id,
@@ -180,5 +181,41 @@ describe("what the iPod and caption say about the player", () => {
 
   it("says what replacing Rockbox's loader costs", () => {
     expect(screenFor(at({ phase: "rockbox", player: { ...player, rockbox: true } }), null).caption).toMatch(/Rockbox/);
+  });
+});
+
+describe("the words for each system", () => {
+  const player: Player = { id: "p", name: "Kim's iPod", model: "iPod 4th generation (mono)", capacity: "20 GB", software: "3.1.1", rainbos: null, rockbox: false };
+  const at = (patch: Partial<State>) => ({ ...createInstaller({} as Backend).getState(), player, ...patch });
+
+  it("are chosen from the web view's user agent", () => {
+    expect(systemOf("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15")).toBe("mac");
+    expect(systemOf("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15")).toBe("linux");
+    expect(systemOf("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/120.0")).toBe("windows");
+  });
+
+  it("never name the Mac or its apps on Linux or Windows", () => {
+    const release = { version: "0.4", core: { name: "RainbOS", description: "" }, extensions: [] };
+    const copy = { id: "a.bin", takenAt: "2026-11-30T12:00:00Z", holds: "apple" as const, problem: null };
+    const states = [
+      at({ phase: "reading" }),
+      at({ phase: "refused", refusal: { kind: "earlier-build" }, backups: [copy] }),
+      at({ phase: "refused", refusal: { kind: "unreadable", detail: "declined" } }),
+      at({ phase: "interrupted", confirmingRestore: true }),
+      at({ phase: "restore", backups: [copy], restoreChoice: "a.bin" }),
+      at({ phase: "done", release }),
+      at({ phase: "done", restored: true }),
+    ];
+    const music = { tracks: 10, wrongSizes: 2, missing: 0, unlisted: 0, appleSync: true };
+    for (const system of ["linux", "windows"] as const) {
+      const w = wordsFor(system);
+      const text = [
+        ...states.map((s) => screenFor(s, null, w).caption),
+        ...writeWarning(at({ phase: "confirm", release, warning: true }), w),
+        ...(musicNotice(at({ phase: "features", music, musicFixed: 2 }), w)?.lines ?? []),
+      ].join("\n");
+      expect(text).not.toMatch(/\bMac\b|macOS|Finder/);
+      expect(text).toContain("this computer");
+    }
   });
 });

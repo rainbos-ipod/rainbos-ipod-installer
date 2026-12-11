@@ -22,7 +22,7 @@ import type {
 
 export type Phase =
   | "waiting" // nothing plugged in
-  | "reading" // a supported player is being read, while macOS asks for permission
+  | "reading" // a supported player is being read, while the system asks for permission
   | "fetching" // the newest RainbOS and its extensions are being downloaded and checked
   | "unavailable" // RainbOS couldn't be downloaded or wasn't right; nothing was written
   | "refused" // a player we can't install on
@@ -81,7 +81,7 @@ export type State = {
    * back, and is asked to agree before anything is written.
    */
   warning: boolean;
-  /** The folder on this Mac that holds the player's backups, for the warning; null until the back end answers. */
+  /** The folder on this computer that holds the player's backups, for the warning; null until the back end answers. */
   backupFolder: string | null;
   progress: Progress | null;
   /** What the album art came to, after an install with Album Art. */
@@ -90,7 +90,7 @@ export type State = {
   unfinished: Unfinished | null;
   /** The person chose to put the saved copy back and is asked to confirm. */
   confirmingRestore: boolean;
-  /** The saved copies of the player's software on this Mac, newest first. */
+  /** The saved copies of the player's software on this computer, newest first. */
   backups: Backup[];
   /** The saved copy the person chose to put back. */
   restoreChoice: string | null;

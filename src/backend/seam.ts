@@ -29,12 +29,12 @@ export type Refusal =
   | { kind: "unsupported-model" }
   | { kind: "earlier-build" }
   | { kind: "unexpected-layout"; detail: string }
-  /** Read access was declined, or the disk failed a read, as it does while Finder offers to restore it. */
+  /** Read access was declined, or the disk failed a read, as it does while Finder or iTunes offers to restore it. */
   | { kind: "unreadable"; detail: string };
 
 /**
  * What the back end reports when a player arrives: the player, and a refusal when it can't be installed on. A
- * supported player is first reported with `reading` while its software is read, which is when macOS asks for
+ * supported player is first reported with `reading` while its software is read, which is when the system asks for
  * permission, and then again with what was found.
  */
 export type PlayerReport = { player: Player; refusal: Refusal | null; reading?: boolean };
@@ -45,7 +45,7 @@ export type Unfinished = {
   startedAt: string;
 };
 
-/** A saved copy of a player's software on this Mac, from an install that wrote its firmware. */
+/** A saved copy of a player's software on this computer, from an install that wrote its firmware. */
 export type Backup = {
   /** Its file name in the player's backups folder, which names it to `restoreBackup`. */
   id: string;
@@ -220,13 +220,13 @@ export interface Backend {
    */
   repairMusic(playerId: string): Promise<MusicRepair>;
   /**
-   * The folder on this Mac that holds this player's backups, with the home folder written as ~, for the warning
-   * before a write. Ticket 0147.
+   * The folder on this computer that holds this player's backups, with the home folder written as ~ except on
+   * Windows, for the warning before a write. Ticket 0147.
    */
   backupFolder(playerId: string): Promise<string>;
   /** The intent record's unfinished install for this player, or null; another player's is never offered. Ticket 0063. */
   findUnfinished(playerId: string): Promise<Unfinished | null>;
-  /** The saved copies of this player's software on this Mac, newest first. Ticket 0152. */
+  /** The saved copies of this player's software on this computer, newest first. Ticket 0152. */
   findBackups(playerId: string): Promise<Backup[]>;
   /**
    * Writes a saved copy back over the player, asking for write access first: the one the request names, or the one

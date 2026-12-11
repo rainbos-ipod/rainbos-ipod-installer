@@ -1,5 +1,5 @@
 //! Watching for a player: what the seam's `watchPlayer` reports as players arrive and leave. The watcher asks
-//! the Mac which iPods are attached, describes a new one from what macOS reports, and for the supported model reads
+//! the computer which iPods are attached, describes a new one from what the system reports, and for the supported model reads
 //! its partition table and firmware area once, read-only, to judge it. Reading asks the person for permission, so
 //! it happens once per arrival and never for a player that is not the supported model.
 
@@ -38,20 +38,20 @@ pub struct Player {
 pub struct Report {
     pub player: Player,
     pub refusal: Option<Refusal>,
-    /// True while the player's software is being read, which is when macOS asks for permission.
+    /// True while the player's software is being read, which is when the system asks for permission.
     pub reading: bool,
 }
 
 /// An iPod in disk mode, as the USB bus shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsbDisk {
-    /// The whole disk, such as `disk4`.
+    /// The whole disk as the system names it, such as `disk4` on a Mac.
     pub bsd: String,
     pub usb: Identity,
     pub serial: Option<String>,
 }
 
-/// What macOS says about an attached disk without opening it.
+/// What the system says about an attached disk without opening it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Described {
     pub size: u64,
@@ -61,25 +61,25 @@ pub struct Described {
     pub rainbos: Option<String>,
 }
 
-/// The Mac, as far as watching for a player needs it. `attached::MacOs` is the real one.
-pub trait Mac {
+/// The computer, as far as watching for a player needs it. `platform::Host` is the real one.
+pub trait Computer {
     fn ipods(&self) -> Result<Vec<UsbDisk>, String>;
     fn describe(&self, disk: &UsbDisk) -> Described;
     /// Opens the whole disk read-only. On a Mac this asks the person for permission.
     fn open(&self, disk: &UsbDisk, size: u64) -> Result<Box<dyn BlockDevice>, String>;
 }
 
-pub struct Watcher<M: Mac> {
-    mac: M,
+pub struct Watcher<C: Computer> {
+    computer: C,
     model: Model,
     state_dir: PathBuf,
     seen: Option<(UsbDisk, Report)>,
 }
 
-impl<M: Mac> Watcher<M> {
+impl<C: Computer> Watcher<C> {
     /// `state_dir` keeps the device ids given to players.
-    pub fn new(mac: M, model: Model, state_dir: PathBuf) -> Self {
-        Watcher { mac, model, state_dir, seen: None }
+    pub fn new(computer: C, model: Model, state_dir: PathBuf) -> Self {
+        Watcher { computer, model, state_dir, seen: None }
     }
 
     /// The disk of the player attached now, which an install opens.
@@ -92,11 +92,11 @@ impl<M: Mac> Watcher<M> {
         self.seen.as_ref().map(|(_, r)| r.clone())
     }
 
-    /// Looks at the Mac once and emits a report for each change: `None` when the player left, and for a new
+    /// Looks at the computer once and emits a report for each change: `None` when the player left, and for a new
     /// supported player a report while it is read, then the report of what was found.
     pub fn poll(&mut self, emit: &mut dyn FnMut(Option<Report>)) {
         // A failed look says nothing about the player, so it changes nothing.
-        let Ok(ipods) = self.mac.ipods() else { return };
+        let Ok(ipods) = self.computer.ipods() else { return };
         match (ipods.into_iter().next(), &self.seen) {
             (None, None) => {}
             (None, Some(_)) => {
@@ -113,7 +113,7 @@ impl<M: Mac> Watcher<M> {
     }
 
     fn recognise(&mut self, d: &UsbDisk, emit: &mut dyn FnMut(Option<Report>)) -> Report {
-        let facts = self.mac.describe(d);
+        let facts = self.computer.describe(d);
         let fingerprint = d.serial.clone().unwrap_or_else(|| format!("{}:{}", d.bsd, facts.size));
         let id = devices::id_for(&self.state_dir, &fingerprint).unwrap_or_else(|_| format!("ipod-{}", d.bsd));
         let supported = recognise::supported(&d.usb, &self.model);
@@ -133,8 +133,8 @@ impl<M: Mac> Watcher<M> {
         self.seen = Some((d.clone(), Report { player: player.clone(), refusal: None, reading: true }));
         emit(self.current());
         let judged = self.read(d, facts.size);
-        // The volume may have mounted while macOS asked for permission, so it can name the player now.
-        let later = self.mac.describe(d);
+        // The volume may have mounted while the system asked for permission, so it can name the player now.
+        let later = self.computer.describe(d);
         if let Some(name) = later.name.or(facts.name) {
             player.name = name;
         }
@@ -158,7 +158,7 @@ impl<M: Mac> Watcher<M> {
 
     fn read(&self, d: &UsbDisk, size: u64) -> Result<recognise::Firmware, Refusal> {
         let unreadable = |e: String| Refusal::Unreadable { detail: e };
-        let mut disk = self.mac.open(d, size).map_err(unreadable)?;
+        let mut disk = self.computer.open(d, size).map_err(unreadable)?;
         let mut sector0 = vec![0u8; SECTOR];
         disk.read_at(0, &mut sector0).map_err(|e| unreadable(e.to_string()))?;
         let layout = disk_layout(&sector0, &self.model)?;
@@ -236,7 +236,7 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct FakeMac {
+    struct FakeComputer {
         attached: Rc<RefCell<Vec<UsbDisk>>>,
         bytes: Rc<RefCell<Vec<u8>>>,
         described: Rc<RefCell<Described>>,
@@ -267,7 +267,7 @@ mod tests {
         }
     }
 
-    impl Mac for FakeMac {
+    impl Computer for FakeComputer {
         fn ipods(&self) -> Result<Vec<UsbDisk>, String> {
             Ok(self.attached.borrow().clone())
         }
@@ -291,8 +291,8 @@ mod tests {
         UsbDisk { bsd: "disk4".into(), usb: Identity { vendor: 0x05ac, product, name: "iPod".into() }, serial: Some("000A2700".into()) }
     }
 
-    fn setup(name: &str, area: Vec<u8>) -> (FakeMac, Watcher<FakeMac>) {
-        let mac = FakeMac::default();
+    fn setup(name: &str, area: Vec<u8>) -> (FakeComputer, Watcher<FakeComputer>) {
+        let mac = FakeComputer::default();
         *mac.bytes.borrow_mut() = disk(&area);
         *mac.described.borrow_mut() =
             Described {
@@ -305,7 +305,7 @@ mod tests {
         (mac.clone(), Watcher::new(mac, model(), dir))
     }
 
-    fn poll(w: &mut Watcher<FakeMac>) -> Vec<Option<Report>> {
+    fn poll(w: &mut Watcher<FakeComputer>) -> Vec<Option<Report>> {
         let mut out = Vec::new();
         w.poll(&mut |r| out.push(r));
         out
