@@ -175,14 +175,14 @@ fn backups(state: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn files_under(dir: &Path) -> Vec<String> {
+fn files_under(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for e in fs::read_dir(dir).unwrap() {
         let p = e.unwrap().path();
         if p.is_dir() {
             out.extend(files_under(&p));
         } else {
-            out.push(p.to_string_lossy().into_owned());
+            out.push(p);
         }
     }
     out.sort();
@@ -243,7 +243,7 @@ fn installs_the_core_and_exactly_the_chosen_extensions_with_a_backup_in_the_stor
     assert_eq!((saved, record.source.as_str()), (stock, "fake"));
 
     let v = &disk.volume;
-    let s = |p: &str| v.join(p).to_string_lossy().into_owned();
+    let s = |p: &str| v.join(p);
     assert_eq!(
         files_under(&v.join("RainbOS")),
         [
@@ -360,7 +360,7 @@ fn an_install_stopped_part_way_is_put_back_as_it_was_for_that_player_only() {
     assert_eq!(done.firmware.as_ref().map(|f| (f.rockbox, f.stock_osos)), Ok((false, true)));
     assert_eq!((done.backup, done.tidy_problem), (unfinished.backup, None));
     let v = &disk.volume;
-    assert_eq!(files_under(&v.join("RainbOS")), [v.join("RainbOS/ext/up-next.rbx").to_string_lossy().into_owned()]);
+    assert_eq!(files_under(&v.join("RainbOS")), [v.join("RainbOS/ext/up-next.rbx")]);
     assert_eq!(backups(&state).len(), 1);
 }
 
