@@ -60,6 +60,29 @@ jobs:
       - name: Front-end build
         run: npm run build
 
+      # A scratch virtual disk holding a FAT32 volume, which the Windows disk tests lay out as an iPod's and install
+      # on. The runner is an administrator, as raw disk access needs, and no real disk is touched.
+      - name: Make a scratch virtual disk
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vhd = Join-Path $env:RUNNER_TEMP 'scratch-ipod.vhd'
+          $script = Join-Path $env:RUNNER_TEMP 'scratch-ipod.txt'
+          @(
+            "create vdisk file=`"$vhd`" maximum=128 type=fixed",
+            "select vdisk file=`"$vhd`"",
+            'attach vdisk',
+            'convert mbr',
+            'create partition primary offset=1024',
+            'format fs=fat32 quick label=SCRATCH',
+            'assign'
+          ) | Set-Content -Encoding ascii $script
+          diskpart /s $script
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $disk = Get-DiskImage -ImagePath $vhd | Get-Disk
+          Get-Partition -DiskNumber $disk.Number | Format-Table -AutoSize
+          "RAINBOW_SCRATCH_DISK=PhysicalDrive$($disk.Number)" >> $env:GITHUB_ENV
+
       - name: Rust tests
         working-directory: src-tauri
         run: cargo test --workspace --no-fail-fast

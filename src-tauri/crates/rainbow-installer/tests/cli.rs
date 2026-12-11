@@ -353,3 +353,25 @@ fn names_windows_disks_by_number() {
     let r = cli(&dir, &["identify", "--disk", "sdb"]);
     assert!(r.out.contains("name it as PhysicalDriveN"), "{}", r.out);
 }
+
+/// The copy of the command line that opens disks as administrator hands an open disk to this process, started
+/// plainly and through User Account Control, when `RAINBOW_SCRATCH_DISK` names a scratch disk this process could
+/// open itself. It is only read.
+#[cfg(windows)]
+#[test]
+fn the_administrator_copy_hands_over_an_open_disk() {
+    use installer_core::platform::{self, pnp};
+    let Ok(name) = std::env::var("RAINBOW_SCRATCH_DISK") else {
+        eprintln!("skipped: set RAINBOW_SCRATCH_DISK");
+        return;
+    };
+    let path = pnp::disk_path(pnp::disk_number(&name).expect("RAINBOW_SCRATCH_DISK names a disk"));
+    let helper = Path::new(env!("CARGO_BIN_EXE_rainbow-installer"));
+    for elevate in [false, true] {
+        let files = platform::open_with_helper(helper, elevate, &[path.clone()], false).unwrap();
+        let sector0 = injector::disk::read_sector0(&files[0]).unwrap();
+        assert_eq!(sector0[510..], [0x55, 0xaa], "elevate: {elevate}");
+    }
+    let refused = platform::open_with_helper(helper, false, &[r"C:\Windows\win.ini".to_string()], false).unwrap_err();
+    assert!(refused.contains("couldn't open"), "{refused}");
+}

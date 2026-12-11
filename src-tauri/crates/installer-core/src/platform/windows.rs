@@ -1,6 +1,6 @@
 //! Windows behind `watch::Computer` and `install::Disk`: attached iPods from Plug and Play, a disk's size and its
 //! volumes' drive letters from the storage drivers, the player's name and version from its music volume, and the
-//! raw disk opened for reading or writing. The parsing is in
+//! raw disk opened for reading, or with its music volume locked and dismounted for writing. The parsing is in
 //! `pnp`, apart from the system calls, so it is tested on every system.
 //!
 //! Opening `\\.\PhysicalDriveN` takes administrator rights, and the installer runs without them. When an open is
@@ -24,6 +24,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     CM_Get_DevNode_PropertyW, CM_Get_Device_IDW, CM_Get_Device_Interface_ListW, CM_Get_Device_Interface_List_SizeW,
@@ -37,7 +38,10 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Storage::FileSystem::{GetLogicalDrives, GetVolumeInformationW, FILE_SHARE_READ, FILE_SHARE_WRITE};
 use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
-use windows_sys::Win32::System::Ioctl::{GUID_DEVINTERFACE_DISK, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_STORAGE_GET_DEVICE_NUMBER};
+use windows_sys::Win32::System::Ioctl::{
+    FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME, FSCTL_UNLOCK_VOLUME, GUID_DEVINTERFACE_DISK,
+    IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_STORAGE_GET_DEVICE_NUMBER,
+};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetExitCodeProcess, OpenProcess, WaitForSingleObject, PROCESS_DUP_HANDLE,
 };
@@ -255,19 +259,74 @@ pub fn mount_point(bsd: &str) -> Option<PathBuf> {
     letters_on(n).into_iter().map(|c| PathBuf::from(format!("{c}:\\"))).find(|p| p.is_dir())
 }
 
-/// Mounts the disk `bsd`'s volumes again. Opening the disk leaves them mounted, so there is nothing to do.
-pub fn mount_disk(_: &str) -> Result<(), String> {
+/// The volumes locked and dismounted for a write, by disk. Each stays locked while its handle is open.
+static LOCKED: Mutex<Vec<(String, Vec<File>)>> = Mutex::new(Vec::new());
+
+fn locked() -> std::sync::MutexGuard<'static, Vec<(String, Vec<File>)>> {
+    LOCKED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Unlocks the volumes of disk `bsd` that a write locked, so Windows mounts them again the next time they are used.
+pub fn mount_disk(bsd: &str) -> Result<(), String> {
+    let volumes: Vec<File> = {
+        let mut held = locked();
+        let mine: Vec<_> = held.iter().enumerate().filter(|(_, (d, _))| d == bsd).map(|(i, _)| i).collect();
+        mine.into_iter().rev().flat_map(|i| held.remove(i).1).collect()
+    };
+    for v in &volumes {
+        let _ = ioctl(v, FSCTL_UNLOCK_VOLUME, &mut []);
+    }
     Ok(())
+}
+
+/// How long a write waits for whatever has the music volume open to let it go.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// Locks a volume so nothing else uses it, then dismounts it, so Windows writes nothing to it while the firmware
+/// area is written.
+fn lock_and_dismount(volume: &File) -> Result<(), String> {
+    let step = Duration::from_millis(250);
+    let mut waited = Duration::ZERO;
+    while let Err(e) = ioctl(volume, FSCTL_LOCK_VOLUME, &mut []) {
+        if waited >= LOCK_WAIT {
+            return Err(match e.raw_os_error().map(|c| c as u32) {
+                Some(pnp::ERROR_ACCESS_DENIED) => pnp::VOLUME_IN_USE.to_string(),
+                _ => format!("its music volume couldn't be locked: {e}"),
+            });
+        }
+        std::thread::sleep(step);
+        waited += step;
+    }
+    ioctl(volume, FSCTL_DISMOUNT_VOLUME, &mut []).map(|_| ()).map_err(|e| format!("its music volume couldn't be dismounted: {e}"))
 }
 
 /// Opens the firmware area of the whole disk `bsd`, such as `PhysicalDrive2`, asking the person for administrator
 /// permission unless the installer already has it, and returns it with the disk's sector 0. The area is the model
-/// entry's MBR entry, and nothing outside it can be reached through the device returned.
+/// entry's MBR entry, and nothing outside it can be reached through the device returned. For writing, the disk's
+/// music volumes are locked and dismounted first, and `mount_disk` lets them go again; a failed open lets them go
+/// at once.
 pub fn open_firmware(bsd: &str, model: &Model, write: bool) -> Result<(FileDevice, Vec<u8>), String> {
     let n = number(bsd)?;
     let raw = pnp::disk_path(n);
-    let whole = open_all(&[raw.clone()], write)?.remove(0);
-    (|| {
+    let letters = if write { letters_on(n) } else { Vec::new() };
+    let mut paths = vec![raw.clone()];
+    paths.extend(letters.iter().map(|&c| pnp::volume_path(c)));
+    let mut files = open_all(&paths, write)?;
+    let whole = files.remove(0);
+    let mut volumes = Vec::new();
+    for v in files {
+        if let Err(e) = lock_and_dismount(&v) {
+            for done in &volumes {
+                let _ = ioctl(done, FSCTL_UNLOCK_VOLUME, &mut []);
+            }
+            return Err(e);
+        }
+        volumes.push(v);
+    }
+    if write {
+        locked().push((bsd.to_string(), volumes));
+    }
+    let opened = (|| {
         let sector0 = disk::read_sector0(&whole).map_err(|e| format!("{raw}: {e}"))?;
         let parts = disk::mbr_partitions(&sector0).ok_or_else(|| format!("{raw} has no master boot record"))?;
         let p = parts[model.firmware_partition];
@@ -278,7 +337,11 @@ pub fn open_firmware(bsd: &str, model: &Model, write: bool) -> Result<(FileDevic
             ));
         }
         Ok((disk::partition_device(whole, &p), sector0))
-    })()
+    })();
+    if opened.is_err() && write {
+        let _ = mount_disk(bsd);
+    }
+    opened
 }
 
 /// Opens `paths`, disks and volumes, for reading or for reading and writing: directly when the installer runs as
