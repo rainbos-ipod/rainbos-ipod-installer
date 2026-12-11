@@ -30,6 +30,40 @@ Open the app and plug the iPod in again. It shows the features you have, ticked,
 Tick or untick features and click Update. When only features change, the app copies their files and leaves the
 iPod's software alone.
 
+## Album art
+
+The 4G mono has a small grey screen and a slow processor, so RainbOS doesn't open your covers while a song plays.
+Instead, when you install or update with Album Art ticked, the app reads the cover of every album on the iPod,
+shrinks it to a 48 by 48 pixel picture in the screen's four shades of grey, and saves all of them in one small file
+on the iPod. Now Playing shows the picture from that file, so songs start as quickly as before. Each album gets one
+picture.
+
+### Where the covers come from
+
+- The cover saved inside the song files. Music, iTunes and most tag editors put it there.
+- The covers iOpenPod keeps on the iPod. iOpenPod removes the cover from songs it converts, such as FLAC files, and
+  saves its own copy instead. RainbOS uses that copy first, so a cover you changed in iOpenPod shows too.
+
+RainbOS can't see a cover that only lives in your music app's library on the computer, or an image file such as
+`cover.jpg` in the album's folder, unless iOpenPod copied it to the iPod. If an album shows no art, add the cover to
+its song files and sync again. An album with no cover shows Now Playing as normal.
+
+### After you add music
+
+An album you sync after the art was made shows a grey square with a note and a circular arrow on Now Playing. It
+means the picture for that album isn't made yet. There are two ways to make it:
+
+- Plug the iPod in and open the app. With Album Art ticked, click Make album art again, or Update if you're also
+  changing features. This is the quickest way, and it remakes the art for every album.
+- On the iPod, choose Settings, then Update Album Art. It makes pictures only for albums it hasn't seen yet, a batch
+  at a time, and tells you when to run it again. It's much slower than the app and uses battery, so use the app for a
+  lot of new music.
+
+### When a cover changes
+
+Update Album Art on the iPod never redoes an album that already has a picture. To pick up a changed cover, use the
+app, which makes every picture again.
+
 ## Go back
 
 To put your iPod back as Apple made it, plug it in, open the app and choose Put back a saved copy. Your music
