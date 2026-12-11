@@ -2,6 +2,7 @@
 // software, then each feature added, updated, removed and kept, so nothing changes without being named before Install.
 import { changeOf, reviewSummary, type State } from "../flow/installer";
 import { ChangeTag } from "./Features";
+import { HERE } from "./system";
 
 export default function Review({ state }: { state: State }) {
   const release = state.release;
@@ -9,8 +10,8 @@ export default function Review({ state }: { state: State }) {
   const { adding, updating, removing, keeping, software, artAgain } = reviewSummary(state);
   const version = `RainbOS ${release.version}`;
   const softwareLine = {
-    install: `${version} is installed. We keep a copy of your iPod's software on this Mac first.`,
-    update: `Updates to ${version}. We keep a copy of your iPod's software on this Mac first.`,
+    install: `${version} is installed. We keep a copy of your iPod's software on this ${HERE.computer} first.`,
+    update: `Updates to ${version}. We keep a copy of your iPod's software on this ${HERE.computer} first.`,
     same: "Stays as it is.",
     checking: "Checking whether it changes…",
   }[software];

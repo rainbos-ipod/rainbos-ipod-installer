@@ -3,7 +3,6 @@
 //! installing a release on a player and reading what it left there, and checking and repairing the sizes its music
 //! database records.
 
-pub mod attached;
 pub mod backup;
 pub mod build;
 pub mod checks;
@@ -17,6 +16,7 @@ pub mod music;
 pub mod on_player;
 pub mod ops;
 pub mod patch;
+pub mod platform;
 pub mod recognise;
 pub mod recover;
 pub mod release;

@@ -1,4 +1,4 @@
-//! Moves bytes between a firmware area and the Mac: reads it whole, writes the sectors that differ from an
+//! Moves bytes between a firmware area and the computer: reads it whole, writes the sectors that differ from an
 //! intended image with one range held back until last, and reads back to confirm. It knows nothing about
 //! models, formats or features.
 
@@ -9,7 +9,6 @@ use std::fmt;
 use std::fs::File;
 use std::io;
 use std::ops::Range;
-use std::os::unix::fs::FileExt;
 
 pub const SECTOR: usize = 512;
 /// The largest single read or write. A raw disk on macOS short-reads larger requests.
@@ -48,15 +47,16 @@ impl BlockDevice for FileDevice {
     }
 
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
-        self.file.read_exact_at(buf, self.base + offset)
+        read_exact_at(&self.file, buf, self.base + offset)
     }
 
     fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
-        self.file.write_all_at(data, self.base + offset)
+        write_all_at(&self.file, data, self.base + offset)
     }
 
     /// `fsync`, then the disk's own cache flush. Rust's `sync_all` uses `F_FULLFSYNC` on macOS, which a raw disk
     /// rejects; a raw disk takes `DKIOCSYNCHRONIZECACHE` instead, and a plain file does not take that.
+    #[cfg(target_os = "macos")]
     fn sync(&mut self) -> io::Result<()> {
         use std::os::fd::AsRawFd;
         let fd = self.file.as_raw_fd();
@@ -71,6 +71,55 @@ impl BlockDevice for FileDevice {
         // SAFETY: the request takes no argument.
         if unsafe { libc::ioctl(fd, DKIOCSYNCHRONIZECACHE) } != 0 {
             return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn sync(&mut self) -> io::Result<()> {
+        self.file.sync_all()
+    }
+}
+
+/// Reads exactly `buf.len()` bytes of `file` at `offset`, without moving its cursor on Unix.
+pub fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::FileExt::read_exact_at(file, buf, offset)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileExt;
+        let mut done = 0;
+        while done < buf.len() {
+            match file.seek_read(&mut buf[done..], offset + done as u64) {
+                Ok(0) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+                Ok(n) => done += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Writes all of `data` to `file` at `offset`.
+pub fn write_all_at(file: &File, data: &[u8], offset: u64) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::FileExt::write_all_at(file, data, offset)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileExt;
+        let mut done = 0;
+        while done < data.len() {
+            match file.seek_write(&data[done..], offset + done as u64) {
+                Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
+                Ok(n) => done += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
         }
         Ok(())
     }

@@ -7,7 +7,7 @@ use installer_core::recover;
 use installer_core::model::Model;
 use installer_core::release::{self, container_version, Release, Version};
 use installer_core::stock::sha256_hex;
-use installer_core::{backup, volume};
+use installer_core::{backup, platform, volume};
 use injector::{BlockDevice, FileDevice};
 use std::fs;
 use std::io;
@@ -271,7 +271,8 @@ fn a_core_that_does_not_fit_stops_before_writing_anything_and_says_why() {
     let err = install::run(&mut disk, &model(), &state, &request(&rel, &stock, &chosen, false), &mut |_| {}).unwrap_err();
 
     assert!(err.starts_with("RainbOS 0.2 doesn't fit in this iPod's firmware area: osos would be 0x2004 bytes"), "{err}");
-    assert!(err.contains("Nothing was written to your iPod. A copy of its software is saved on this Mac at"), "{err}");
+    let saved = format!("Nothing was written to your iPod. A copy of its software is saved on {} at", platform::THIS_COMPUTER);
+    assert!(err.contains(&saved), "{err}");
     assert_eq!(fs::read(&disk.area).unwrap(), stock);
     assert!(!disk.mounted && files_under(&disk.volume).is_empty());
     assert_eq!(backups(&state).len(), 1);

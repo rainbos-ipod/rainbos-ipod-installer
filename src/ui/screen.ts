@@ -1,6 +1,7 @@
 // What the big iPod's own screen shows, and the caption under it, for each moment of the flow.
 import type { Art, Backup, Extension } from "../backend/seam";
 import { canRestore, changeOf, reviewSummary, type Change, type State } from "../flow/installer";
+import { HERE, type Words } from "./system";
 
 /** A line on the iPod's screen; `plain` for a line that leads nowhere, which has no arrow. */
 export type Row = { label: string; highlight?: boolean; isNew?: boolean; plain?: boolean };
@@ -70,7 +71,7 @@ export function onScreen(rows: Row[], fit = SCREEN_ROWS): Row[] {
 const list = (names: string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
-/** "5 December at 21:14" in the Mac's time zone, with the year when asked, or null for a time that isn't one. */
+/** "5 December at 21:14" in this computer's time zone, with the year when asked, or null for a time that isn't one. */
 function dateTime(iso: string | undefined, year = false): string | null {
   const at = iso ? new Date(iso) : null;
   if (!at || isNaN(at.getTime())) return null;
@@ -104,24 +105,24 @@ export function holdsLabel(b: Backup): string {
 /** When a saved copy was taken, such as "30 November 2026 at 19:02". */
 export const takenOn = (b: Backup) => dateTime(b.takenAt, true) ?? "At a time not recorded";
 
-function restoreCaption(s: State): string {
+function restoreCaption(s: State, w: Words): string {
   const b = s.backups.find((x) => x.id === s.restoreChoice);
   const what = b ? `the copy of your iPod's software saved${on(b.takenAt, true)}, which holds ${holdsLabel(b)}` : "a saved copy of your iPod's software";
   const folder = s.removeRainbos ? " The RainbOS folder on it is removed too." : "";
-  return `This puts back ${what}, writing it over what your iPod has now and checking it.${folder} Your music stays. macOS asks for your password first; keep the iPod connected until it's done.`;
+  return `This puts back ${what}, writing it over what your iPod has now and checking it.${folder} Your music stays. ${w.asksPermission}; keep the iPod connected until it's done.`;
 }
 
-function refusalCaption(s: State): string {
+function refusalCaption(s: State, w: Words): string {
   const r = s.refusal!;
   switch (r.kind) {
     case "unsupported-model":
       return `This ${s.player?.model ?? "iPod"} can't run RainbOS yet. It needs an iPod 4th generation with a black-and-white screen.`;
     case "earlier-build":
-      return `This iPod has older Apple software. Update it to ${s.model?.build ?? "the latest version"} in Finder first, then plug it in again.`;
+      return `This iPod has older Apple software. Update it to ${s.model?.build ?? "the latest version"} in ${w.appleApp} first, then plug it in again.`;
     case "unexpected-layout":
       return `This iPod's software isn't laid out the way we expect (${r.detail}), so we won't change it.`;
     case "unreadable":
-      return `We couldn't read this iPod (${r.detail}). If Finder offers to restore it, choose Cancel. Then unplug it and plug it in again.`;
+      return `We couldn't read this iPod (${r.detail}).${w.offersRestore ? ` If ${w.appleApp} offers to restore it, choose Cancel.` : ""} Then unplug it and plug it in again.`;
   }
 }
 
@@ -150,16 +151,16 @@ function reviewCaption(s: State): string {
  * The warning before the iPod's software is written: what changes, where the copy taken first is kept, how to put it
  * back from this app (tickets 0063 and 0152), and Apple's restore as the last resort.
  */
-export function writeWarning(s: State): string[] {
+export function writeWarning(s: State, w: Words = HERE): string[] {
   const name = s.player?.name ?? "your iPod";
   const version = s.release ? `RainbOS ${s.release.version}` : "RainbOS";
-  const where = s.backupFolder ? `in ${s.backupFolder}` : "in Application Support on this Mac";
+  const where = s.backupFolder ? `in ${s.backupFolder}` : w.stateFolder;
   return [
     `${s.player?.rainbos ? `This rewrites the software on ${name} as` : `This replaces Apple's software on ${name} with`} ${version}. Your music stays.`,
-    `First we save a copy of its software on this Mac, ${where}. We keep it there.`,
+    `First we save a copy of its software on this ${w.computer}, ${where}. We keep it there.`,
     "If the install stops part way, for example because the cable comes out, your iPod won't start until that copy is put back.",
-    "To put it back at any time, plug the iPod into this Mac, open this app and choose Put back a saved copy. If the iPod won't start, first hold Menu + centre until the Apple logo, then centre + Play. After an install that stopped part way, the app offers Put it back as it was instead.",
-    "Apple's restore in Finder is the last resort. It erases your music, and it may not work for this iPod on a current Mac.",
+    `To put it back at any time, plug the iPod into this ${w.computer}, open this app and choose Put back a saved copy. If the iPod won't start, first hold Menu + centre until the Apple logo, then centre + Play. After an install that stopped part way, the app offers Put it back as it was instead.`,
+    w.lastResort,
   ];
 }
 
@@ -171,8 +172,8 @@ function artCaption(art: Art | null): string[] {
   return art.withoutArt ? [made, `The other ${art.withoutArt} have no picture in their music files.`] : [made];
 }
 
-function doneCaption(s: State, chosen: Extension[]): string {
-  const done = "Done. Eject it in Finder and unplug it; it restarts with RainbOS.";
+function doneCaption(s: State, chosen: Extension[], w: Words): string {
+  const done = `Done. Eject it in ${w.fileManager} and unplug it; it restarts with RainbOS.`;
   const updated = (e: Extension) => ["update", "replace"].includes(changeOf(s, e.id) ?? "");
   // Where values read as places ("Settings › Gapless") or as scopes ("Everywhere"), so each follows its name.
   const lines = chosen.map((e) => `${e.name}${updated(e) ? ", updated" : ""}: ${e.where}.`);
@@ -197,7 +198,7 @@ function progressScreen(s: State): Screen {
   };
 }
 
-export function screenFor(s: State, peek: string | null): Screen {
+export function screenFor(s: State, peek: string | null, w: Words = HERE): Screen {
   const extensions = s.release?.extensions ?? [];
   const chosen = extensions.filter((e) => s.chosen.includes(e.id));
   switch (s.phase) {
@@ -207,7 +208,7 @@ export function screenFor(s: State, peek: string | null): Screen {
       return {
         title: "About",
         rows: s.player ? [s.player.name, s.player.capacity, `Version ${s.player.software}`].map((label) => ({ label, plain: true })) : [],
-        caption: "Reading your iPod's software. macOS asks for your password first. If Finder offers to restore the iPod, choose Cancel.",
+        caption: `Reading your iPod's software. ${w.asksPermission}.${w.offersRestore ? ` If ${w.appleApp} offers to restore the iPod, choose Cancel.` : ""}`,
       };
     case "fetching":
       return { title: "RainbOS", rows: [], caption: "Getting the newest RainbOS and its features from GitHub, and checking every file." };
@@ -217,7 +218,7 @@ export function screenFor(s: State, peek: string | null): Screen {
       return {
         title: "Not supported",
         rows: [],
-        caption: refusalCaption(s) + (canRestore(s) ? " A copy of its software is saved on this Mac, and we can put it back." : ""),
+        caption: refusalCaption(s, w) + (canRestore(s) ? ` A copy of its software is saved on this ${w.computer}, and we can put it back.` : ""),
       };
     case "rockbox":
       return {
@@ -231,13 +232,12 @@ export function screenFor(s: State, peek: string | null): Screen {
         return {
           title: "Unfinished",
           rows: [],
-          caption:
-            "This writes the saved copy back over your iPod's software and checks it. Your music stays. macOS asks for your password first; keep the iPod connected until it's done.",
+          caption: `This writes the saved copy back over your iPod's software and checks it. Your music stays. ${w.asksPermission}; keep the iPod connected until it's done.`,
         };
       return { title: "Unfinished", rows: [], caption: unfinishedCaption(s) };
     case "restore":
       if (s.restoring) return progressScreen(s);
-      return { title: "Saved copies", rows: [], caption: restoreCaption(s) };
+      return { title: "Saved copies", rows: [], caption: restoreCaption(s, w) };
     case "firmware":
       return {
         title: "iPod",
@@ -271,8 +271,8 @@ export function screenFor(s: State, peek: string | null): Screen {
       return { title: "Stopped", rows: [], caption: s.problem ?? "Something went wrong." };
     case "done":
       return s.restored
-        ? { title: "iPod", rows: MAIN_MENU.slice(0, 3).map((label) => ({ label })), caption: `Back as it was. Eject it in Finder and unplug it.${s.note ? `\n\n${s.note}` : ""}` }
-        : { title: "Music", rows: onScreen(menu("Music", chosen, null)), caption: doneCaption(s, chosen) };
+        ? { title: "iPod", rows: MAIN_MENU.slice(0, 3).map((label) => ({ label })), caption: `Back as it was. Eject it in ${w.fileManager} and unplug it.${s.note ? `\n\n${s.note}` : ""}` }
+        : { title: "Music", rows: onScreen(menu("Music", chosen, null)), caption: doneCaption(s, chosen, w) };
   }
 }
 
@@ -285,13 +285,13 @@ const songs = (n: number) => `${n} ${n === 1 ? "song" : "songs"}`;
  * The notice about the music library, shown after the iPod is recognised only when its library is out of step with
  * its music files. Missing and unlisted files are reported and left alone; only the sizes are repaired.
  */
-export function musicNotice(s: State): MusicNotice | null {
+export function musicNotice(s: State, w: Words = HERE): MusicNotice | null {
   const m = s.music;
   if (!m || s.musicDismissed || !["firmware", "features", "confirm", "done"].includes(s.phase)) return null;
   if (s.repairingMusic) return { lines: ["Repairing your iPod's music library…"], repair: false, busy: true };
   const lines: string[] = [];
   if (s.musicFixed !== null)
-    lines.push(`Repaired ${songs(s.musicFixed)}: they play to the end now. We kept a copy of the old music library on this Mac.`);
+    lines.push(`Repaired ${songs(s.musicFixed)}: they play to the end now. We kept a copy of the old music library on this ${w.computer}.`);
   if (m.wrongSizes)
     lines.push(
       `${m.wrongSizes} of ${songs(m.tracks)} may stop early or be skipped: your iPod's music library lists them as smaller than their files.`,
@@ -304,8 +304,6 @@ export function musicNotice(s: State): MusicNotice | null {
   if (left.length) lines.push(`${left.join(", and ")}. We leave these as they are.`);
   if (!lines.length) return null;
   if (m.appleSync && (m.wrongSizes || s.musicFixed))
-    lines.push(
-      "Finder's sync wrote this library after RainbOS was installed. To stop it happening again, turn off \"Automatically sync when this iPod is connected\" in Finder.",
-    );
+    lines.push(w.syncNotice);
   return { lines, repair: m.wrongSizes > 0, busy: false };
 }

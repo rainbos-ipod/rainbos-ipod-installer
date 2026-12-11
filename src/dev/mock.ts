@@ -1,8 +1,9 @@
-// Development only. A pretend player, Mac and release (as if downloaded from GitHub) behind the seam, in memory.
+// Development only. A pretend player, computer and release (as if downloaded from GitHub) behind the seam, in memory.
 // Nothing here touches a disk.
 // Each scenario decides what the pretend player and Downloads hold; the mock then behaves as the real commands
 // will, including remembering an accepted file and what an install put on the player.
 import type { Backend, Backup, MusicCheck, OnPlayer, PlayerReport, Progress, Refusal, Release, StockFile } from "../backend/seam";
+import { HERE } from "../ui/system";
 import type { Scenario } from "./scenarios";
 
 const STOCK_NAME = "iPod_4.3.1.1.ipsw";
@@ -110,7 +111,7 @@ const saved = (takenAt: string, holds: Backup["holds"], problem: string | null =
 });
 const CHANGED = "It has changed since it was saved, or its record is missing, so it can't be trusted or written back.";
 
-/** The saved copies each scenario's Mac holds: those an earlier install took, newest first. */
+/** The saved copies each scenario's computer holds: those an earlier install took, newest first. */
 const BACKUPS: Partial<Record<Scenario, Backup[]>> = {
   update: [saved("2026-12-04T20:15:00Z", "rainbos"), saved("2026-11-30T19:02:00Z", "apple")],
   "music-drift": [saved("2026-12-01T18:40:00Z", "apple")],
@@ -122,7 +123,7 @@ const BACKUPS: Partial<Record<Scenario, Backup[]>> = {
 const REFUSALS: Partial<Record<Scenario, Refusal>> = {
   "earlier-build": { kind: "earlier-build" },
   "unexpected-layout": { kind: "unexpected-layout", detail: "no FAT32 music volume in its partition table" },
-  unreadable: { kind: "unreadable", detail: "macOS didn't give read access" },
+  unreadable: { kind: "unreadable", detail: `${HERE.system} didn't give read access` },
 };
 
 export type MockOptions = {
@@ -267,7 +268,7 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
     async readRelease() {
       if (offline) {
         offline = false;
-        throw new Error("This Mac couldn't reach GitHub to get RainbOS. Check that it's online, then try again.");
+        throw new Error(`This ${HERE.computer} couldn't reach GitHub to get RainbOS. Check that it's online, then try again.`);
       }
       return structuredClone(RELEASE);
     },

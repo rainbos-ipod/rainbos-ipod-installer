@@ -1,13 +1,13 @@
 //! The seam's commands, answered from `installer-core`.
 
 use crate::stock::{self, StockCheck, StockFile};
-use installer_core::attached::{self, MacDisk, MacOs};
 use installer_core::download;
 use installer_core::install::{self, Installed};
 use installer_core::intent;
 use installer_core::model::Model;
 use installer_core::music;
 use installer_core::on_player::{self, OnPlayer};
+use installer_core::platform::{self, Host, HostDisk};
 use installer_core::recover::{self, Restored};
 use installer_core::release::{self, Release};
 use installer_core::store;
@@ -51,8 +51,8 @@ pub fn supported_model() -> SupportedModel {
     SupportedModel::from(&Model::ipod_4g_mono())
 }
 
-/// The players' watch: one thread looks at the Mac every second and sends each change to every window that
-/// watches, so a window that watches twice, as React does in development, never makes macOS ask twice.
+/// The players' watch: one thread looks at the computer every second and sends each change to every window that
+/// watches, so a window that watches twice, as React does in development, never makes the system ask twice.
 #[derive(Default)]
 pub struct Watchers(Arc<Mutex<Subscribers>>);
 
@@ -89,7 +89,7 @@ pub fn watch_player(on_change: Channel<Option<Report>>, watchers: State<Watchers
         s.started = true;
         let shared = Arc::clone(&watchers.0);
         std::thread::spawn(move || {
-            let mut watcher = Watcher::new(MacOs, Model::ipod_4g_mono(), intent::state_dir());
+            let mut watcher = Watcher::new(Host, Model::ipod_4g_mono(), intent::state_dir());
             loop {
                 watcher.poll(&mut |report| shared.lock().expect("the watchers' lock").publish(report));
                 shared.lock().expect("the watchers' lock").disk = watcher.disk().cloned();
@@ -339,7 +339,9 @@ impl Outcome {
 fn restore_outcome(result: Result<Option<String>, String>) -> Outcome {
     match result {
         Ok(left) => Outcome {
-            note: left.map(|why| format!("The RainbOS folder couldn't be removed ({why}). You can delete it in Finder.")),
+            note: left.map(|why| {
+                format!("The RainbOS folder couldn't be removed ({why}). You can delete it in {}.", platform::FILE_MANAGER)
+            }),
             ..Outcome::from(Ok(()))
         },
         Err(m) => Outcome::from::<()>(Err(m)),
@@ -369,7 +371,7 @@ fn osos_on_player(report: &Report) -> Option<&str> {
 #[tauri::command]
 pub async fn read_installed(player_id: String, watchers: State<'_, Watchers>) -> Result<OnPlayer, String> {
     let (_, disk) = attached(&watchers.0, &player_id)?;
-    let volume = attached::mount_point(&disk.bsd).ok_or(
+    let volume = platform::mount_point(&disk.bsd).ok_or(
         "Your iPod's music volume isn't mounted, so we can't see which features it has. Unplug it and plug it in again.",
     )?;
     on_player::read(&volume)
@@ -420,7 +422,7 @@ impl From<Result<music::Repaired, String>> for MusicRepairView {
 
 fn music_volume(shared: &Mutex<Subscribers>, player_id: &str) -> Result<PathBuf, String> {
     let (_, disk) = attached(shared, player_id)?;
-    attached::mount_point(&disk.bsd)
+    platform::mount_point(&disk.bsd)
         .ok_or_else(|| "Your iPod's music volume isn't mounted. Unplug it and plug it in again.".to_string())
 }
 
@@ -478,7 +480,7 @@ pub async fn core_is_current(
 }
 
 /// Backs up, builds, writes and copies the extensions onto the attached player, streaming progress, then
-/// reports the player as it is now to every window that watches. The write asks macOS for permission first.
+/// reports the player as it is now to every window that watches. The write asks the system for permission first.
 #[tauri::command]
 pub async fn install(
     request: InstallRequest,
@@ -536,8 +538,8 @@ fn install_now(
         let count = p.count.map(|(done, total)| Count { done, total, unit: "albums".into() });
         let _ = on_progress.send(Progress { steps: steps.clone(), done: p.done, count });
     };
-    let mut mac = MacDisk::new(&disk.bsd, model.clone());
-    let done = install::run(&mut mac, &model, &intent::state_dir(), &req, &mut progress)?;
+    let mut target = HostDisk::new(&disk.bsd, model.clone());
+    let done = install::run(&mut target, &model, &intent::state_dir(), &req, &mut progress)?;
     if let Some(install::Art::Failed(why)) = &done.art {
         eprintln!("album art was not made: {why}");
     }
@@ -560,15 +562,25 @@ pub async fn find_unfinished(player_id: String) -> Option<UnfinishedView> {
     recover::unfinished(&intent::state_dir(), &player_id).map(|u| UnfinishedView { started_at: store::iso8601(u.started_at_unix) })
 }
 
-/// The folder on this Mac that holds `player_id`'s backups, for the warning before a write. Refuses an id that isn't
-/// one.
+/// The folder on this computer that holds `player_id`'s backups, for the warning before a write. Refuses an id that
+/// isn't one.
 #[tauri::command]
 pub fn backup_folder(player_id: String) -> Result<String, String> {
     let dir = store::dir(&intent::state_dir(), &player_id)?;
-    Ok(home_as_tilde(&dir, std::env::var_os("HOME").map(PathBuf::from).as_deref()))
+    Ok(shown_folder(&dir))
 }
 
-/// `path` with the home folder written as ~, as a person reads it in Finder's Go to Folder.
+/// A folder as the person would type it: with the home folder written as ~, except on Windows, where ~ means
+/// nothing and the whole path is clearer.
+fn shown_folder(dir: &Path) -> String {
+    #[cfg(windows)]
+    return dir.display().to_string();
+    #[cfg(not(windows))]
+    return home_as_tilde(dir, std::env::var_os("HOME").map(PathBuf::from).as_deref());
+}
+
+/// `path` with the home folder written as ~, as a person reads it in Finder's Go to Folder or a terminal.
+#[cfg(not(windows))]
 fn home_as_tilde(path: &Path, home: Option<&Path>) -> String {
     match home.filter(|h| !h.as_os_str().is_empty()).and_then(|h| path.strip_prefix(h).ok()) {
         Some(rest) => format!("~/{}", rest.display()),
@@ -618,7 +630,7 @@ impl From<&recover::Saved> for BackupView {
     }
 }
 
-/// The saved copies of this player's software on this Mac, newest first.
+/// The saved copies of this player's software on this computer, newest first.
 #[tauri::command]
 pub async fn find_backups(player_id: String) -> Vec<BackupView> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -640,8 +652,8 @@ pub struct RestoreRequest {
 }
 
 /// Writes a saved copy back over the attached player, the one named or the one its unfinished install started from,
-/// streaming progress, then reports the player as it is now to every window that watches. The write asks macOS for
-/// permission first.
+/// streaming progress, then reports the player as it is now to every window that watches. The write asks the system
+/// for permission first.
 #[tauri::command]
 pub async fn restore_backup(
     request: RestoreRequest,
@@ -673,11 +685,11 @@ fn restore_now(
     let mut progress = |done| {
         let _ = on_progress.send(Progress { steps: steps.clone(), done, count: None });
     };
-    let mut mac = MacDisk::new(&disk.bsd, model.clone());
+    let mut target = HostDisk::new(&disk.bsd, model.clone());
     let state = intent::state_dir();
     let done = match &request.backup {
-        Some(name) => recover::put_back(&mut mac, &model, &state, player, name, request.remove_rainbos, &mut progress)?,
-        None => recover::run(&mut mac, &model, &state, player, &mut progress)?,
+        Some(name) => recover::put_back(&mut target, &model, &state, player, name, request.remove_rainbos, &mut progress)?,
+        None => recover::run(&mut target, &model, &state, player, &mut progress)?,
     };
     if let Some(why) = &done.tidy_problem {
         eprintln!("the music volume's temporary files were not deleted: {why}");
@@ -693,6 +705,7 @@ mod tests {
     use installer_core::release::{Card, Extension, MenuItem};
     use serde_json::json;
 
+    #[cfg(not(windows))]
     #[test]
     fn the_backup_folder_is_named_from_the_home_folder() {
         let home = Path::new("/Users/kim");
@@ -792,7 +805,10 @@ mod tests {
         assert_eq!(serde_json::to_value(made).unwrap(), json!({"ok": true, "art": {"kind": "made", "withArt": 1, "withoutArt": 780}}));
         assert_eq!(
             serde_json::to_value(restore_outcome(Ok(Some("Permission denied".into())))).unwrap(),
-            json!({"ok": true, "note": "The RainbOS folder couldn't be removed (Permission denied). You can delete it in Finder."})
+            json!({"ok": true, "note": format!(
+                "The RainbOS folder couldn't be removed (Permission denied). You can delete it in {}.",
+                platform::FILE_MANAGER
+            )})
         );
         assert_eq!(serde_json::to_value(restore_outcome(Ok(None))).unwrap(), json!({"ok": true}));
         let failed = ArtView::from(&install::Art::Failed("no iTunesDB".into()));
