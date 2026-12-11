@@ -829,7 +829,7 @@ fn installs_updates_recovers_and_restores_on_a_scratch_windows_disk() {
     assert!(install::run(&mut disk, &model(), &state, &req, &mut |_| {}).unwrap().backup.is_none());
     drop(disk);
     assert_eq!(firmware_area_of(&bsd), installed);
-    assert_eq!(volume::extensions(&volume).unwrap(), both);
+    assert_eq!(volume::extensions(&volume).unwrap(), ids(&["album-art", "album-artists"]));
 
     // A write cut off part way brings the volume back, and recovery writes the backup taken before it.
     let second = versioned(&dir, "0.3", 0x1000, "deadbeef0badf00d");
