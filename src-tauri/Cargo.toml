@@ -4,6 +4,6 @@ members = ["crates/album-art", "crates/app", "crates/firmware-format", "crates/i
 
 [workspace.package]
 edition = "2021"
-version = "0.6.0"
+version = "0.6.1"
 publish = false
 license = "GPL-3.0-only"
