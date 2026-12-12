@@ -30,7 +30,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE-WITH-THE-CONTENTS-OF-rainbos-updater.key.pub",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU1QTRGNDc3NjhEMDc2N0YKUldSL2R0Qm9kL1NrNVFxZVdaOUt2a1VEcFRxYlNqa2hGcDB1amVKcjhXVUp3aTNVMDB3WVByMW4K",
       "endpoints": ["https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/latest/download/latest.json"],
       "requireSignedVersion": true,
       "windows": { "installMode": "passive" }
