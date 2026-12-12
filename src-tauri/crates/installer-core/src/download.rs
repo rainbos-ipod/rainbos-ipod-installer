@@ -154,6 +154,18 @@ fn semver(s: &str) -> Option<(u32, u32, u32)> {
     parts.next().is_none().then_some(v)
 }
 
+/// Whether the app's version, which may carry a prerelease suffix such as `-beta.1`, is `needed` or newer. A
+/// prerelease comes before its own version, so 0.6.0-beta.1 is newer than 0.5.9 but older than 0.6.0.
+fn app_is_at_least(app_version: &str, needed: (u32, u32, u32)) -> bool {
+    let (number, prerelease) = match app_version.split_once('-') {
+        Some((n, _)) => (n, true),
+        None => (app_version, false),
+    };
+    match semver(number) {
+        Some(app) => app > needed || (app == needed && !prerelease),
+        None => false,
+    }
+}
 /// An extension id: lower-case words joined by hyphens, at most 19 characters. It names the file on the player.
 fn is_id(s: &str) -> bool {
     (1..=19).contains(&s.len())
@@ -294,8 +306,7 @@ pub fn release(source: &Source, cache: &Path, app_version: &str, model: &Model) 
     let release_version = semver(version).ok_or_else(|| unreadable(&format!("{version:?} is not a version such as 0.2.0")))?;
     let needs = &manifest.minimum_installer_version;
     let needed = semver(needs).ok_or_else(|| unreadable(&format!("{needs:?} is not a version such as 0.2.0")))?;
-    let app = semver(app_version).unwrap_or_default();
-    if needed > app {
+    if !app_is_at_least(app_version, needed) {
         return Err(problem(format!(
             "RainbOS {version} needs version {needs} or newer of the RainbOS iPod Installer, and this is \
              {app_version}. Download the newest installer, then try again."
@@ -436,5 +447,15 @@ mod tests {
         assert_eq!(semver("1.2"), None);
         assert_eq!(semver("1.2.x"), None);
         assert_eq!(semver("1.2.3.4"), None);
+    }
+
+    #[test]
+    fn a_prerelease_app_is_newer_than_earlier_releases_and_older_than_its_own() {
+        assert!(app_is_at_least("0.6.0-beta.1", (0, 2, 0)));
+        assert!(app_is_at_least("0.6.0-beta.1", (0, 5, 9)));
+        assert!(!app_is_at_least("0.6.0-beta.1", (0, 6, 0)));
+        assert!(app_is_at_least("0.6.0", (0, 6, 0)));
+        assert!(!app_is_at_least("0.5.1", (0, 6, 0)));
+        assert!(!app_is_at_least("not a version", (0, 0, 1)));
     }
 }
