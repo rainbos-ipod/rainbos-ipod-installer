@@ -35,6 +35,9 @@ software before it changes anything, so you can put it back at any time.
 5. Tick the features you want, check the summary and click Install. The app saves a copy of your iPod's software,
    writes RainbOS, and tells you when to eject.
 
+The app tells you when a new version of it is out, and installs it when you click Update. If you installed the
+`.deb`, it links to the new `.deb` instead.
+
 ## Change features or update
 
 Open the app and plug the iPod in again. It shows the features you have, ticked, and marks any that have an update.

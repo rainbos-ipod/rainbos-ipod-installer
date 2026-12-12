@@ -134,13 +134,32 @@ pub async fn check_stock(app: AppHandle, path: String) -> Result<StockCheck, Str
     Ok(stock::check(Path::new(&path), &Model::ipod_4g_mono(), &memory_dir(&app)?))
 }
 
-/// Opens one of the model entry's links to Apple's software in the person's browser, and nothing else.
+/// Opens one of the model entry's links to Apple's software, or a page of the app's own releases, in the person's
+/// browser, and nothing else.
 #[tauri::command]
 pub fn open_link(app: AppHandle, url: String) -> Result<(), String> {
-    if !stock::is_apple_link(&url, &Model::ipod_4g_mono()) {
-        return Err(format!("{url} is not one of Apple's links for this iPod"));
+    if !stock::is_apple_link(&url, &Model::ipod_4g_mono()) && !is_release_page(&url) {
+        return Err(format!("{url} is not one of Apple's links for this iPod or a release of this app"));
     }
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+const RELEASES: &str = "https://github.com/rainbos-ipod/rainbos-ipod-installer/releases";
+
+/// The app's releases page, or one of its releases, where an update's notes and files are.
+fn is_release_page(url: &str) -> bool {
+    url.strip_prefix(RELEASES).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// True when the updater installs an update here. A Linux build outside an AppImage came from the .deb, which the
+/// package manager owns, so the app sends the person to the release page instead.
+#[tauri::command]
+pub fn self_updates() -> bool {
+    installs_updates(std::env::consts::OS, std::env::var_os("APPIMAGE").is_some())
+}
+
+fn installs_updates(os: &str, appimage: bool) -> bool {
+    os != "linux" || appimage
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -704,6 +723,23 @@ mod tests {
     use installer_core::patch::Patch;
     use installer_core::release::{Card, Extension, MenuItem};
     use serde_json::json;
+
+    #[test]
+    fn only_the_apps_own_releases_open_beside_apples_links() {
+        assert!(is_release_page("https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/tag/v0.7.0-linux-windows-beta"));
+        assert!(is_release_page("https://github.com/rainbos-ipod/rainbos-ipod-installer/releases"));
+        assert!(!is_release_page("https://github.com/rainbos-ipod/rainbos-ipod-installer/releases.evil.example/x"));
+        assert!(!is_release_page("https://github.com/someone/else/releases/tag/v1"));
+        assert!(!is_release_page("http://github.com/rainbos-ipod/rainbos-ipod-installer/releases"));
+    }
+
+    #[test]
+    fn only_a_linux_build_outside_an_appimage_leaves_updates_to_the_person() {
+        assert!(installs_updates("macos", false));
+        assert!(installs_updates("windows", false));
+        assert!(installs_updates("linux", true));
+        assert!(!installs_updates("linux", false));
+    }
 
     #[cfg(not(windows))]
     #[test]

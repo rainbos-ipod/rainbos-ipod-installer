@@ -14,7 +14,9 @@ export type Scenario =
   | "rockbox"
   | "earlier-build"
   | "unexpected-layout"
-  | "unreadable";
+  | "unreadable"
+  | "app-update"
+  | "app-update-deb";
 
 export const SCENARIOS: { id: Scenario; label: string }[] = [
   { id: "fresh-found", label: "First install, Apple's file already in Downloads" },
@@ -30,6 +32,8 @@ export const SCENARIOS: { id: Scenario; label: string }[] = [
   { id: "earlier-build", label: "The iPod has older Apple software" },
   { id: "unexpected-layout", label: "The iPod's disk isn't laid out as expected" },
   { id: "unreadable", label: "The iPod can't be read" },
+  { id: "app-update", label: "A newer version of this app is out" },
+  { id: "app-update-deb", label: "A newer version of this app is out, installed from the .deb" },
 ];
 
 export function isScenario(s: string | null): s is Scenario {

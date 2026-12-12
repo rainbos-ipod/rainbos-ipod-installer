@@ -1,8 +1,10 @@
-// The installer's window: header, the big iPod with its caption, the feature list beside it on the features and
-// review steps or the saved copies when one is put back, and the main button.
+// The installer's window: header, the notices about a newer app and the music library, the big iPod with its
+// caption, the feature list beside it on the features and review steps or the saved copies when one is put back, and
+// the main button.
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { Backend, Player } from "../backend/seam";
 import { canRestore, createInstaller } from "../flow/installer";
+import { createUpdater } from "../flow/update";
 import Action from "./Action";
 import Backups from "./Backups";
 import { CornerStripes, Steps, Wordmark } from "./Chrome";
@@ -12,12 +14,16 @@ import MusicNotice from "./MusicNotice";
 import { lookFor } from "./looks";
 import Review from "./Review";
 import { screenFor } from "./screen";
+import UpdateNotice from "./UpdateNotice";
 import Warning from "./Warning";
 
 export default function App({ backend }: { backend: Backend }) {
   const installer = useMemo(() => createInstaller(backend), [backend]);
   useEffect(() => installer.start(), [installer]);
   const state = useSyncExternalStore(installer.subscribe, installer.getState);
+  const updater = useMemo(() => createUpdater(backend), [backend]);
+  useEffect(() => updater.start(), [updater]);
+  const update = useSyncExternalStore(updater.subscribe, updater.getState);
   const [peek, setPeek] = useState<string | null>(null);
   const screen = screenFor(state, peek);
 
@@ -30,6 +36,7 @@ export default function App({ backend }: { backend: Backend }) {
         <PlayerLabel player={state.player} />
       </header>
 
+      <UpdateNotice update={update} updater={updater} state={state} backend={backend} />
       <MusicNotice state={state} installer={installer} />
 
       <main className="flex flex-1 items-start justify-center gap-16 px-8">

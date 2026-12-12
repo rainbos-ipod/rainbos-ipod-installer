@@ -2,6 +2,9 @@
 // in src-tauri/crates/app. Progress and player reports arrive over a Channel; dropped files over Tauri's drop event.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type Update } from "@tauri-apps/plugin-updater";
+import { releasePage } from "../flow/update";
 import type { Backend, Command, PlayerReport, Progress } from "./seam";
 
 /** The commands the Rust side implements so far. Each later ticket adds its own when it makes one real. */
@@ -23,7 +26,12 @@ export const BUILT: readonly Command[] = [
   "restoreBackup",
   "backupFolder",
   "findBackups",
+  "checkUpdate",
+  "installUpdate",
 ];
+
+/** The update the last check found, which `installUpdate` installs. */
+let found: Update | null = null;
 
 export const tauriBackend: Backend = {
   supportedModel: () => invoke("supported_model"),
@@ -61,5 +69,24 @@ export const tauriBackend: Backend = {
     const channel = new Channel<Progress>();
     channel.onmessage = onProgress;
     return invoke("restore_backup", { request, onProgress: channel });
+  },
+  // Tauri's updater plugin checks the manifest, downloads, checks the signature against the public key in
+  // tauri.conf.json and installs. On Windows the .msi's installer closes the app and opens it again itself.
+  async checkUpdate() {
+    found = await check();
+    if (!found) return null;
+    const installs = await invoke<boolean>("self_updates");
+    return { version: found.version, notes: found.body ?? "", installs, page: releasePage(found.rawJson) };
+  },
+  async installUpdate(onProgress) {
+    if (!found) throw new Error("There is no update to install");
+    let done = 0;
+    let total: number | null = null;
+    await found.downloadAndInstall((event) => {
+      if (event.event === "Started") total = event.data.contentLength ?? null;
+      else if (event.event === "Progress") done += event.data.chunkLength;
+      onProgress({ done, total });
+    });
+    await relaunch();
   },
 };

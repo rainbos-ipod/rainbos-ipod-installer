@@ -176,6 +176,20 @@ export type InstallRequest = {
   removeRockbox: boolean;
 };
 
+/** A newer version of this app, from the update manifest its newest release publishes. */
+export type AppUpdate = {
+  version: string;
+  /** What's new, as the manifest says it, in plain text that may hold links. */
+  notes: string;
+  /** The updater installs it here. False for the .deb, which the package manager owns. */
+  installs: boolean;
+  /** The release page that holds this computer's new files, for a build that doesn't install them itself. */
+  page: string;
+};
+
+/** How far an update's download has got, in bytes; `total` is null when the server didn't say. */
+export type Download = { done: number; total: number | null };
+
 export type Unsubscribe = () => void;
 
 export interface Backend {
@@ -236,6 +250,16 @@ export interface Backend {
    * resolves ok, `watchPlayer` reports the player again as the copy has it.
    */
   restoreBackup(request: RestoreRequest, onProgress: (p: Progress) => void): Promise<Outcome>;
+  /**
+   * Asks GitHub for a newer version of this app: the update, or null when this one is the newest. Rejects when
+   * GitHub can't be reached or the manifest can't be read. Ticket 0171.
+   */
+  checkUpdate(): Promise<AppUpdate | null>;
+  /**
+   * Downloads the update `checkUpdate` found, checks its signature, installs it and restarts the app, so it resolves
+   * only in development. Rejects, with nothing installed, when the download or its signature fails. Ticket 0171.
+   */
+  installUpdate(onProgress: (d: Download) => void): Promise<void>;
 }
 
 export type Command = keyof Backend;

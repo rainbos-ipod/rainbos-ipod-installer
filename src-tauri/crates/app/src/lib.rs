@@ -11,6 +11,8 @@ pub fn run() {
         .manage(commands::Releases::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
             commands::supported_model,
             commands::watch_player,
@@ -29,6 +31,7 @@ pub fn run() {
             commands::restore_backup,
             commands::find_backups,
             commands::backup_folder,
+            commands::self_updates,
         ])
         .run(tauri::generate_context!())
         .expect("the installer's window opens");

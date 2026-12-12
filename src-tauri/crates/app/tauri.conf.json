@@ -27,5 +27,13 @@
     "macOS": { "signingIdentity": "-", "hardenedRuntime": true },
     "license": "GPL-3.0-only",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico", "icons/icon.png"]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "REPLACE-WITH-THE-CONTENTS-OF-rainbos-updater.key.pub",
+      "endpoints": ["https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/latest/download/latest.json"],
+      "requireSignedVersion": true,
+      "windows": { "installMode": "passive" }
+    }
   }
 }

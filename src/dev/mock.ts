@@ -7,6 +7,7 @@ import { HERE } from "../ui/system";
 import type { Scenario } from "./scenarios";
 
 const STOCK_NAME = "iPod_4.3.1.1.ipsw";
+const APP_RELEASES = "https://github.com/rainbos-ipod/rainbos-ipod-installer/releases";
 const DOWNLOADS = "/Users/you/Downloads";
 
 const MODEL = {
@@ -274,6 +275,24 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
     },
     readInstalled: async () => structuredClone(onPlayer),
     checkMusic: async () => ({ ...music }),
+    async checkUpdate() {
+      if (scenario !== "app-update" && scenario !== "app-update-deb") return null;
+      await wait(readMs);
+      return {
+        version: "9.9.0",
+        notes: `See what's new in 9.9.0: ${APP_RELEASES}/tag/v9.9.0`,
+        installs: scenario === "app-update",
+        page: `${APP_RELEASES}/tag/v9.9.0-linux-windows-beta`,
+      };
+    },
+    // Downloads nothing and, unlike the real one, can't restart the app.
+    async installUpdate(onProgress) {
+      const total = 24_000_000;
+      for (let done = 0; done <= total; done += total / 12) {
+        onProgress({ done, total });
+        await wait(stepMs / 4);
+      }
+    },
     async repairMusic() {
       const fixed = music.wrongSizes;
       if (fixed) await wait(stepMs);
