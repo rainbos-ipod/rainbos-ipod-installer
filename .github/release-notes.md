@@ -40,7 +40,7 @@ This app is not signed or notarised by Apple yet, so macOS refuses to open it th
 not check it for malicious software. To open it:
 
 1. Open RainbOS iPod Installer from Applications. macOS refuses it; click **Done**.
-2. Open **System Settings**, choose **Privacy & Security**, and scroll down to Security. It names Rainbow iPod
+2. Open **System Settings**, choose **Privacy & Security**, and scroll down to Security. It names RainbOS iPod
    Installer with an **Open Anyway** button; the button appears for about an hour after step 1.
 3. Click **Open Anyway**, then **Open Anyway** again in the dialog, and enter your Mac's password if asked.
 
