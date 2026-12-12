@@ -66,8 +66,9 @@ too, when the repository has the six signing secrets: `APPLE_CERTIFICATE`, `APPL
 the app from them, and `scripts/build-mac.sh` notarises the `.dmg`; the workflow then checks both with `codesign`,
 `spctl` and `stapler`. Without the secrets, as in a fork or a local build, the app is ad-hoc signed and not
 notarised, and the release notes say how to open it. The app needs no entitlements, since `authopen` is a separate
-system program that opens the raw disk and hands back the descriptor. The README's "Setting up signing" lists the
-commands that set the secrets. A release build downloads the firmware release from
+system program that opens the raw disk and hands back the descriptor. To set the secrets, export the certificate
+with its key as a `.p12` and run `base64 -i cert.p12 | gh secret set APPLE_CERTIFICATE`, then `gh secret set` for
+the password, the identity's name, the API key's issuer and ID, and `gh secret set APPLE_API_KEY_P8 < AuthKey_<ID>.p8`. A release build downloads the firmware release from
 GitHub: the local release folder a development build falls back to is behind `debug_assertions`, and only an
 explicit `RAINBOS_RELEASE` points a release build elsewhere.
 

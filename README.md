@@ -24,11 +24,8 @@ software before it changes anything, so you can put it back at any time.
      runnable, then open it. On Debian or Ubuntu, install the `.deb` with
      `sudo apt install ./RainbOS-iPod-Installer-*.deb`.
    - Windows: the `.msi`. Open it to install the app.
-2. Open the app.
-   - Mac: a release signed and notarised by Apple opens like any other app. If the release notes say how to open
-     an unsigned app, macOS warns you the first time: on macOS 15 or later, open System Settings, go to Privacy &
-     Security and click Open Anyway. On macOS 14 or earlier, right-click the app and choose Open.
-   - Windows: the `.msi` isn't signed yet, so SmartScreen stops it. Click More info, then Run anyway.
+2. Open the app. On Windows, the `.msi` isn't signed yet, so SmartScreen stops it the first time.
+   Click More info, then Run anyway.
 3. Put the iPod in disk mode and plug it in. Hold Menu and the centre button until the Apple logo shows, then hold
    the centre button and Play until the disk mode screen shows. The app asks for permission before it reads or writes
    the iPod: macOS and Linux ask for your password, and Windows asks for administrator permission. On Windows, an
@@ -125,78 +122,6 @@ npm run build:mac      # the checks, then the release app, which calls only the 
 `.dmg` and the zipped `.app` in `build/mac/`. `scripts/build-mac.sh universal-apple-darwin` builds for Apple
 silicon and Intel at once (it needs the `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets), and
 `--no-checks` skips the tests. A release build downloads the firmware release from GitHub and holds no mock.
-
-## Releasing the app
-
-The app releases on its own, apart from the firmware. Its version is `version` in `src-tauri/Cargo.toml`'s
-`[workspace.package]`, which the bundle uses too. To release, set that version, commit, and push a tag `v` and the
-version, such as `v0.2.0`; a suffix such as `v0.3.0-beta.1` makes a prerelease. The release workflow
-(`.github/workflows/release.yml`) checks the tag matches the version, and runs `scripts/build-mac.sh
-universal-apple-darwin`, `scripts/build-linux.sh` and `scripts/build-windows.sh`. They build the Mac `.dmg` and
-zipped `.app`, the Linux AppImage and `.deb`, and the Windows `.msi`, all x86_64 apart from the universal Mac app.
-For a prerelease tag, the workflow attaches every file to one draft prerelease. For a regular tag such as `v0.6.0`,
-it attaches the Mac files to a draft release on that tag, and the Linux and Windows files to a draft beta
-prerelease on a new tag, `v0.6.0-linux-windows-beta`, at the same commit. On a regular version the Linux and
-Windows files' names say beta, such as `RainbOS-iPod-Installer-0.6.0-beta-linux-x86_64.AppImage`. GitHub makes the
-beta's tag when you publish the beta, and the workflow neither runs for that tag nor accepts it as an app tag. The
-notes come from `.github/release-notes.md`, which keeps each part's lines between markers such as `{{#mac}}` and
-`{{/mac}}`. They say how to open an unsigned Mac app, and the beta's notes ask for reports in GitHub issues. Review the drafts
-and publish them. Running the workflow by hand builds the same files as the run's artifacts without releasing.
-
-### Signing the Mac app
-
-The workflow signs and notarises the Mac app when the repository has all six signing secrets in GitHub Actions:
-
-- `APPLE_CERTIFICATE`: the Developer ID Application certificate and its private key, as a base64 `.p12`.
-- `APPLE_CERTIFICATE_PASSWORD`: the `.p12`'s password.
-- `APPLE_SIGNING_IDENTITY`: the certificate's name, such as `Developer ID Application: Your Name (TEAMID)`.
-- `APPLE_API_ISSUER`: the issuer ID of the App Store Connect API key.
-- `APPLE_API_KEY`: the key's ID.
-- `APPLE_API_KEY_P8`: the contents of the key's `AuthKey_<key ID>.p8` file.
-
-With them, Tauri signs the app with Developer ID and the hardened runtime, notarises it with Apple's notary service
-and staples the ticket to it. `scripts/build-mac.sh` then notarises the `.dmg`, which Tauri signs but does not
-notarise, with `xcrun notarytool submit --wait` and staples it with `xcrun stapler staple`, and zips the stapled app.
-The workflow writes the `.p8` to the runner's temporary folder for Tauri, and deletes it after the build. It then
-checks the unzipped app with `codesign --verify --deep --strict` and `spctl --assess --type execute`, and the
-`.dmg` with `spctl` and `xcrun stapler validate`. The release notes leave out the steps for opening an unsigned app.
-
-Without the secrets, as in a fork or a local build, the app is ad-hoc signed (`signingIdentity` `-` in
-`tauri.conf.json`), which Apple silicon needs to run it, and is not notarised, so macOS asks the person to allow it
-once in System Settings, and the release notes say how. If some secrets are set but not all, the workflow stops
-rather than release an unsigned app by mistake. The app needs no entitlements: it reaches the raw disk through
-`/usr/libexec/authopen`, a separate system program that asks for permission and hands back an open file, which the
-hardened runtime allows. The Windows `.msi` is unsigned, so SmartScreen warns before it installs.
-
-To sign locally, build with `APPLE_SIGNING_IDENTITY` set to an identity in your keychain, and with
-`APPLE_API_ISSUER`, `APPLE_API_KEY` and `APPLE_API_KEY_PATH` (the path of the `.p8`) set as well to notarise.
-
-### Setting up signing
-
-You need a paid Apple Developer account. On your Mac:
-
-1. Create a Developer ID Application certificate in the Apple Developer site's Certificates, IDs & Profiles page,
-   and install it in your keychain.
-2. In Keychain Access, export the certificate with its private key as `cert.p12`, and choose a password.
-3. In App Store Connect, under Users and Access, Integrations, create an API key with Developer access. Note the
-   issuer ID and the key ID, and download `AuthKey_<key ID>.p8`.
-4. Find the identity's exact name with `security find-identity -v -p codesigning`.
-
-Then set the secrets from the files, in this repository's folder, so no value appears on the command line or in
-your shell history. Each `gh secret set` without a value asks for it, and does not show what you type:
-
-```sh
-base64 -i cert.p12 | gh secret set APPLE_CERTIFICATE
-gh secret set APPLE_CERTIFICATE_PASSWORD
-gh secret set APPLE_SIGNING_IDENTITY
-gh secret set APPLE_API_ISSUER
-gh secret set APPLE_API_KEY
-gh secret set APPLE_API_KEY_P8 < AuthKey_ABC123.p8
-```
-
-Replace `ABC123` with your key ID. Delete `cert.p12` afterwards, and keep the `.p8` somewhere safe, since Apple
-lets you download it only once. The next release tag builds a signed and notarised app. To go back to ad-hoc
-builds, remove all six with `gh secret delete`.
 
 ## The app
 
