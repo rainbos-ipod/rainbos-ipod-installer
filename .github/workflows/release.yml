@@ -10,6 +10,12 @@
 # all six signing secrets: APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_API_ISSUER,
 # APPLE_API_KEY and APPLE_API_KEY_P8. With none of them, as in a fork, it is ad-hoc signed so Apple silicon runs it,
 # and the release notes say how to open it. Some but not all of them stop the build.
+#
+# With the TAURI_SIGNING_PRIVATE_KEY secret (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD, its password), each build also
+# signs its update file for the app's updater: the Mac's .app.tar.gz, the AppImage and the .msi. A regular release
+# then attaches latest.json, the update manifest, to the Mac release, which GitHub serves as the Latest release's
+# latest.json. A prerelease tag publishes no manifest. Without the secret, as in a fork, there are no update files and
+# no manifest, and the app still builds and runs.
 name: Release
 
 on:
@@ -110,6 +116,8 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: scripts/build-mac.sh "$TARGET"
 
       - name: Remove the notary key
@@ -175,6 +183,9 @@ jobs:
         run: npm ci
 
       - name: Build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: scripts/build-linux.sh
 
       - name: Keep the build
@@ -219,6 +230,9 @@ jobs:
         run: npm ci
 
       - name: Build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: scripts/build-windows.sh
 
       - name: Keep the build
@@ -258,6 +272,19 @@ jobs:
         with:
           name: windows-app
           path: build/release/linux-windows
+
+      # latest.json carries each update file's signature, so the .sig files themselves aren't attached.
+      - name: Write the update manifest
+        run: |
+          if ! compgen -G 'build/release/*/*.sig' > /dev/null; then
+            echo "No update signatures: this release publishes no update manifest."
+          elif [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            echo "A prerelease publishes no update manifest."
+          else
+            node scripts/release.mjs manifest build/release/mac build/release/linux-windows > build/release/mac/latest.json
+            cat build/release/mac/latest.json
+          fi
+          rm -f build/release/*/*.sig
 
       - name: Attach to draft releases
         env:

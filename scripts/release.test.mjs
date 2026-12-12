@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { archLabel, assetNames, betaTag, checkTag, msiVersion, releaseNotes, workspaceVersion } from "./release.mjs";
+import {
+  archLabel,
+  assetNames,
+  betaTag,
+  checkTag,
+  checkUpdaterKey,
+  msiVersion,
+  releaseNotes,
+  updateManifest,
+  workspaceVersion,
+} from "./release.mjs";
 
 const cargo = `[workspace]
 members = ["crates/app"]
@@ -38,6 +48,7 @@ describe("the release's files", () => {
     expect(assetNames("0.2.0", "universal-apple-darwin")).toEqual({
       dmg: "RainbOS-iPod-Installer-0.2.0-mac-universal.dmg",
       zip: "RainbOS-iPod-Installer-0.2.0-mac-universal.app.zip",
+      updater: "RainbOS-iPod-Installer-0.2.0-mac-universal.app.tar.gz",
     });
   });
 
@@ -110,5 +121,54 @@ describe("the release notes", () => {
     expect(releaseNotes(template, "0.2.0", "mac", { signed: true })).toBe("Get RainbOS-iPod-Installer-0.2.0-mac-universal.dmg.\nBye.\n");
     expect(releaseNotes(template, "0.3.0-beta.1", "all", { signed: true })).not.toContain("Open Anyway");
     expect(releaseNotes(template, "0.2.0", "linux-windows")).not.toContain("Open Anyway");
+  });
+});
+
+describe("the update manifest", () => {
+  const signatures = { mac: "mac-sig", appimage: "appimage-sig", msi: "msi-sig" };
+  const download = "https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/download";
+
+  it("sends Macs to the Mac release and Linux and Windows to their beta, each with its signature", () => {
+    const manifest = updateManifest("0.7.0", signatures, { pubDate: "2026-12-12T17:00:00.000Z" });
+    expect(manifest).toEqual({
+      version: "0.7.0",
+      notes: "See what's new in 0.7.0: https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/tag/v0.7.0",
+      pub_date: "2026-12-12T17:00:00.000Z",
+      platforms: {
+        "darwin-aarch64": { url: `${download}/v0.7.0/RainbOS-iPod-Installer-0.7.0-mac-universal.app.tar.gz`, signature: "mac-sig" },
+        "darwin-x86_64": { url: `${download}/v0.7.0/RainbOS-iPod-Installer-0.7.0-mac-universal.app.tar.gz`, signature: "mac-sig" },
+        "linux-x86_64": {
+          url: `${download}/v0.7.0-linux-windows-beta/RainbOS-iPod-Installer-0.7.0-beta-linux-x86_64.AppImage`,
+          signature: "appimage-sig",
+        },
+        "windows-x86_64": {
+          url: `${download}/v0.7.0-linux-windows-beta/RainbOS-iPod-Installer-0.7.0-beta-windows-x86_64.msi`,
+          signature: "msi-sig",
+        },
+      },
+    });
+  });
+
+  it("is refused for a prerelease, which never offers itself as an update", () => {
+    expect(() => updateManifest("0.7.0-beta.1", signatures)).toThrow(/prerelease/);
+  });
+
+  it("is refused when a platform's signature is missing or empty", () => {
+    expect(() => updateManifest("0.7.0", { ...signatures, msi: undefined })).toThrow(/msi/);
+    expect(() => updateManifest("0.7.0", { ...signatures, appimage: " \n" })).toThrow(/appimage/);
+  });
+});
+
+describe("the updater's public key", () => {
+  const conf = (pubkey) => JSON.stringify({ plugins: { updater: { pubkey } } });
+  const real = Buffer.from("untrusted comment: minisign public key: 0123456789ABCDEF\nRWQBAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIw==\n").toString("base64");
+
+  it("is a minisign public key, as tauri signer generate writes it", () => {
+    expect(() => checkUpdaterKey(conf(real))).not.toThrow();
+  });
+
+  it("is refused while tauri.conf.json holds the placeholder or nothing", () => {
+    expect(() => checkUpdaterKey(conf("REPLACE-WITH-rainbos-updater.key.pub"))).toThrow(/public key/);
+    expect(() => checkUpdaterKey(JSON.stringify({}))).toThrow(/public key/);
   });
 });

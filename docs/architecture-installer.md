@@ -36,10 +36,12 @@ a player, or an image built from one, which is why dumps and stock images live i
 ticket 0058. The screens call
 the back end only through the `Backend` interface in `src/backend/seam.ts`, one typed function per command:
 `supportedModel`, `watchPlayer`, `findStock`, `chooseStockFile`, `checkStock`, `openLink`, `readRelease`,
-`readInstalled`, `checkMusic` and `repairMusic` (added in 0139), `coreIsCurrent` (added in 0064), `install`, `findUnfinished`, `findBackups` (added in 0152), `restoreBackup`, `backupFolder` (added in 0147) and `watchDrops`. Each is a Tauri command of the same
+`readInstalled`, `checkMusic` and `repairMusic` (added in 0139), `coreIsCurrent` (added in 0064), `install`, `findUnfinished`, `findBackups` (added in 0152), `restoreBackup`, `backupFolder` (added in 0147), `checkUpdate` and `installUpdate` (added in 0171) and `watchDrops`. Each is a Tauri command of the same
 name in snake case in the `app` crate, and `watchPlayer`, `install` and `restoreBackup` stream over a Tauri channel.
-`watchDrops`, added in ticket 0060, is the exception: it
-listens to Tauri's own drop event, the only place a dropped file's path is known. The flow in
+`watchDrops`, added in ticket 0060, is an exception: it
+listens to Tauri's own drop event, the only place a dropped file's path is known. `checkUpdate` and `installUpdate`
+are the others: they call Tauri's updater and process plugins from the front end, and ask the Rust command
+`self_updates` only whether this build installs its own updates. The flow in
 `src/flow/installer.ts` holds no React and is tested through the seam with the mock's scenarios. Development builds
 put the mock in `src/dev/` behind every command, and inside the Tauri window a "real commands where built" choice
 uses the Rust command for each one listed in `BUILT` in `src/backend/tauri.ts` and the mock for the rest. That list
@@ -71,6 +73,39 @@ with its key as a `.p12` and run `base64 -i cert.p12 | gh secret set APPLE_CERTI
 the password, the identity's name, the API key's issuer and ID, and `gh secret set APPLE_API_KEY_P8 < AuthKey_<ID>.p8`. A release build downloads the firmware release from
 GitHub: the local release folder a development build falls back to is behind `debug_assertions`, and only an
 explicit `RAINBOS_RELEASE` points a release build elsewhere.
+
+**The app updates itself**, built in 0171 with Tauri's updater plugin. At startup `src/flow/update.ts` asks for
+`https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/latest/download/latest.json`. GitHub serves that
+from the Latest release, which is always the regular Mac release, since betas are prereleases. When it names a newer
+version, a notice under the header shows the version and its notes with Update and Later. Update downloads the
+file, checks its signature against the public key in `tauri.conf.json` (`plugins.updater.pubkey`), installs it and
+restarts the app; on Windows the `.msi` installs in passive mode and restarts the app itself. A failed check, with
+no network, no manifest or GitHub unreachable, is only logged, and the app carries on. The notice never shows, and
+Update does nothing, while an install, a restore or a music repair runs; it comes back when that finishes. A Linux
+build outside an AppImage came from the `.deb`, which the package manager owns, so its notice opens the release
+page instead of installing. `requireSignedVersion` is on, so an update's signature must name the version the
+manifest announces, which stops a replayed older release.
+
+The release workflow makes the update files when the repository has the `TAURI_SIGNING_PRIVATE_KEY` secret and its
+password, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: each build script then turns on `bundle.createUpdaterArtifacts`,
+and Tauri signs the Mac's `.app.tar.gz`, the AppImage and the `.msi`. For a regular tag, `node scripts/release.mjs
+manifest` writes `latest.json` from their `.sig` files and the workflow attaches it to the Mac release. Its
+`platforms` are `darwin-aarch64` and `darwin-x86_64`, both the universal `.app.tar.gz` on the Mac release, and
+`linux-x86_64` and `windows-x86_64`, the AppImage and the `.msi` on the beta prerelease, so a Mac never gets a
+beta and Linux and Windows get their own builds. Publish the beta prerelease along with the Mac release: its files
+are private while it is a draft, and Linux and Windows updates fail until it is published. A prerelease tag
+publishes no manifest. Without the secret, as in a fork or a local build, there are no update files and no
+manifest, and the app builds and runs the same.
+
+The private key lives only in that secret and in the owner's safe keeping, never in the repository. Make a key pair
+with `npx tauri signer generate -w ~/.tauri/rainbos-updater.key`, put the contents of the `.key.pub` file in
+`plugins.updater.pubkey`, and run `gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/rainbos-updater.key` and
+`gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The build scripts refuse to sign while `pubkey` is not a real
+public key. Every installed copy trusts only the public key it was built with. If the private key is lost, no
+release can be signed for that key, and existing installs can no longer update: their owners must download the
+next version by hand. To rotate the key, make a new pair, ship a release signed with the old key whose
+`tauri.conf.json` holds the new public key, then change the secrets to the new key. Copies that skip that release
+also have to update by hand.
 
 ## The one decision everything else follows from
 
