@@ -100,4 +100,15 @@ describe("the release notes", () => {
     );
     expect(() => releaseNotes(template, "0.2.0", "ios")).toThrow(/not a part/);
   });
+
+  it("keep the steps for opening an unsigned Mac app only when the Mac app is unsigned", () => {
+    const template = ["Get {{dmg}}.", "{{#mac-unsigned}}", "Click Open Anyway.", "{{/mac-unsigned}}", "Bye.", ""].join("\n");
+    expect(releaseNotes(template, "0.2.0", "mac")).toBe(
+      "Get RainbOS-iPod-Installer-0.2.0-mac-universal.dmg.\nClick Open Anyway.\nBye.\n",
+    );
+    expect(releaseNotes(template, "0.3.0-beta.1", "all")).toContain("Open Anyway");
+    expect(releaseNotes(template, "0.2.0", "mac", { signed: true })).toBe("Get RainbOS-iPod-Installer-0.2.0-mac-universal.dmg.\nBye.\n");
+    expect(releaseNotes(template, "0.3.0-beta.1", "all", { signed: true })).not.toContain("Open Anyway");
+    expect(releaseNotes(template, "0.2.0", "linux-windows")).not.toContain("Open Anyway");
+  });
 });

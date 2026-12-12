@@ -32,7 +32,7 @@ The app downloads the newest RainbOS firmware release and the extensions catalog
 features step, so it needs an internet connection. It never ships Apple's firmware: download `iPod_4.3.1.1.ipsw`
 from Apple as the [README](https://github.com/rainbos-ipod/rainbos-ipod-installer#readme) explains, and the app
 finds it in your Downloads folder.
-{{#mac}}
+{{#mac-unsigned}}
 
 ## Opening the app on a Mac
 
@@ -53,4 +53,4 @@ If you prefer Terminal, this clears the download's quarantine flag so the app op
 ```sh
 xattr -dr com.apple.quarantine "/Applications/RainbOS iPod Installer.app"
 ```
-{{/mac}}
+{{/mac-unsigned}}

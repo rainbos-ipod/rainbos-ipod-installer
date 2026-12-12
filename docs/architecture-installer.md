@@ -59,8 +59,15 @@ version builds the universal Mac app in `.github/workflows/release.yml`, through
 developer runs, and attaches its `.dmg` and zipped `.app` to a draft GitHub Release. The same workflow builds the
 x86_64 Linux AppImage and `.deb` and the Windows `.msi`, which are in beta. For a regular tag they go to a separate
 draft beta prerelease on the tag `vX.Y.Z-linux-windows-beta` at the same commit, and their names say beta. For a
-prerelease tag such as `v0.7.0-beta.1`, one draft prerelease holds every file. The app is ad-hoc signed and
-not notarised for now, and the release notes say how to open it. A release build downloads the firmware release from
+prerelease tag such as `v0.7.0-beta.1`, one draft prerelease holds every file. Built in 0170, the Mac app is
+signed with Developer ID and the hardened runtime, notarised and stapled, with the `.dmg` notarised and stapled
+too, when the repository has the six signing secrets: `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`,
+`APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`, `APPLE_API_KEY` and `APPLE_API_KEY_P8`. Tauri signs and notarises
+the app from them, and `scripts/build-mac.sh` notarises the `.dmg`; the workflow then checks both with `codesign`,
+`spctl` and `stapler`. Without the secrets, as in a fork or a local build, the app is ad-hoc signed and not
+notarised, and the release notes say how to open it. The app needs no entitlements, since `authopen` is a separate
+system program that opens the raw disk and hands back the descriptor. The README's "Setting up signing" lists the
+commands that set the secrets. A release build downloads the firmware release from
 GitHub: the local release folder a development build falls back to is behind `debug_assertions`, and only an
 explicit `RAINBOS_RELEASE` points a release build elsewhere.
 

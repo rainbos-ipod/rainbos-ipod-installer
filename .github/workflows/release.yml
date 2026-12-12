@@ -1,11 +1,15 @@
 # The app's release. Pushing an app tag, vX.Y.Z matching the version in src-tauri/Cargo.toml, runs the checks,
-# builds the universal Mac app (unsigned, ad-hoc signed so Apple silicon runs it), the x86_64 Linux AppImage and .deb,
+# builds the universal Mac app, the x86_64 Linux AppImage and .deb,
 # and the unsigned x86_64 Windows .msi, and drafts GitHub Releases with the notes from .github/release-notes.md. A
 # prerelease tag such as v0.7.0-beta.1 gets one draft prerelease with every file. A regular tag such as v0.6.0 gets a
 # draft release with the Mac files, and a draft beta prerelease with the Linux and Windows files on a new tag
 # vX.Y.Z-linux-windows-beta at the same commit, which GitHub makes when the beta is published. Run it by hand to build
-# without releasing; the files are then the run's artifacts. It needs no Apple firmware and no secrets beyond
-# GITHUB_TOKEN.
+# without releasing; the files are then the run's artifacts. It needs no Apple firmware.
+#
+# The Mac app is signed with Developer ID and the hardened runtime, notarised and stapled when the repository has
+# all six signing secrets: APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_API_ISSUER,
+# APPLE_API_KEY and APPLE_API_KEY_P8. With none of them, as in a fork, it is ad-hoc signed so Apple silicon runs it,
+# and the release notes say how to open it. Some but not all of them stop the build.
 name: Release
 
 on:
@@ -29,6 +33,8 @@ jobs:
     env:
       CARGO_BUILD_JOBS: '4'
       TARGET: universal-apple-darwin
+    outputs:
+      signed: ${{ steps.signing.outputs.signed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,8 +61,78 @@ jobs:
       - name: Install front-end dependencies
         run: npm ci
 
+      - name: Choose Developer ID or ad-hoc signing
+        id: signing
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          present=()
+          missing=()
+          [[ -n "$APPLE_CERTIFICATE" ]] && present+=(APPLE_CERTIFICATE) || missing+=(APPLE_CERTIFICATE)
+          [[ -n "$APPLE_CERTIFICATE_PASSWORD" ]] && present+=(APPLE_CERTIFICATE_PASSWORD) || missing+=(APPLE_CERTIFICATE_PASSWORD)
+          [[ -n "$APPLE_SIGNING_IDENTITY" ]] && present+=(APPLE_SIGNING_IDENTITY) || missing+=(APPLE_SIGNING_IDENTITY)
+          [[ -n "$APPLE_API_ISSUER" ]] && present+=(APPLE_API_ISSUER) || missing+=(APPLE_API_ISSUER)
+          [[ -n "$APPLE_API_KEY" ]] && present+=(APPLE_API_KEY) || missing+=(APPLE_API_KEY)
+          [[ -n "$APPLE_API_KEY_P8" ]] && present+=(APPLE_API_KEY_P8) || missing+=(APPLE_API_KEY_P8)
+          if ((${#missing[@]} == 0)); then
+            echo "The signing secrets are set: the app is signed with Developer ID and notarised."
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif ((${#present[@]} == 0)); then
+            echo "No signing secrets: the app is ad-hoc signed."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Some signing secrets are set but not ${missing[*]}. Set them all, or remove them all for an ad-hoc build."
+            exit 1
+          fi
+
+      # Tauri reads the notary key from a file, so the key goes in the runner's temporary folder, readable only by
+      # the runner's user, which GitHub deletes with the runner.
+      - name: Write the notary key
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          key="$RUNNER_TEMP/notary/AuthKey.p8"
+          mkdir -p "$(dirname "$key")"
+          (umask 077 && printf '%s\n' "$APPLE_API_KEY_P8" > "$key")
+          echo "APPLE_API_KEY_PATH=$key" >> "$GITHUB_ENV"
+
+      # Empty secrets reach the script as empty variables, which it ignores, so without them the build is ad-hoc.
       - name: Check and build
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
         run: scripts/build-mac.sh "$TARGET"
+
+      - name: Remove the notary key
+        if: always() && steps.signing.outputs.signed == 'true'
+        run: rm -rf "$RUNNER_TEMP/notary"
+
+      # Checks the app as people get it, unzipped from the .app.zip, and the .dmg.
+      - name: Check the signature and notarisation
+        if: steps.signing.outputs.signed == 'true'
+        run: |
+          dmg="$(ls build/mac/*.dmg)"
+          zip="$(ls build/mac/*.app.zip)"
+          check="$RUNNER_TEMP/check"
+          rm -rf "$check"
+          ditto -x -k "$zip" "$check"
+          app="$check/RainbOS iPod Installer.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign --display --verbose=2 "$app" 2>&1 | grep -E '^CodeDirectory .*flags=.*runtime'
+          spctl --assess --type execute --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          codesign --verify --strict --verbose=2 "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          xcrun stapler validate "$dmg"
 
       - name: Keep the build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -187,13 +263,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          SIGNED: ${{ needs.mac.outputs.signed }}
         run: |
           version="$(node scripts/release.mjs version)"
+          # The notes keep the steps for opening the Mac app only when it is ad-hoc signed.
+          signed=()
+          if [[ "$SIGNED" == true ]]; then signed=(--signed); fi
           # draft <tag> <title> <notes part> <files dir> [gh release create options...]
           draft() {
             local tag="$1" title="$2" part="$3" dir="$4"
             shift 4
-            node scripts/release.mjs notes "$part" > "$RUNNER_TEMP/notes-$part.md"
+            node scripts/release.mjs notes "$part" "${signed[@]}" > "$RUNNER_TEMP/notes-$part.md"
             if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
               gh release upload "$tag" "$dir"/* --repo "$GITHUB_REPOSITORY" --clobber
             else

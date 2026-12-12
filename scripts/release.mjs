@@ -6,8 +6,10 @@
 //                                               Windows
 //   node scripts/release.mjs msi-version        the version the .msi carries, which Windows wants as numbers only
 //   node scripts/release.mjs beta-tag           the tag of the Linux and Windows beta that a regular release makes
-//   node scripts/release.mjs notes [part]       the release notes, from .github/release-notes.md, for the part:
-//                                               all (the default), mac or linux-windows
+//   node scripts/release.mjs notes [part] [--signed]
+//                                               the release notes, from .github/release-notes.md, for the part:
+//                                               all (the default), mac or linux-windows. --signed says the Mac app
+//                                               is signed and notarised, which drops the steps for opening it
 //
 // A prerelease tag such as v0.7.0-beta.1 makes one prerelease with every file. A regular tag such as v0.6.0 makes
 // two: v0.6.0 with the Mac files, and a beta prerelease on the tag v0.6.0-linux-windows-beta with the Linux and
@@ -79,11 +81,13 @@ const PARTS = {
 
 /** The notes for one part of a release: all its files, the Mac files or the Linux and Windows files. The template
  * keeps the lines between {{#name}} and {{/name}} only for a part that has that block: mac, linux-windows, or
- * mac-only for a Mac release apart from the Linux and Windows beta. It fills in {{version}}, {{platforms}}, {{tag}}, {{betaTag}} and
+ * mac-only for a Mac release apart from the Linux and Windows beta. A part with the Mac files also keeps
+ * mac-unsigned unless `signed` says the Mac app is signed and notarised. It fills in {{version}}, {{platforms}}, {{tag}}, {{betaTag}} and
  * each file's name, such as {{dmg}} or {{msi}}, for the builds the workflow makes. */
-export function releaseNotes(template, version, part = "all") {
+export function releaseNotes(template, version, part = "all", { signed = false } = {}) {
   const chosen = Object.hasOwn(PARTS, part) ? PARTS[part] : undefined;
   if (!chosen) throw new Error(`${part} is not a part of the release; the parts are ${Object.keys(PARTS).join(", ")}`);
+  const blocks = chosen.blocks.includes("mac") && !signed ? [...chosen.blocks, "mac-unsigned"] : chosen.blocks;
   const names = {
     ...assetNames(version, "universal-apple-darwin"),
     ...assetNames(version, LINUX_TARGET),
@@ -94,13 +98,13 @@ export function releaseNotes(template, version, part = "all") {
     betaTag: betaTag(version),
   };
   let notes = template
-    .replace(/^\{\{#([\w-]+)\}\}\n([\s\S]*?)^\{\{\/\1\}\}\n?/gm, (_, block, body) => (chosen.blocks.includes(block) ? body : ""))
+    .replace(/^\{\{#([\w-]+)\}\}\n([\s\S]*?)^\{\{\/\1\}\}\n?/gm, (_, block, body) => (blocks.includes(block) ? body : ""))
     .replace(/\n{3,}/g, "\n\n");
   for (const [key, name] of Object.entries(names)) notes = notes.replaceAll(`{{${key}}}`, name);
   return notes;
 }
 
-function main([command, arg]) {
+function main([command, arg, ...rest]) {
   const cargo = () => readFileSync(`${root}/src-tauri/Cargo.toml`, "utf8");
   switch (command) {
     case "version":
@@ -114,11 +118,16 @@ function main([command, arg]) {
       return msiVersion(workspaceVersion(cargo()));
     case "beta-tag":
       return betaTag(workspaceVersion(cargo()));
-    case "notes":
-      return releaseNotes(readFileSync(`${root}/.github/release-notes.md`, "utf8"), workspaceVersion(cargo()), arg).trimEnd();
+    case "notes": {
+      const args = [arg, ...rest].filter((a) => a !== undefined);
+      const signed = args.includes("--signed");
+      const part = args.find((a) => a !== "--signed");
+      const template = readFileSync(`${root}/.github/release-notes.md`, "utf8");
+      return releaseNotes(template, workspaceVersion(cargo()), part, { signed }).trimEnd();
+    }
     default:
       throw new Error(
-        "usage: node scripts/release.mjs version | check-tag <tag> | names <target> | msi-version | beta-tag | notes [all|mac|linux-windows]",
+        "usage: node scripts/release.mjs version | check-tag <tag> | names <target> | msi-version | beta-tag | notes [all|mac|linux-windows] [--signed]",
       );
   }
 }
