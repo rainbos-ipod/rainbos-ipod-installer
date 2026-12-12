@@ -1,13 +1,17 @@
 # The app's release. Pushing an app tag, vX.Y.Z matching the version in src-tauri/Cargo.toml, runs the checks,
 # builds the universal Mac app (unsigned, ad-hoc signed so Apple silicon runs it), the x86_64 Linux AppImage and .deb,
-# and the unsigned x86_64 Windows .msi, and attaches them all to a draft GitHub Release, with the notes from
-# .github/release-notes.md. Run it by hand to build without releasing; the files are then the run's artifacts. It
-# needs no Apple firmware and no secrets beyond GITHUB_TOKEN.
+# and the unsigned x86_64 Windows .msi, and drafts GitHub Releases with the notes from .github/release-notes.md. A
+# prerelease tag such as v0.7.0-beta.1 gets one draft prerelease with every file. A regular tag such as v0.6.0 gets a
+# draft release with the Mac files, and a draft beta prerelease with the Linux and Windows files on a new tag
+# vX.Y.Z-linux-windows-beta at the same commit, which GitHub makes when the beta is published. Run it by hand to build
+# without releasing; the files are then the run's artifacts. It needs no Apple firmware and no secrets beyond
+# GITHUB_TOKEN.
 name: Release
 
 on:
   push:
-    tags: ['v*']
+    # The beta's tag is the release's own, so pushing it builds nothing; check-tag refuses it too.
+    tags: ['v*', '!v*-linux-windows-beta']
   workflow_dispatch:
 
 permissions:
@@ -161,24 +165,48 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Fetch the builds
+      - name: Fetch the Mac build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: build/release
-          merge-multiple: true
+          name: mac-app
+          path: build/release/mac
 
-      - name: Attach to a draft release
+      - name: Fetch the Linux build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-app
+          path: build/release/linux-windows
+
+      - name: Fetch the Windows build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-app
+          path: build/release/linux-windows
+
+      - name: Attach to draft releases
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           version="$(node scripts/release.mjs version)"
-          node scripts/release.mjs notes > "$RUNNER_TEMP/notes.md"
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$TAG" build/release/* --repo "$GITHUB_REPOSITORY" --clobber
+          # draft <tag> <title> <notes part> <files dir> [gh release create options...]
+          draft() {
+            local tag="$1" title="$2" part="$3" dir="$4"
+            shift 4
+            node scripts/release.mjs notes "$part" > "$RUNNER_TEMP/notes-$part.md"
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              gh release upload "$tag" "$dir"/* --repo "$GITHUB_REPOSITORY" --clobber
+            else
+              gh release create "$tag" "$dir"/* --repo "$GITHUB_REPOSITORY" --draft "$@" \
+                --title "$title" --notes-file "$RUNNER_TEMP/notes-$part.md"
+            fi
+          }
+          if [[ "$TAG" == *-* ]]; then
+            mkdir -p build/release/all
+            cp build/release/mac/* build/release/linux-windows/* build/release/all/
+            draft "$TAG" "RainbOS iPod Installer $version" all build/release/all --verify-tag --prerelease
           else
-            prerelease=()
-            if [[ "$TAG" == *-* ]]; then prerelease=(--prerelease); fi
-            gh release create "$TAG" build/release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft "${prerelease[@]}" \
-              --title "RainbOS iPod Installer $version" --notes-file "$RUNNER_TEMP/notes.md"
+            draft "$TAG" "RainbOS iPod Installer $version for Mac" mac build/release/mac --verify-tag
+            draft "$(node scripts/release.mjs beta-tag)" "RainbOS iPod Installer $version for Linux and Windows (beta)" \
+              linux-windows build/release/linux-windows --prerelease --target "$GITHUB_SHA"
           fi

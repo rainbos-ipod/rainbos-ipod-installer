@@ -1,22 +1,38 @@
-The RainbOS iPod Installer {{version}} for Mac, Linux and Windows. It installs [RainbOS](https://github.com/rainbos-ipod/rainbos-4g),
+The RainbOS iPod Installer {{version}} for {{platforms}}. It installs [RainbOS](https://github.com/rainbos-ipod/rainbos-4g),
 patched-stock firmware for the iPod 4th generation with a monochrome screen, and the extensions you pick.
+{{#linux-windows}}
+
+The Linux and Windows builds are a beta. We haven't tested them on many machines yet, so they may not work on yours.
+If something goes wrong, or if they work well, please tell us in a
+[GitHub issue](https://github.com/rainbos-ipod/rainbos-ipod-installer/issues) and say which system you use.
+{{/linux-windows}}
+{{#mac-only}}
+
+The Linux and Windows builds of this version are a beta, in the separate prerelease
+[{{betaTag}}](https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/tag/{{betaTag}}).
+{{/mac-only}}
 
 ## Download
 
+{{#mac}}
 - **{{dmg}}**: open it and drag RainbOS iPod Installer into Applications.
 - **{{zip}}**: the same app, zipped, if you'd rather not use a disk image.
 
 Both run on Apple silicon and Intel Macs.
+{{/mac}}
+{{#linux-windows}}
 
 - **{{appimage}}**: for any x86_64 Linux. Run `chmod +x {{appimage}}` once, then open it.
 - **{{deb}}**: for Debian, Ubuntu and their relatives on x86_64. Install it with `sudo apt install ./{{deb}}`.
 - **{{msi}}**: for Windows 10 or later on x86_64. It isn't signed yet, so SmartScreen stops it the first time: click
   **More info**, then **Run anyway**.
+{{/linux-windows}}
 
 The app downloads the newest RainbOS firmware release and the extensions catalog from GitHub when you reach the
 features step, so it needs an internet connection. It never ships Apple's firmware: download `iPod_4.3.1.1.ipsw`
 from Apple as the [README](https://github.com/rainbos-ipod/rainbos-ipod-installer#readme) explains, and the app
 finds it in your Downloads folder.
+{{#mac}}
 
 ## Opening the app on a Mac
 
@@ -37,3 +53,4 @@ If you prefer Terminal, this clears the download's quarantine flag so the app op
 ```sh
 xattr -dr com.apple.quarantine "/Applications/RainbOS iPod Installer.app"
 ```
+{{/mac}}

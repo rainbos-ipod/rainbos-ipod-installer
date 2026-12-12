@@ -56,7 +56,10 @@ comes from.
 
 **The app releases on its own**, settled in 0130 and built in 0150. A tag `vX.Y.Z` matching the workspace's
 version builds the universal Mac app in `.github/workflows/release.yml`, through the same `scripts/build-mac.sh` a
-developer runs, and attaches its `.dmg` and zipped `.app` to a draft GitHub Release. The app is ad-hoc signed and
+developer runs, and attaches its `.dmg` and zipped `.app` to a draft GitHub Release. The same workflow builds the
+x86_64 Linux AppImage and `.deb` and the Windows `.msi`, which are in beta. For a regular tag they go to a separate
+draft beta prerelease on the tag `vX.Y.Z-linux-windows-beta` at the same commit, and their names say beta. For a
+prerelease tag such as `v0.7.0-beta.1`, one draft prerelease holds every file. The app is ad-hoc signed and
 not notarised for now, and the release notes say how to open it. A release build downloads the firmware release from
 GitHub: the local release folder a development build falls back to is behind `debug_assertions`, and only an
 explicit `RAINBOS_RELEASE` points a release build elsewhere.

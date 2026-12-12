@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { archLabel, assetNames, checkTag, msiVersion, releaseNotes, workspaceVersion } from "./release.mjs";
+import { archLabel, assetNames, betaTag, checkTag, msiVersion, releaseNotes, workspaceVersion } from "./release.mjs";
 
 const cargo = `[workspace]
 members = ["crates/app"]
@@ -21,6 +21,12 @@ describe("an app tag", () => {
     expect(() => checkTag("0.2.0", cargo)).toThrow(/vX\.Y\.Z/);
     expect(() => checkTag("album-artists/v1.0", cargo)).toThrow(/vX\.Y\.Z/);
   });
+
+  it("is refused when it is the Linux and Windows beta's tag, which the release makes", () => {
+    expect(betaTag("0.2.0")).toBe("v0.2.0-linux-windows-beta");
+    expect(() => checkTag("v0.2.0-linux-windows-beta", cargo)).toThrow(/beta's tag/);
+    expect(() => checkTag("v0.2.0-linux-windows-beta", cargo.replace("0.2.0", "0.2.0-linux-windows-beta"))).toThrow(/beta's tag/);
+  });
 });
 
 describe("the release's files", () => {
@@ -35,12 +41,16 @@ describe("the release's files", () => {
     });
   });
 
-  it("are named for Linux and Windows too", () => {
+  it("are named for Linux and Windows too, as a beta on a regular version", () => {
     expect(assetNames("0.2.0", "x86_64-unknown-linux-gnu")).toEqual({
-      appimage: "RainbOS-iPod-Installer-0.2.0-linux-x86_64.AppImage",
-      deb: "RainbOS-iPod-Installer-0.2.0-linux-x86_64.deb",
+      appimage: "RainbOS-iPod-Installer-0.2.0-beta-linux-x86_64.AppImage",
+      deb: "RainbOS-iPod-Installer-0.2.0-beta-linux-x86_64.deb",
     });
-    expect(assetNames("0.2.0", "x86_64-pc-windows-msvc")).toEqual({ msi: "RainbOS-iPod-Installer-0.2.0-windows-x86_64.msi" });
+    expect(assetNames("0.2.0", "x86_64-pc-windows-msvc")).toEqual({ msi: "RainbOS-iPod-Installer-0.2.0-beta-windows-x86_64.msi" });
+    expect(assetNames("0.3.0-beta.1", "x86_64-unknown-linux-gnu").appimage).toBe(
+      "RainbOS-iPod-Installer-0.3.0-beta.1-linux-x86_64.AppImage",
+    );
+    expect(assetNames("0.3.0-beta.1", "x86_64-pc-windows-msvc").msi).toBe("RainbOS-iPod-Installer-0.3.0-beta.1-windows-x86_64.msi");
     expect(() => assetNames("0.2.0", "aarch64-unknown-linux-gnu")).toThrow();
   });
 
@@ -57,7 +67,37 @@ describe("the release notes", () => {
       "Get RainbOS-iPod-Installer-0.2.0-mac-universal.dmg or RainbOS-iPod-Installer-0.2.0-mac-universal.app.zip for 0.2.0; 0.2.0 again.",
     );
     expect(releaseNotes("{{appimage}} {{deb}} {{msi}}", "0.2.0")).toBe(
-      "RainbOS-iPod-Installer-0.2.0-linux-x86_64.AppImage RainbOS-iPod-Installer-0.2.0-linux-x86_64.deb RainbOS-iPod-Installer-0.2.0-windows-x86_64.msi",
+      "RainbOS-iPod-Installer-0.2.0-beta-linux-x86_64.AppImage RainbOS-iPod-Installer-0.2.0-beta-linux-x86_64.deb RainbOS-iPod-Installer-0.2.0-beta-windows-x86_64.msi",
     );
+  });
+
+  it("keep only the blocks for their part of the release", () => {
+    const template = [
+      "For {{platforms}}.",
+      "{{#mac-only}}",
+      "Linux and Windows are in {{betaTag}}.",
+      "{{/mac-only}}",
+      "",
+      "{{#mac}}",
+      "Get {{dmg}}.",
+      "{{/mac}}",
+      "{{#linux-windows}}",
+      "",
+      "Beta: get {{msi}}.",
+      "{{/linux-windows}}",
+      "",
+      "Bye.",
+      "",
+    ].join("\n");
+    expect(releaseNotes(template, "0.2.0", "mac")).toBe(
+      "For Mac.\nLinux and Windows are in v0.2.0-linux-windows-beta.\n\nGet RainbOS-iPod-Installer-0.2.0-mac-universal.dmg.\n\nBye.\n",
+    );
+    expect(releaseNotes(template, "0.2.0", "linux-windows")).toBe(
+      "For Linux and Windows.\n\nBeta: get RainbOS-iPod-Installer-0.2.0-beta-windows-x86_64.msi.\n\nBye.\n",
+    );
+    expect(releaseNotes(template, "0.3.0-beta.1")).toBe(
+      "For Mac, Linux and Windows.\n\nGet RainbOS-iPod-Installer-0.3.0-beta.1-mac-universal.dmg.\n\nBeta: get RainbOS-iPod-Installer-0.3.0-beta.1-windows-x86_64.msi.\n\nBye.\n",
+    );
+    expect(() => releaseNotes(template, "0.2.0", "ios")).toThrow(/not a part/);
   });
 });

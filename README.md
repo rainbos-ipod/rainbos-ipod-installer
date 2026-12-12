@@ -13,8 +13,12 @@ software before it changes anything, so you can put it back at any time.
 
 ## Install RainbOS
 
-1. Download the file for your computer from the
-   [latest release](https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/latest):
+1. Download the file for your computer. The Mac app is in the
+   [latest release](https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/latest). The Linux and Windows
+   apps are a beta, in the [releases](https://github.com/rainbos-ipod/rainbos-ipod-installer/releases) list as a
+   prerelease whose name ends in "for Linux and Windows (beta)". We haven't tested them on many machines yet, so if
+   something goes wrong, please tell us in a
+   [GitHub issue](https://github.com/rainbos-ipod/rainbos-ipod-installer/issues).
    - Mac: the `.dmg`. Open it and drag the app to Applications. The `.app.zip` holds the same app.
    - Linux: the `.AppImage` or the `.deb`. Run `chmod +x RainbOS-iPod-Installer-*.AppImage` to make the AppImage
      runnable, then open it. On Debian or Ubuntu, install the `.deb` with
@@ -126,11 +130,17 @@ silicon and Intel at once (it needs the `aarch64-apple-darwin` and `x86_64-apple
 The app releases on its own, apart from the firmware. Its version is `version` in `src-tauri/Cargo.toml`'s
 `[workspace.package]`, which the bundle uses too. To release, set that version, commit, and push a tag `v` and the
 version, such as `v0.2.0`; a suffix such as `v0.3.0-beta.1` makes a prerelease. The release workflow
-(`.github/workflows/release.yml`) checks the tag matches the version, runs `scripts/build-mac.sh
-universal-apple-darwin`, `scripts/build-linux.sh` and `scripts/build-windows.sh`, and attaches the Mac `.dmg` and
-zipped `.app`, the Linux AppImage and `.deb`, and the Windows `.msi`, all x86_64 apart from the universal Mac app, to
-a draft GitHub Release with the notes in `.github/release-notes.md`, which say how to open the app. Review the draft
-and publish it. Running the workflow by hand builds the same files as the run's artifacts without releasing.
+(`.github/workflows/release.yml`) checks the tag matches the version, and runs `scripts/build-mac.sh
+universal-apple-darwin`, `scripts/build-linux.sh` and `scripts/build-windows.sh`. They build the Mac `.dmg` and
+zipped `.app`, the Linux AppImage and `.deb`, and the Windows `.msi`, all x86_64 apart from the universal Mac app.
+For a prerelease tag, the workflow attaches every file to one draft prerelease. For a regular tag such as `v0.6.0`,
+it attaches the Mac files to a draft release on that tag, and the Linux and Windows files to a draft beta
+prerelease on a new tag, `v0.6.0-linux-windows-beta`, at the same commit. On a regular version the Linux and
+Windows files' names say beta, such as `RainbOS-iPod-Installer-0.6.0-beta-linux-x86_64.AppImage`. GitHub makes the
+beta's tag when you publish the beta, and the workflow neither runs for that tag nor accepts it as an app tag. The
+notes come from `.github/release-notes.md`, which keeps each part's lines between markers such as `{{#mac}}` and
+`{{/mac}}`. They say how to open the app, and the beta's notes ask for reports in GitHub issues. Review the drafts
+and publish them. Running the workflow by hand builds the same files as the run's artifacts without releasing.
 
 The app is unsigned for now: the bundle is ad-hoc signed (`signingIdentity` `-` in `tauri.conf.json`), which Apple
 silicon needs to run it, and is not notarised, so macOS asks the person to allow it once in System Settings. The
@@ -224,7 +234,7 @@ volume such as `/Volumes/PLAYLIST`, adds a test that checks its music database's
 | `src/` | The app's screens, in React and TypeScript. `backend/seam.ts` is the one seam of named commands they call, `flow/` moves the window from step to step, `ui/` draws it, with each model's iPod drawing in `ui/looks.ts`, and `dev/` holds the mock player and its scenario switch, which only development builds include. `package.json`, `vite.config.ts` and `index.html` at the top level build it. |
 | `src-tauri/` | Rust workspace. `firmware-format` parses and assembles firmware areas, `injector` moves bytes (files, and raw disks through `authopen`), `installer-core` holds model entries, input checks, patch files, release folders and downloading a release from GitHub, the build, backups and the backup store, the intent record, finding and recognising an attached player, installing a release on one, firmware area and data volume, recovering an install that stopped part way and putting back any saved copy, and checking and repairing the music database's file sizes, `album-art` reads a player's `iTunesDB` and converts iOpenPod's thumbnails, or else the pictures embedded in its music, into the album-art extension's `covers.bin`, `rainbow-installer` is the command line, and `app` is the Tauri app, whose commands answer the seam in `src/backend/seam.ts`. Model entries are data files compiled in. |
 | `docs/` | The installer's architecture and its spec. |
-| `scripts/` | `build-mac.sh` builds the Mac release, and `release.mjs` checks an app tag and fills in the release notes. |
+| `scripts/` | `build-mac.sh`, `build-linux.sh` and `build-windows.sh` build the releases, and `release.mjs` checks an app tag, names the files and fills in the release notes. |
 | `.github/` | The release workflow and the release notes' template. |
 
 Patch definitions are not kept here. They come from [rainbos-4g](https://github.com/rainbos-ipod/rainbos-4g)'s releases, which the installer

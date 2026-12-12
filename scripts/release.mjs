@@ -5,7 +5,13 @@
 //                                               app for a Mac, the AppImage and the .deb for Linux, the .msi for
 //                                               Windows
 //   node scripts/release.mjs msi-version        the version the .msi carries, which Windows wants as numbers only
-//   node scripts/release.mjs notes              the release notes, from .github/release-notes.md
+//   node scripts/release.mjs beta-tag           the tag of the Linux and Windows beta that a regular release makes
+//   node scripts/release.mjs notes [part]       the release notes, from .github/release-notes.md, for the part:
+//                                               all (the default), mac or linux-windows
+//
+// A prerelease tag such as v0.7.0-beta.1 makes one prerelease with every file. A regular tag such as v0.6.0 makes
+// two: v0.6.0 with the Mac files, and a beta prerelease on the tag v0.6.0-linux-windows-beta with the Linux and
+// Windows files, whose names say beta.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -21,6 +27,7 @@ export function workspaceVersion(cargoToml) {
 
 /** The version an app tag names. App tags are vX.Y.Z, optionally with a prerelease suffix such as -beta.1. */
 export function checkTag(tag, cargoToml) {
+  if (tag.endsWith(BETA_TAG_SUFFIX)) throw new Error(`${tag} is a Linux and Windows beta's tag, which the release makes itself`);
   const tagged = tag.match(/^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/)?.[1];
   if (!tagged) throw new Error(`${tag} is not an app tag; app tags are vX.Y.Z`);
   const version = workspaceVersion(cargoToml);
@@ -38,11 +45,23 @@ export function archLabel(target) {
 
 export const LINUX_TARGET = "x86_64-unknown-linux-gnu";
 export const WINDOWS_TARGET = "x86_64-pc-windows-msvc";
+const BETA_TAG_SUFFIX = "-linux-windows-beta";
+
+export function isPrerelease(version) {
+  return version.includes("-");
+}
+
+/** The tag of the Linux and Windows beta prerelease that a regular release makes beside the Mac release. */
+export function betaTag(version) {
+  return `v${version}${BETA_TAG_SUFFIX}`;
+}
 
 export function assetNames(version, target) {
   const base = `RainbOS-iPod-Installer-${version}`;
-  if (target === LINUX_TARGET) return { appimage: `${base}-linux-x86_64.AppImage`, deb: `${base}-linux-x86_64.deb` };
-  if (target === WINDOWS_TARGET) return { msi: `${base}-windows-x86_64.msi` };
+  // Linux and Windows are in beta: on a regular version their files' names say so.
+  const beta = isPrerelease(version) ? base : `${base}-beta`;
+  if (target === LINUX_TARGET) return { appimage: `${beta}-linux-x86_64.AppImage`, deb: `${beta}-linux-x86_64.deb` };
+  if (target === WINDOWS_TARGET) return { msi: `${beta}-windows-x86_64.msi` };
   const mac = `${base}-mac-${archLabel(target)}`;
   return { dmg: `${mac}.dmg`, zip: `${mac}.app.zip` };
 }
@@ -52,15 +71,31 @@ export function msiVersion(version) {
   return version.split("-")[0];
 }
 
-/** The notes' template with {{version}} and each file's name, such as {{dmg}} or {{msi}}, filled in for the builds the
- * workflow makes. */
-export function releaseNotes(template, version) {
+const PARTS = {
+  all: { blocks: ["mac", "linux-windows"], platforms: "Mac, Linux and Windows" },
+  mac: { blocks: ["mac", "mac-only"], platforms: "Mac" },
+  "linux-windows": { blocks: ["linux-windows"], platforms: "Linux and Windows" },
+};
+
+/** The notes for one part of a release: all its files, the Mac files or the Linux and Windows files. The template
+ * keeps the lines between {{#name}} and {{/name}} only for a part that has that block: mac, linux-windows, or
+ * mac-only for a Mac release apart from the Linux and Windows beta. It fills in {{version}}, {{platforms}}, {{tag}}, {{betaTag}} and
+ * each file's name, such as {{dmg}} or {{msi}}, for the builds the workflow makes. */
+export function releaseNotes(template, version, part = "all") {
+  const chosen = Object.hasOwn(PARTS, part) ? PARTS[part] : undefined;
+  if (!chosen) throw new Error(`${part} is not a part of the release; the parts are ${Object.keys(PARTS).join(", ")}`);
   const names = {
     ...assetNames(version, "universal-apple-darwin"),
     ...assetNames(version, LINUX_TARGET),
     ...assetNames(version, WINDOWS_TARGET),
+    version,
+    platforms: chosen.platforms,
+    tag: `v${version}`,
+    betaTag: betaTag(version),
   };
-  let notes = template.replaceAll("{{version}}", version);
+  let notes = template
+    .replace(/^\{\{#([\w-]+)\}\}\n([\s\S]*?)^\{\{\/\1\}\}\n?/gm, (_, block, body) => (chosen.blocks.includes(block) ? body : ""))
+    .replace(/\n{3,}/g, "\n\n");
   for (const [key, name] of Object.entries(names)) notes = notes.replaceAll(`{{${key}}}`, name);
   return notes;
 }
@@ -77,10 +112,14 @@ function main([command, arg]) {
     }
     case "msi-version":
       return msiVersion(workspaceVersion(cargo()));
+    case "beta-tag":
+      return betaTag(workspaceVersion(cargo()));
     case "notes":
-      return releaseNotes(readFileSync(`${root}/.github/release-notes.md`, "utf8"), workspaceVersion(cargo())).trimEnd();
+      return releaseNotes(readFileSync(`${root}/.github/release-notes.md`, "utf8"), workspaceVersion(cargo()), arg).trimEnd();
     default:
-      throw new Error("usage: node scripts/release.mjs version | check-tag <tag> | names <target> | msi-version | notes");
+      throw new Error(
+        "usage: node scripts/release.mjs version | check-tag <tag> | names <target> | msi-version | beta-tag | notes [all|mac|linux-windows]",
+      );
   }
 }
 
