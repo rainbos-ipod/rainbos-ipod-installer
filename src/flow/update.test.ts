@@ -86,6 +86,17 @@ describe("an offered update", () => {
     expect(install).toHaveBeenCalledOnce();
   });
 
+  it("tells the notice only when the whole percent changes, not on every chunk", () => {
+    updater.update(idle);
+    const changed = vi.fn();
+    updater.subscribe(changed);
+    const report = install.mock.calls[0][0];
+    report({ done: 0, total: 80_000_000 });
+    for (let done = 4096; done <= 1_200_000; done += 4096) report({ done, total: 80_000_000 });
+    expect(notice()).toMatchObject({ percent: 1 });
+    expect(changed).toHaveBeenCalledTimes(2);
+  });
+
   it("says why an update stopped and offers it again", async () => {
     install.mockImplementationOnce(() => Promise.reject(new Error("the signature doesn't match")));
     updater.update(idle);

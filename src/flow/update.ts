@@ -61,7 +61,10 @@ export function createUpdater(backend: Pick<Backend, "checkUpdate" | "installUpd
       if (!state.offer?.installs || state.updating || busy(installer)) return;
       set({ updating: true, download: null, problem: null });
       backend
-        .installUpdate((download) => set({ download }))
+        // The updater reports every chunk, thousands of them; the notice only changes with the whole percent.
+        .installUpdate((download) => {
+          if (!state.download || percentOf(download) !== percentOf(state.download)) set({ download });
+        })
         // The real one restarts the app instead; the mock gets here.
         .then(() => set({ updating: false, offer: null }))
         .catch((e) => set({ updating: false, problem: e instanceof Error ? e.message : String(e) }));
@@ -80,9 +83,11 @@ export type UpdateNotice = AppUpdate & {
 export function updateNotice(u: UpdateState, installer: State): UpdateNotice | null {
   if (!u.offer) return null;
   if (!u.updating && (u.later || busy(installer))) return null;
-  const { done, total } = u.download ?? { done: 0, total: null };
-  const percent = total ? Math.min(100, Math.floor((done / total) * 100)) : null;
-  return { ...u.offer, updating: u.updating, percent, problem: u.problem };
+  return { ...u.offer, updating: u.updating, percent: percentOf(u.download), problem: u.problem };
+}
+
+function percentOf(d: Download | null): number | null {
+  return d?.total ? Math.min(100, Math.floor((d.done / d.total) * 100)) : null;
 }
 
 /**
