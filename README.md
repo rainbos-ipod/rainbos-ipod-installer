@@ -57,6 +57,13 @@ RainbOS can't see a cover that only lives in your music app's library on the com
 `cover.jpg` in the album's folder, unless iOpenPod copied it to the iPod. If an album shows no art, add the cover to
 its song files and sync again. An album with no cover shows Now Playing as normal.
 
+iOpenPod has an option to remove album art from songs on iPods without a colour screen, to save space. With it on,
+neither the song files nor iOpenPod's thumbnails hold a cover, so RainbOS has nothing to make a picture from. Turn it
+off and sync again for the albums you want art on.
+
+ZenPod refuses to sync an iPod that iOpenPod has already synced. Pick one of the two for each iPod. Both work with
+Album Art, as do Music and Finder.
+
 ### After you add music
 
 An album you sync after the art was made shows a grey square with a note and a circular arrow on Now Playing. It
