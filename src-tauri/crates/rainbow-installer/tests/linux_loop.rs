@@ -251,7 +251,7 @@ fn request<'a>(rel: &'a Release, stock: &'a [u8], extensions: &'a [String], osos
 fn recognises_the_loop_ipod_and_forgets_it_when_unplugged() {
     let Some(_lock) = start() else { return };
     let ipod = LoopIpod::attach("recognise");
-    let mut watcher = Watcher::new(Host, model(), ipod.dir.join("state"));
+    let mut watcher = Watcher::new(Host, vec![model()], ipod.dir.join("state"));
     let mut reports: Vec<Option<Report>> = Vec::new();
     watcher.poll(&mut |r| reports.push(r));
     let r = reports.last().cloned().flatten().expect("a report");
