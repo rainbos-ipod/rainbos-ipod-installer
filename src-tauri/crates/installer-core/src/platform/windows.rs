@@ -15,7 +15,7 @@
 use super::pnp::{self, HelperRequest, Node, PnpDisk};
 use crate::install::Disk;
 use crate::model::{self, Model};
-use crate::recognise::{by_usb, ipod_name, software_version, supported};
+use crate::recognise::{by_usb, firmware_partition, ipod_name, software_version, supported};
 use crate::usb::Identity;
 use crate::volume;
 use crate::watch::{Computer, Described, UsbDisk};
@@ -320,10 +320,10 @@ fn lock_and_dismount(volume: &File) -> Result<(), String> {
 }
 
 /// Opens the firmware area of the whole disk `bsd`, such as `PhysicalDrive2`, asking the person for administrator
-/// permission unless the installer already has it, and returns it with the disk's sector 0. The area is the model
-/// entry's MBR entry, and nothing outside it can be reached through the device returned. For writing, the disk's
-/// music volumes are locked and dismounted first, and `mount_disk` lets them go again; a failed open lets them go
-/// at once.
+/// permission unless the installer already has it, and returns it with the start of the disk, its partition table. The
+/// area is the model entry's MBR entry or the Apple_MDFW partition, as `recognise::firmware_partition` finds it, and
+/// nothing outside it can be reached through the device returned. For writing, the disk's music volumes are locked and
+/// dismounted first, and `mount_disk` lets them go again; a failed open lets them go at once.
 pub fn open_firmware(bsd: &str, model: &Model, write: bool) -> Result<(FileDevice, Vec<u8>), String> {
     let n = number(bsd)?;
     let raw = pnp::disk_path(n);
@@ -346,16 +346,9 @@ pub fn open_firmware(bsd: &str, model: &Model, write: bool) -> Result<(FileDevic
         locked().push((bsd.to_string(), volumes));
     }
     let opened = (|| {
-        let sector0 = disk::read_sector0(&whole).map_err(|e| format!("{raw}: {e}"))?;
-        let parts = disk::mbr_partitions(&sector0).ok_or_else(|| format!("{raw} has no master boot record"))?;
-        let p = parts[model.firmware_partition];
-        if p.kind != 0 || p.sectors == 0 {
-            return Err(format!(
-                "{raw} has no firmware partition in MBR entry {}, where the {} keeps it",
-                model.firmware_partition, model.name
-            ));
-        }
-        Ok((disk::partition_device(whole, &p), sector0))
+        let head = disk::read_head(&whole).map_err(|e| format!("{raw}: {e}"))?;
+        let p = firmware_partition(&head, model, write).map_err(|e| format!("{raw}: {e}"))?;
+        Ok((disk::partition_device(whole, &p), head))
     })();
     if opened.is_err() && write {
         let _ = mount_disk(bsd);
@@ -590,9 +583,9 @@ impl Disk for WinDisk {
         } else if !identity(&self.bsd)?.is_some_and(|id| supported(&id, &self.model)) {
             return Err(format!("{} is no longer the {}", self.bsd, self.model.name));
         }
-        let (dev, sector0) = open_firmware(&self.bsd, &self.model, true)?;
+        let (dev, head) = open_firmware(&self.bsd, &self.model, true)?;
         self.unmounted = true;
-        Ok((Box::new(dev), Some(sector0)))
+        Ok((Box::new(dev), Some(head)))
     }
 
     fn volume(&mut self) -> Result<PathBuf, String> {

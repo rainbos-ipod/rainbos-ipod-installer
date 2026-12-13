@@ -20,6 +20,11 @@ stock_aupd_sha256 = "613708d647f05886b59aad9e653e1c3522ea5a8e255914c8203047b3371
 # The firmware area is this MBR entry of the player's disk.
 firmware_partition = 0
 
+# A Mac formats the player with an Apple partition map instead, the firmware in its Apple_MDFW partition. 3.1.1
+# reads only a map of 512-byte blocks: rainbow-emu boots a map of 2048-byte blocks with no library. See
+# rainbos-4g's docs/research/hfs-formatted-players.md.
+map_block_sizes = [512]
+
 # Where aupd goes when osos no longer ends before it: where the Rockbox loader put it on the development player,
 # which boots. It ends exactly where the device-owned tail begins there.
 moved_aupd_offset = 0x367800

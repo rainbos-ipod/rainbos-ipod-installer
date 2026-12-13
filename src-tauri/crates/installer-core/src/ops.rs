@@ -15,14 +15,14 @@ pub fn take_backup(
     dev: &mut dyn BlockDevice,
     out: &Path,
     source: &str,
-    sector0: Option<&[u8]>,
+    head: Option<&[u8]>,
 ) -> Result<Record, String> {
     // A backup of a half-written area cannot undo the write that left it so.
     if let Some(p) = intent::pending(state_dir) {
         return Err(p);
     }
     let area = injector::read_verified(dev).map_err(|e| e.to_string())?;
-    backup::save(out, &area, source, sector0)
+    backup::save(out, &area, source, head)
 }
 
 /// Writes `intended` over a player whose firmware area must still be exactly the backup at `backup_path`.

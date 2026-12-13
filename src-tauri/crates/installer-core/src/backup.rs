@@ -23,8 +23,9 @@ pub fn sidecar(path: &Path) -> PathBuf {
     PathBuf::from(p)
 }
 
-/// Writes the backup and its sidecar, then reads the backup back and refuses one that does not match.
-pub fn save(path: &Path, area: &[u8], source: &str, sector0: Option<&[u8]>) -> Result<Record, String> {
+/// Writes the backup and its sidecar, then reads the backup back and refuses one that does not match. `head` is
+/// the start of the player's disk, when the area was read from one.
+pub fn save(path: &Path, area: &[u8], source: &str, head: Option<&[u8]>) -> Result<Record, String> {
     if path.exists() {
         return Err(format!("{} already exists; a backup is never overwritten", path.display()));
     }
@@ -33,7 +34,7 @@ pub fn save(path: &Path, area: &[u8], source: &str, sector0: Option<&[u8]>) -> R
         size: area.len() as u64,
         taken_at_unix: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
         source: source.to_string(),
-        sector0: sector0.map(hex::encode),
+        sector0: head.map(|h| hex::encode(&h[..h.len().min(512)])),
     };
     std::fs::write(path, area).map_err(|e| format!("{}: {e}", path.display()))?;
     let back = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;

@@ -11,7 +11,7 @@
 use super::sysfs::{self, identity_under, ipods_under, label_from_link, mount_of, mounts_in, partitions_under, size_under, Mount};
 use crate::install::Disk;
 use crate::model::Model;
-use crate::recognise::{ipod_name, software_version, supported};
+use crate::recognise::{firmware_partition, ipod_name, software_version, supported};
 use crate::usb::Identity;
 use crate::volume;
 use crate::watch::{Computer, Described, UsbDisk};
@@ -193,8 +193,9 @@ impl Computer for Linux {
     }
 }
 
-/// Opens the firmware area of the whole disk `name`, such as `sdb`, and returns it with the disk's sector 0. The
-/// area is the model entry's MBR entry, and nothing outside it can be reached through the device returned. For
+/// Opens the firmware area of the whole disk `name`, such as `sdb`, and returns it with the start of the disk, its
+/// partition table. The area is the model entry's MBR entry or the Apple_MDFW partition, as
+/// `recognise::firmware_partition` finds it, and nothing outside it can be reached through the device returned. For
 /// writing, the disk's volumes are unmounted first, so nothing has them open while the disk is written, and mounted
 /// again if the open fails.
 pub fn open_firmware(name: &str, model: &Model, write: bool) -> Result<(FileDevice, Vec<u8>), String> {
@@ -208,16 +209,9 @@ pub fn open_firmware(name: &str, model: &Model, write: bool) -> Result<(FileDevi
     }
     let opened = (|| {
         let file = open_device(name, write)?;
-        let sector0 = disk::read_sector0(&file).map_err(|e| format!("{path}: {e}"))?;
-        let parts = disk::mbr_partitions(&sector0).ok_or_else(|| format!("{path} has no master boot record"))?;
-        let p = parts[model.firmware_partition];
-        if p.kind != 0 || p.sectors == 0 {
-            return Err(format!(
-                "{path} has no firmware partition in MBR entry {}, where the {} keeps it",
-                model.firmware_partition, model.name
-            ));
-        }
-        Ok((disk::partition_device(file, &p), sector0))
+        let head = disk::read_head(&file).map_err(|e| format!("{path}: {e}"))?;
+        let p = firmware_partition(&head, model, write).map_err(|e| format!("{path}: {e}"))?;
+        Ok((disk::partition_device(file, &p), head))
     })();
     if opened.is_err() && write {
         let _ = mount_disk(name);
@@ -251,9 +245,9 @@ impl Disk for LinuxDisk {
         if !identity(&self.name)?.is_some_and(|id| supported(&id, &self.model)) {
             return Err(format!("{} is no longer the {}", self.name, self.model.name));
         }
-        let (dev, sector0) = open_firmware(&self.name, &self.model, true)?;
+        let (dev, head) = open_firmware(&self.name, &self.model, true)?;
         self.unmounted = true;
-        Ok((Box::new(dev), Some(sector0)))
+        Ok((Box::new(dev), Some(head)))
     }
 
     fn volume(&mut self) -> Result<PathBuf, String> {

@@ -6,7 +6,7 @@
 use super::ioreg::{identity_in, ipods_in, volumes_in, Volume};
 use crate::install::Disk;
 use crate::model::Model;
-use crate::recognise::{ipod_name, software_version, supported};
+use crate::recognise::{firmware_partition, ipod_name, software_version, supported};
 use crate::usb::Identity;
 use crate::volume;
 use crate::watch::{Computer, Described, UsbDisk};
@@ -78,10 +78,11 @@ fn list(bsd: &str) -> Option<(u64, Vec<Volume>)> {
     volumes_in(&out.stdout)
 }
 
-/// Opens the firmware area of the whole disk `bsd`, such as `disk4`, through `authopen`, which asks the person
-/// for permission, and returns it with the disk's sector 0. The area is the model entry's MBR entry, and nothing
-/// outside it can be reached through the device returned. For writing, the disk's volumes are unmounted first,
-/// since macOS refuses to open a disk for writing while one is mounted, and mounted again if the open fails.
+/// Opens the firmware area of the whole disk `bsd`, such as `disk4`, through `authopen`, which asks the person for
+/// permission, and returns it with the start of the disk, its partition table. The area is the model entry's MBR entry
+/// or the Apple_MDFW partition, as `recognise::firmware_partition` finds it, and nothing outside it can be reached
+/// through the device returned. For writing, the disk's volumes are unmounted first, since macOS refuses to open a disk
+/// for writing while one is mounted, and mounted again if the open fails.
 pub fn open_firmware(bsd: &str, model: &Model, write: bool) -> Result<(FileDevice, Vec<u8>), String> {
     let raw = format!("/dev/r{bsd}");
     if write {
@@ -89,16 +90,9 @@ pub fn open_firmware(bsd: &str, model: &Model, write: bool) -> Result<(FileDevic
     }
     let opened = (|| {
         let file = authopen(&raw, write).map_err(|e| e.to_string())?;
-        let sector0 = disk::read_sector0(&file).map_err(|e| format!("{raw}: {e}"))?;
-        let parts = disk::mbr_partitions(&sector0).ok_or_else(|| format!("{raw} has no master boot record"))?;
-        let p = parts[model.firmware_partition];
-        if p.kind != 0 || p.sectors == 0 {
-            return Err(format!(
-                "{raw} has no firmware partition in MBR entry {}, where the {} keeps it",
-                model.firmware_partition, model.name
-            ));
-        }
-        Ok((disk::partition_device(file, &p), sector0))
+        let head = disk::read_head(&file).map_err(|e| format!("{raw}: {e}"))?;
+        let p = firmware_partition(&head, model, write).map_err(|e| format!("{raw}: {e}"))?;
+        Ok((disk::partition_device(file, &p), head))
     })();
     if opened.is_err() && write {
         let _ = disk::diskutil("mountDisk", bsd);
@@ -132,9 +126,9 @@ impl Disk for MacDisk {
         if !identity(&self.bsd)?.is_some_and(|id| supported(&id, &self.model)) {
             return Err(format!("{} is no longer the {}", self.bsd, self.model.name));
         }
-        let (dev, sector0) = open_firmware(&self.bsd, &self.model, true)?;
+        let (dev, head) = open_firmware(&self.bsd, &self.model, true)?;
         self.unmounted = true;
-        Ok((Box::new(dev), Some(sector0)))
+        Ok((Box::new(dev), Some(head)))
     }
 
     fn volume(&mut self) -> Result<PathBuf, String> {

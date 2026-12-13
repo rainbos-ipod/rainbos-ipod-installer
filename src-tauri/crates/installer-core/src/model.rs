@@ -34,6 +34,10 @@ pub struct Model {
     /// Apple's own downloads of a restore image holding the stock binary, for people who don't have one.
     pub stock_downloads: Vec<StockDownload>,
     pub firmware_partition: usize,
+    /// The block sizes of an Apple partition map, as a Mac formats the player, that the model's firmware reads.
+    /// Empty for a model that is never Mac-formatted.
+    #[serde(default)]
+    pub map_block_sizes: Vec<u32>,
     pub moved_aupd_offset: u32,
     pub max_osos_len: u32,
     pub usb: Option<Usb>,

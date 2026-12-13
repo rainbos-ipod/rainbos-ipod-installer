@@ -6,8 +6,9 @@
 
 use crate::devices;
 use crate::model::Model;
-use crate::recognise::{self, capacity, disk_layout, ipod_model, Refusal};
+use crate::recognise::{self, capacity, disk_layout, ipod_model, Refusal, Scheme};
 use crate::usb::Identity;
+use injector::disk::HEAD;
 use injector::{BlockDevice, SECTOR};
 use serde::Serialize;
 use std::io;
@@ -169,7 +170,9 @@ impl<C: Computer> Watcher<C> {
         }
     }
 
-    /// Opens the disk once and picks among `candidates` the entry whose build its firmware area holds.
+    /// Opens the disk once and picks among `candidates` the entry whose build its firmware area holds. The
+    /// partition table, an MBR or an Apple partition map, places the area; a Mac-formatted player is read and then
+    /// refused as `recognise::installable` refuses it.
     fn read<'a>(
         &self,
         d: &UsbDisk,
@@ -178,18 +181,26 @@ impl<C: Computer> Watcher<C> {
     ) -> Result<(&'a Model, recognise::Firmware), Refusal> {
         let unreadable = |e: String| Refusal::Unreadable { detail: e };
         let mut disk = self.computer.open(d, size).map_err(unreadable)?;
-        let mut sector0 = vec![0u8; SECTOR];
-        disk.read_at(0, &mut sector0).map_err(|e| unreadable(e.to_string()))?;
-        recognise::by_firmware(candidates, |model| {
-            let layout = disk_layout(&sector0, model)?;
+        let mut head = vec![0u8; (HEAD as u64).min(disk.len()) as usize / SECTOR * SECTOR];
+        disk.read_at(0, &mut head).map_err(|e| unreadable(e.to_string()))?;
+        let picked = recognise::by_firmware(candidates, |model| {
+            let layout = disk_layout(&head, model)?;
             let base = layout.firmware.start_lba as u64 * SECTOR as u64;
             let len = layout.firmware.sectors as u64 * SECTOR as u64;
             if base + len > disk.len() {
                 let detail = "its firmware area runs past the end of the disk".into();
                 return Err(Refusal::UnexpectedLayout { detail });
             }
+            if layout.scheme == Scheme::Apple {
+                let mut header = vec![0u8; SECTOR];
+                let at = layout.data.start_lba as u64 * SECTOR as u64 + recognise::VOLUME_HEADER;
+                disk.read_at(at, &mut header).map_err(|e| unreadable(e.to_string()))?;
+                recognise::music_volume(&header)?;
+            }
             injector::read_area(&mut Window { dev: disk.as_mut(), base, len }).map_err(|e| unreadable(e.to_string()))
-        })
+        })?;
+        recognise::installable(&disk_layout(&head, picked.0)?)?;
+        Ok(picked)
     }
 }
 
@@ -494,6 +505,39 @@ mod tests {
         mac.bytes.borrow_mut()[510] = 0;
         mac.attached.borrow_mut().push(ipod(0x1203));
         assert!(matches!(last(&poll(&mut w)).refusal, Some(Refusal::UnexpectedLayout { .. })));
+    }
+
+    /// A whole disk as a Mac formats it: an Apple partition map, the firmware area at block 64, then an HFS+
+    /// volume, its header's signature `sig`.
+    fn mac_disk(area: &[u8], sig: &[u8; 2]) -> Vec<u8> {
+        let sectors = (area.len() / SECTOR) as u32;
+        let map = [("Apple_partition_map", 1, 63), ("Apple_MDFW", 64, sectors), ("Apple_HFS", 64 + sectors, 8)];
+        let mut d = injector::disk::synthetic_apple_map(512, &map);
+        d.resize(64 * SECTOR, 0);
+        d.extend_from_slice(area);
+        let volume = d.len();
+        d.extend(vec![0u8; 8 * SECTOR]);
+        d[volume + 1024..volume + 1026].copy_from_slice(sig);
+        d
+    }
+
+    #[test]
+    fn reads_a_mac_formatted_player_and_refuses_it_for_now() {
+        let (mac, mut w) = setup("mac-formatted", synthetic::stock());
+        *mac.bytes.borrow_mut() = mac_disk(&synthetic::stock(), b"H+");
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        let r = last(&poll(&mut w));
+        assert_eq!(r.player.model, "iPod 4th generation (mono)");
+        assert!(matches!(&r.refusal, Some(Refusal::UnexpectedLayout { detail }) if detail.contains("formatted for a Mac")));
+        assert!(mac.log.borrow().iter().all(|op| matches!(op, Op::Read(..))));
+        // The firmware area was read from the Apple_MDFW partition.
+        assert!(mac.log.borrow().contains(&Op::Read(64 * SECTOR as u64, synthetic::stock().len())));
+
+        let (mac, mut w) = setup("hfsx", synthetic::stock());
+        *mac.bytes.borrow_mut() = mac_disk(&synthetic::stock(), b"HX");
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        let r = last(&poll(&mut w));
+        assert!(matches!(&r.refusal, Some(Refusal::UnexpectedLayout { detail }) if detail.contains("HFSX")), "{r:?}");
     }
 
     #[test]

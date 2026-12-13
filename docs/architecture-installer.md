@@ -132,7 +132,8 @@ Consequences worth stating out loud:
 - Anything in that firmware area that is not ours is destroyed, including the Rockbox chain loader found on the
   development device. That is a consent screen, not a mystery.
 - The player's music is unaffected, because the music lives in other partitions. The 4G mono's firmware area is
-  MBR entry 0, partition-relative offset 0, 80,262 sectors, about 39.2 MiB, and it holds no user content.
+  MBR entry 0, partition-relative offset 0, 80,262 sectors, about 39.2 MiB, and it holds no user content. On a
+  player a Mac formatted, the same firmware is the `Apple_MDFW` partition of an Apple partition map.
 - Building the image off the device removes patching from the write, not risk from it. The new `osos` overwrites
   the old one in place, so a write that stops part way leaves a player that will not boot. See *The write*.
 
@@ -144,7 +145,9 @@ Four parts, and the boundary between them is the decision, not an implementation
 model from the device, which firmware format its firmware area uses, where that area sits, the growth limit, the
 screen, and a measured memory allowance. It holds no feature addresses. It holds no chip family. Each entry is a
 TOML file in `src-tauri/crates/installer-core/models/`, and `model::all()` is the list of them compiled into the
-app (ticket 0182). Only the 4G mono has an entry so far. No code outside that list names an entry: the watcher,
+app (ticket 0182). An entry also lists `map_block_sizes`, the block sizes of an Apple partition map its firmware
+reads: 512 on the 4G mono, since 3.1.1 mounts nothing from a map of 2048-byte blocks (ticket 0195). A later model
+such as the 5.5G Video may list 2048. Only the 4G mono has an entry so far. No code outside that list names an entry: the watcher,
 the app's commands, the command-line tool and the Windows helper all work from the list, as *Identifying the
 player* describes.
 
@@ -279,7 +282,8 @@ disk under it, so no one types a disk name. The watcher then looks the player up
 (ticket 0182): first the entries whose USB identity it has, in `recognise::by_usb`. A player whose USB identity no
 entry has is refused there, without opening its disk, and named by `recognise::ipod_model` from its product id.
 Otherwise the app opens the whole disk read-only through `authopen`, which is the one password prompt, and reads
-the partition table, then the firmware area where each of those entries places it, until one matches. `recognise::by_firmware`
+its first 32 KiB, the partition table, then the firmware area where each of those entries places it, until one
+matches. `recognise::by_firmware`
 then picks the first of them whose directory version and `aupd` hash the area holds, which tells apart entries
 that share a USB identity; when none does, the player is refused with the first entry's refusal and keeps that
 entry, so a saved copy can still go back. The player is reported by its entry's name, and the app's commands
@@ -287,7 +291,21 @@ look the entry up from the report by that name (`watch::Report::entry`). The com
 way: by USB identity for `--disk`, every entry for `--file`, then by the firmware directory of the area, backup
 or image it works on. The partition table must hold the
 firmware area in the entry's MBR entry, and the FAT32 music volume is found wherever the table starts it, as long
-as it lies after the firmware area, rather than assumed at the stock offset. The firmware area is then judged
+as it lies after the firmware area, rather than assumed at the stock offset.
+
+**A Mac-formatted player** (ticket 0195) has an Apple partition map in place of the MBR: sector 0 starts `ER` and
+gives the map's block size, and each block after it holds one `PM` entry with a partition's type, first block and
+length in blocks, big-endian. `injector::disk::apple_map` reads it, and `recognise::disk_layout` takes the firmware
+area from its one `Apple_MDFW` partition and the music volume from its one `Apple_HFS` partition, which must lie
+after the firmware area. It refuses, with the reason, a block size the entry's `map_block_sizes` doesn't list, a map
+with no `Apple_MDFW` or `Apple_HFS` partition or more than one, and a map holding any type but those two,
+`Apple_partition_map` and `Apple_Free`. The watcher then reads the volume's header, 1,024 bytes into it, and
+refuses an HFSX volume, which tells names apart by case, and anything that isn't HFS+. Inside `Apple_MDFW` the
+firmware is the same as under an MBR, so recognition goes on as above. The watcher, the command line and each
+system's `open_firmware` use the same parser (`recognise::firmware_partition` for the opens). No install accepts a
+Mac-formatted player yet: `recognise::installable` refuses it with the advice to restore it formatted for Windows,
+and `open_firmware` refuses to open one for writing. Ticket 0197 lifts that on macOS. The research is
+`rainbos-4g`'s `docs/research/hfs-formatted-players.md`. The firmware area is then judged
 against two hashes in the model entry, `stock_osos_sha256` and `stock_aupd_sha256`, so recognising a player needs
 no stock binary: the directory version and `aupd` decide the build, as above; an `osos` that is Apple's means no
 RainbOS; and Rockbox's loader is found as the command line finds it. The name comes from the iTunesDB's master
@@ -531,6 +549,7 @@ before (ticket 0122). Old downloads are never deleted yet.
 - The supplied binary's hash is not the supported build.
 - The selected features write overlapping bytes, or do not fit.
 - The firmware area cannot be read cleanly, or the device cannot be opened for writing.
+- The player is formatted for a Mac, until ticket 0197.
 - The backup just taken does not read back as written. A backup that can't be trusted is worse than no
   backup, and this is the cheapest guarantee available.
 - For a restore: the backup on the Mac no longer hashes to what was recorded when it was taken.
@@ -638,7 +657,9 @@ the injector.
 - The firmware area's position on 4G mono capacities other than the one measured. Development has been on a
   single player, and family routing to different updater files was a packaging decision, so equal layout is
   likely and unverified.
-- Whether a firmware partition is ever found somewhere other than MBR entry 0.
+- Whether a firmware partition is ever found somewhere other than MBR entry 0 or, on a Mac-formatted player, the
+  `Apple_MDFW` partition. A Mac-formatted 4G mono's map, its block size and its `Apple_MDFW` size need a player
+  restored on a Mac.
 - Whether other 4G mono players share the development player's USB identity, `05ac:1203` in disk mode, recorded on
   2026-12-03 in ticket 0032.
 - Whether Finder's "needs to be restored" dialog is what blocks disk reads on a 4G in disk mode. One read failed

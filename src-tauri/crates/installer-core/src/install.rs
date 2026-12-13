@@ -20,7 +20,7 @@ pub trait Disk {
     /// What the backup's record names as its source, such as `disk4`.
     fn name(&self) -> String;
     /// Opens the firmware area for reading and writing, which on a Mac asks the person for permission, with the
-    /// disk's sector 0 when the area is on a whole disk.
+    /// start of the disk, its partition table, when the area is on a whole disk.
     fn open_firmware(&mut self) -> Result<(Box<dyn BlockDevice>, Option<Vec<u8>>), String>;
     /// The data volume's folder, called once the firmware area is closed again.
     fn volume(&mut self) -> Result<PathBuf, String>;
@@ -154,13 +154,13 @@ pub fn run(
     }
 
     let (backup_path, rockbox, osos_sha256) = {
-        let (mut dev, sector0) =
+        let (mut dev, head) =
             disk.open_firmware().map_err(|e| format!("Your iPod couldn't be opened for writing: {e}. {NOTHING}"))?;
         let dev = dev.as_mut();
 
         let path = store::new_backup(state_dir, req.player)
             .map_err(|e| format!("The copy of your iPod's software couldn't be saved: {e}. {NOTHING}"))?;
-        ops::take_backup(state_dir, dev, &path, &disk.name(), sector0.as_deref())
+        ops::take_backup(state_dir, dev, &path, &disk.name(), head.as_deref())
             .map_err(|e| format!("The copy of your iPod's software couldn't be saved: {e}. {NOTHING}"))?;
         progress(1);
         let (base, _) = backup::load(&path)

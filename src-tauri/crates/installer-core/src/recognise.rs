@@ -1,11 +1,12 @@
 //! Recognising a player from what it holds, without the stock binary and without writing: its partition table,
+//! a master boot record or an Apple partition map,
 //! its firmware area, and the plain facts the system reports. Each judgement here works on bytes or text, so it is
 //! tested on fixtures; reading those bytes from a real player is `platform`'s job.
 
 use crate::model::Model;
 use crate::stock::sha256_hex;
 use crate::{checks, usb::Identity};
-use injector::disk::{mbr_partitions, Partition};
+use injector::disk::{apple_map, mbr_partitions, Partition};
 use serde::Serialize;
 
 /// Why the installer won't write to a player, in the shape the seam's `Refusal` has.
@@ -72,14 +73,23 @@ pub fn ipod_model(product: u16) -> &'static str {
     }
 }
 
-/// Where the firmware area and the music volume sit on the player's disk.
+/// Which kind of partition table a disk has: Apple's restore writes a master boot record on Windows and an Apple
+/// partition map on a Mac.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scheme {
+    Mbr,
+    Apple,
+}
+
+/// Where the firmware area and the music volume sit on the player's disk, in 512-byte sectors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiskLayout {
     pub firmware: Partition,
-    /// The FAT32 music volume, wherever the partition table puts it.
+    /// The music volume, FAT32 under an MBR and HFS+ under an Apple partition map, wherever the table puts it.
     pub data: Partition,
-    /// The volume's MBR entry, counting from 0; macOS names it slice `index + 1`.
+    /// The volume's MBR entry or Apple partition map entry, counting from 0; macOS names it slice `index + 1`.
     pub data_index: usize,
+    pub scheme: Scheme,
 }
 
 const FAT32: [u8; 2] = [0x0b, 0x0c];
@@ -92,14 +102,13 @@ const MAC_FORMATTED: &str = if cfg!(windows) {
     "it is formatted for a Mac; restore it formatted for Windows"
 };
 
-/// Reads the partition table in sector 0: the firmware area must be in the model's MBR entry, and the FAT32 music
-/// volume is found wherever it starts, as long as it lies after the firmware area.
-pub fn disk_layout(sector0: &[u8], model: &Model) -> Result<DiskLayout, Refusal> {
-    let Some(parts) = mbr_partitions(sector0) else {
-        if sector0.starts_with(b"ER") {
-            return Err(layout(MAC_FORMATTED));
-        }
-        return Err(layout("its disk has no partition table"));
+/// Reads the partition table at the start of the disk, `head`, at least its sector 0 for an MBR and `disk::HEAD`
+/// bytes for an Apple partition map. Under an MBR the firmware area must be in the model's MBR entry, and the FAT32
+/// music volume is found wherever it starts, as long as it lies after the firmware area. Under an Apple partition
+/// map, see `apple_layout`.
+pub fn disk_layout(head: &[u8], model: &Model) -> Result<DiskLayout, Refusal> {
+    let Some(parts) = mbr_partitions(head) else {
+        return apple_layout(head, model).map_err(layout);
     };
     let firmware = parts[model.firmware_partition];
     if firmware.kind != 0 || firmware.sectors == 0 {
@@ -114,7 +123,100 @@ pub fn disk_layout(sector0: &[u8], model: &Model) -> Result<DiskLayout, Refusal>
     if (data.start_lba as u64) < firmware.start_lba as u64 + firmware.sectors as u64 {
         return Err(layout("its music volume starts inside the firmware area"));
     }
-    Ok(DiskLayout { firmware, data, data_index })
+    Ok(DiskLayout { firmware, data, data_index, scheme: Scheme::Mbr })
+}
+
+/// The partition types an iPod's Apple partition map holds: the map itself, the firmware, the music volume, and
+/// unused space.
+const APPLE_TYPES: [&str; 4] = ["Apple_partition_map", "Apple_MDFW", "Apple_HFS", "Apple_Free"];
+
+/// An Apple partition map's layout: its block size must be one the model reads, it may hold only `APPLE_TYPES`,
+/// the firmware area is its one `Apple_MDFW` partition and the music volume its one `Apple_HFS` partition, which
+/// must lie after the firmware area.
+fn apple_layout(head: &[u8], model: &Model) -> Result<DiskLayout, String> {
+    let map = apple_map(head).ok_or("its disk has no partition table")??;
+    if !model.map_block_sizes.contains(&map.block_size) {
+        let reads = match &model.map_block_sizes[..] {
+            [] => "no Apple partition map".to_string(),
+            sizes => {
+                let sizes: Vec<String> = sizes.iter().map(|s| format!("{s}-byte")).collect();
+                format!("only {} blocks", sizes.join(" or "))
+            }
+        };
+        return Err(format!(
+            "its Apple partition map has {}-byte blocks, and the {}'s software reads {reads}",
+            map.block_size, model.name
+        ));
+    }
+    if let Some(e) = map.entries.iter().find(|e| !APPLE_TYPES.contains(&e.kind.as_str())) {
+        return Err(format!("its partition map holds an unexpected {} partition", e.kind));
+    }
+    let one = |kind: &str, what: &str| {
+        let mut found = map.entries.iter().enumerate().filter(|(_, e)| e.kind == kind);
+        match (found.next(), found.next()) {
+            (None, _) => Err(format!("no {kind} {what} in its partition map")),
+            (Some(_), Some(_)) => Err(format!("more than one {kind} partition in its partition map")),
+            (Some((i, e)), None) => map
+                .partition(e)
+                .map(|p| (i, p))
+                .ok_or_else(|| format!("its partition map places the {kind} partition beyond what an MBR could")),
+        }
+    };
+    let (_, firmware) = one("Apple_MDFW", "firmware partition")?;
+    let (data_index, data) = one("Apple_HFS", "music volume")?;
+    if firmware.sectors == 0 {
+        return Err("its Apple_MDFW firmware partition is empty".into());
+    }
+    if (data.start_lba as u64) < firmware.start_lba as u64 + firmware.sectors as u64 {
+        return Err("its music volume starts inside the firmware area".into());
+    }
+    Ok(DiskLayout { firmware, data, data_index, scheme: Scheme::Apple })
+}
+
+/// Where an HFS+ volume's header sits, from the start of the volume.
+pub const VOLUME_HEADER: u64 = 1024;
+
+/// Judges the volume header of the music volume an Apple partition map gives. Apple's restore makes HFS+, and an
+/// HFSX volume, which tells names apart by case where the player's FAT and HFS+ do not, is refused.
+pub fn music_volume(header: &[u8]) -> Result<(), Refusal> {
+    match header.get(..2) {
+        Some(b"H+") => Ok(()),
+        Some(b"HX") => Err(layout("its music volume is HFSX, which tells names apart by case; Apple's restore makes HFS+")),
+        _ => Err(layout("its Apple_HFS music volume is not HFS+")),
+    }
+}
+
+/// Whether the installer writes to a player with this layout. Nothing writes to a Mac-formatted player yet.
+pub fn installable(l: &DiskLayout) -> Result<(), Refusal> {
+    match l.scheme {
+        Scheme::Mbr => Ok(()),
+        Scheme::Apple => Err(layout(MAC_FORMATTED)),
+    }
+}
+
+/// The firmware area's partition in `head`, the start of the disk, which each system opens through this. Under an
+/// MBR it is the model's entry, whatever else the table holds; under an Apple partition map the whole map must be
+/// as `disk_layout` expects, and `write` is refused as `installable` refuses it.
+pub fn firmware_partition(head: &[u8], model: &Model, write: bool) -> Result<Partition, String> {
+    if !head.starts_with(b"ER") || mbr_partitions(head).is_some() {
+        let parts = mbr_partitions(head).ok_or("it has no master boot record")?;
+        let p = parts[model.firmware_partition];
+        if p.kind != 0 || p.sectors == 0 {
+            return Err(format!(
+                "it has no firmware partition in MBR entry {}, where the {} keeps it",
+                model.firmware_partition, model.name
+            ));
+        }
+        return Ok(p);
+    }
+    let l = apple_layout(head, model)?;
+    if write {
+        installable(&l).map_err(|r| match r {
+            Refusal::UnexpectedLayout { detail } => detail,
+            other => format!("{other:?}"),
+        })?;
+    }
+    Ok(l.firmware)
 }
 
 /// What the firmware area says about a player on the supported build.
@@ -308,9 +410,103 @@ mod tests {
         assert!(refused(mbr(&[(0, 63, 80_262)])).contains("no FAT32 music volume"));
         assert!(refused(mbr(&[(0, 63, 80_262), (0x0b, 80_000, 9)])).contains("inside the firmware area"));
         assert!(refused(vec![0; 512]).contains("no partition table"));
-        let mut apm = vec![0; 512];
-        apm[..2].copy_from_slice(b"ER");
-        assert!(refused(apm).contains("formatted for a Mac"));
+    }
+
+    /// The first `HEAD` bytes of a disk with an Apple partition map of `block`-byte blocks holding the given
+    /// (type, first block, blocks) entries after the map's own.
+    fn apm(block: u16, entries: &[(&str, u32, u32)]) -> Vec<u8> {
+        let mut all = vec![("Apple_partition_map", 1, 63)];
+        all.extend_from_slice(entries);
+        let mut h = injector::disk::synthetic_apple_map(block, &all);
+        h.resize(injector::disk::HEAD, 0);
+        h
+    }
+
+    fn mac_model() -> Model {
+        Model { map_block_sizes: vec![512], ..model() }
+    }
+
+    #[test]
+    fn finds_the_same_firmware_area_and_music_volume_in_an_apple_partition_map() {
+        let mbr = disk_layout(&mbr(&[(0, 63, 80_262), (0x0b, 80_325, 0x1d10_d63a)]), &model()).unwrap();
+        let apple = disk_layout(&apm(512, &[("Apple_MDFW", 63, 80_262), ("Apple_HFS", 80_325, 0x1d10_d63a)]), &mac_model()).unwrap();
+        let place = |p: Partition| (p.start_lba, p.sectors);
+        assert_eq!((place(apple.firmware), place(apple.data)), (place(mbr.firmware), place(mbr.data)));
+        assert_eq!((mbr.scheme, apple.scheme), (Scheme::Mbr, Scheme::Apple));
+        // macOS names the volume slice 3, after the map and the firmware.
+        assert_eq!(apple.data_index, 2);
+        // A free entry is not a partition anyone uses.
+        let freed = apm(512, &[("Apple_MDFW", 64, 80_262), ("Apple_Free", 80_326, 10), ("Apple_HFS", 80_336, 9)]);
+        assert_eq!(disk_layout(&freed, &mac_model()).map(|l| (l.data.start_lba, l.data_index)), Ok((80_336, 3)));
+    }
+
+    #[test]
+    fn reads_a_map_of_2048_byte_blocks_for_a_model_that_accepts_them() {
+        let video = Model { map_block_sizes: vec![2048], ..model() };
+        let l = disk_layout(&apm(2048, &[("Apple_MDFW", 64, 20_066), ("Apple_HFS", 20_130, 9)]), &video).unwrap();
+        assert_eq!((l.firmware.start_lba, l.firmware.sectors, l.data.start_lba), (256, 80_264, 80_520));
+    }
+
+    #[test]
+    fn refuses_an_apple_partition_map_it_does_not_expect() {
+        let refused = |h: Vec<u8>, m: &Model| match disk_layout(&h, m) {
+            Err(Refusal::UnexpectedLayout { detail }) => detail,
+            other => panic!("{other:?}"),
+        };
+        let good = [("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)];
+        // The 4G mono reads only a map of 512-byte blocks, and a model with no list reads none.
+        let wide = refused(apm(2048, &good), &mac_model());
+        assert!(wide.contains("2048-byte blocks") && wide.contains("512"), "{wide}");
+        assert!(refused(apm(512, &good), &Model { map_block_sizes: vec![], ..model() }).contains("512-byte blocks"));
+        assert!(refused(apm(512, &good[1..]), &mac_model()).contains("no Apple_MDFW"));
+        assert!(refused(apm(512, &good[..1]), &mac_model()).contains("no Apple_HFS"));
+        let twice = [good[0], ("Apple_MDFW", 80_326, 9), good[1]];
+        assert!(refused(apm(512, &twice), &mac_model()).contains("more than one Apple_MDFW"));
+        let odd = [good[0], ("Apple_Driver43", 80_326, 9), good[1]];
+        assert!(refused(apm(512, &odd), &mac_model()).contains("unexpected Apple_Driver43"));
+        let inside = [good[0], ("Apple_HFS", 80_000, 9)];
+        assert!(refused(apm(512, &inside), &mac_model()).contains("inside the firmware area"));
+        assert!(refused(apm(512, &[("Apple_MDFW", 64, 0), good[1]]), &mac_model()).contains("empty"));
+        let mut bare = vec![0; 512];
+        bare[..4].copy_from_slice(b"ER\x02\x00");
+        assert!(refused(bare, &mac_model()).contains("no entries"));
+    }
+
+    #[test]
+    fn refuses_a_music_volume_that_is_not_hfs_plus() {
+        let header = |sig: &[u8; 2]| {
+            let mut h = vec![0u8; 512];
+            h[..2].copy_from_slice(sig);
+            h
+        };
+        assert_eq!(music_volume(&header(b"H+")), Ok(()));
+        let refused = |h: Vec<u8>| match music_volume(&h) {
+            Err(Refusal::UnexpectedLayout { detail }) => detail,
+            other => panic!("{other:?}"),
+        };
+        assert!(refused(header(b"HX")).contains("HFSX"));
+        assert!(refused(header(b"BD")).contains("not HFS+"));
+    }
+
+    #[test]
+    fn nothing_installs_on_a_mac_formatted_player_yet() {
+        let mbr = disk_layout(&mbr(&[(0, 63, 80_262), (0x0b, 80_325, 9)]), &model()).unwrap();
+        let apple = disk_layout(&apm(512, &[("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)]), &mac_model()).unwrap();
+        assert_eq!(installable(&mbr), Ok(()));
+        assert!(matches!(installable(&apple), Err(Refusal::UnexpectedLayout { detail }) if detail.contains("formatted for a Mac")));
+    }
+
+    #[test]
+    fn opens_the_firmware_partition_from_either_table_and_writes_only_through_an_mbr() {
+        let m = mac_model();
+        let mbr_disk = mbr(&[(0, 63, 80_262), (0x0b, 80_325, 9)]);
+        assert_eq!(firmware_partition(&mbr_disk, &m, true).map(|p| p.start_lba), Ok(63));
+        let apple = apm(512, &[("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)]);
+        assert_eq!(firmware_partition(&apple, &m, false).map(|p| (p.start_lba, p.sectors)), Ok((64, 80_262)));
+        assert!(firmware_partition(&apple, &m, true).unwrap_err().contains("formatted for a Mac"));
+        assert!(firmware_partition(&[0; 512], &m, false).unwrap_err().contains("no master boot record"));
+        let no_fw = mbr(&[(0x0b, 63, 80_262)]);
+        assert!(firmware_partition(&no_fw, &m, false).unwrap_err().contains("MBR entry 0"));
     }
 
     #[test]

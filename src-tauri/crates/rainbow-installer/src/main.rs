@@ -86,7 +86,8 @@ fn need<'a, T>(v: &'a Option<T>, flag: &str) -> Result<&'a T, String> {
 struct Target {
     dev: Option<FileDevice>,
     name: String,
-    sector0: Option<Vec<u8>>,
+    /// The start of the disk, its partition table.
+    head: Option<Vec<u8>>,
     unmounted: Option<String>,
 }
 
@@ -143,7 +144,7 @@ fn open_target(a: &Args, model: &Model, write: bool) -> Result<Target, String> {
         (None, Some(f)) => {
             let file = OpenOptions::new().read(true).write(write).open(f).map_err(|e| format!("{}: {e}", f.display()))?;
             let dev = FileDevice::whole(file).map_err(|e| format!("{}: {e}", f.display()))?;
-            Ok(Target { dev: Some(dev), name: f.display().to_string(), sector0: None, unmounted: None })
+            Ok(Target { dev: Some(dev), name: f.display().to_string(), head: None, unmounted: None })
         }
         _ => Err(format!("give exactly one of --disk or --file\n\n{USAGE}")),
     }
@@ -155,11 +156,11 @@ fn open_disk(disk: &str, model: &Model, write: bool) -> Result<Target, String> {
     println!("asking macOS for {} access to /dev/r{disk}", if write { "write" } else { "read" });
     #[cfg(windows)]
     println!("asking Windows for {} access to \\\\.\\{disk}", if write { "write" } else { "read" });
-    let (dev, sector0) = platform::open_firmware(disk, model, write)?;
+    let (dev, head) = platform::open_firmware(disk, model, write)?;
     Ok(Target {
         dev: Some(dev),
         name: disk.to_string(),
-        sector0: Some(sector0),
+        head: Some(head),
         unmounted: write.then(|| disk.to_string()),
     })
 }
@@ -183,9 +184,15 @@ fn identify(a: &Args, models: &[Model]) -> Result<(), String> {
             e.kind_str(), e.dev_offset, e.len, e.version, e.entry, e.checksum
         );
     }
-    if let Some(s0) = &t.sector0 {
-        match recognise::disk_layout(s0, model) {
-            Ok(l) => println!("music volume: MBR entry {} at LBA {}", l.data_index, l.data.start_lba),
+    if let Some(head) = &t.head {
+        match recognise::disk_layout(head, model) {
+            Ok(l) => {
+                let table = if l.scheme == recognise::Scheme::Apple { "Apple partition map" } else { "MBR" };
+                println!("music volume: {table} entry {} at LBA {}", l.data_index, l.data.start_lba);
+                if let Err(r) = recognise::installable(&l) {
+                    println!("refused for an install: {r:?}");
+                }
+            }
             Err(r) => println!("partition table refused: {r:?}"),
         }
     }
@@ -267,8 +274,8 @@ fn run_backup(a: &Args, models: &[Model]) -> Result<(), String> {
     let out: &Path = need(&a.out, "--out")?;
     let mut t = open_target(a, &entries(a, models)?[0], false)?;
     let name = t.name.clone();
-    let sector0 = t.sector0.clone();
-    let r = ops::take_backup(&intent::state_dir(), t.dev(), out, &name, sector0.as_deref())?;
+    let head = t.head.clone();
+    let r = ops::take_backup(&intent::state_dir(), t.dev(), out, &name, head.as_deref())?;
     println!("backed up {} bytes from {name} to {}, read twice and matched", r.size, out.display());
     println!("sha256 {}", r.sha256);
     Ok(())
