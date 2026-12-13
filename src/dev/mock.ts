@@ -276,13 +276,11 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
     readInstalled: async () => structuredClone(onPlayer),
     checkMusic: async () => ({ ...music }),
     async checkUpdate() {
-      if (scenario !== "app-update" && scenario !== "app-update-deb") return null;
+      if (scenario !== "app-update") return null;
       await wait(readMs);
       return {
         version: "9.9.0",
         notes: `See what's new in 9.9.0: ${APP_RELEASES}/tag/v9.9.0`,
-        installs: scenario === "app-update",
-        page: `${APP_RELEASES}/tag/v9.9.0`,
       };
     },
     // Downloads nothing and, unlike the real one, can't restart the app.

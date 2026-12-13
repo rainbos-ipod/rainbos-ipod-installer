@@ -23,8 +23,6 @@ Both run on Apple silicon and Intel Macs.
 {{#linux}}
 
 - **{{appimage}}**: for any x86_64 Linux. Run `chmod +x {{appimage}}` once, then open it.
-- **{{deb}}**: for Debian, Ubuntu and their relatives on x86_64. Install it with `sudo apt install ./{{deb}}`. It
-  doesn't update itself: when a new version is out, the app links to the new .deb.
 {{/linux}}
 {{#windows}}
 

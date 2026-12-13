@@ -1,14 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppUpdate, Backend, Download } from "../backend/seam";
 import { createInstaller, type State } from "./installer";
-import { createUpdater, releasePage, updateNotice, type Updater } from "./update";
+import { createUpdater, updateNotice, type Updater } from "./update";
 
 const idle: State = createInstaller({} as Backend).getState();
 const offer: AppUpdate = {
   version: "0.7.0",
   notes: "See what's new in 0.7.0: https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/tag/v0.7.0",
-  installs: true,
-  page: "https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/tag/v0.7.0",
 };
 
 let updater: Updater;
@@ -47,7 +45,7 @@ describe("the check at startup", () => {
   it("offers a newer version with its notes", async () => {
     start(async () => offer);
     await vi.runAllTimersAsync();
-    expect(notice()).toMatchObject({ version: "0.7.0", notes: offer.notes, installs: true, updating: false });
+    expect(notice()).toMatchObject({ version: "0.7.0", notes: offer.notes, updating: false });
   });
 });
 
@@ -104,35 +102,5 @@ describe("an offered update", () => {
     expect(notice()).toMatchObject({ updating: false, problem: "the signature doesn't match" });
     updater.update(idle);
     expect(install).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe("the .deb", () => {
-  it("points to the release page instead of installing", async () => {
-    start(async () => ({ ...offer, installs: false, page: "https://example.test/beta" }));
-    await vi.runAllTimersAsync();
-    expect(notice()).toMatchObject({ installs: false, page: "https://example.test/beta" });
-    updater.update(idle);
-    expect(install).not.toHaveBeenCalled();
-  });
-});
-
-describe("the release page", () => {
-  it("is the release that holds the Linux build, from the manifest", () => {
-    const manifest = {
-      platforms: {
-        "linux-x86_64": {
-          url: "https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/download/v0.7.0/RainbOS-iPod-Installer-0.7.0-linux-x86_64.AppImage",
-        },
-      },
-    };
-    expect(releasePage(manifest)).toBe("https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/tag/v0.7.0");
-  });
-
-  it("is the releases page when the manifest doesn't say", () => {
-    expect(releasePage({})).toBe("https://github.com/rainbos-ipod/rainbos-ipod-installer/releases");
-    expect(releasePage({ platforms: { "linux-x86_64": { url: "https://example.test/x.AppImage" } } })).toBe(
-      "https://github.com/rainbos-ipod/rainbos-ipod-installer/releases",
-    );
   });
 });

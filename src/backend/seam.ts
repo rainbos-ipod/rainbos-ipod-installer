@@ -181,10 +181,6 @@ export type AppUpdate = {
   version: string;
   /** What's new, as the manifest says it, in plain text that may hold links. */
   notes: string;
-  /** The updater installs it here. False for the .deb, which the package manager owns. */
-  installs: boolean;
-  /** The release page that holds this computer's new files, for a build that doesn't install them itself. */
-  page: string;
 };
 
 /** How far an update's download has got, in bytes; `total` is null when the server didn't say. */

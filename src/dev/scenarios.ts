@@ -15,8 +15,7 @@ export type Scenario =
   | "earlier-build"
   | "unexpected-layout"
   | "unreadable"
-  | "app-update"
-  | "app-update-deb";
+  | "app-update";
 
 export const SCENARIOS: { id: Scenario; label: string }[] = [
   { id: "fresh-found", label: "First install, Apple's file already in Downloads" },
@@ -33,7 +32,6 @@ export const SCENARIOS: { id: Scenario; label: string }[] = [
   { id: "unexpected-layout", label: "The iPod's disk isn't laid out as expected" },
   { id: "unreadable", label: "The iPod can't be read" },
   { id: "app-update", label: "A newer version of this app is out" },
-  { id: "app-update-deb", label: "A newer version of this app is out, installed from the .deb" },
 ];
 
 export function isScenario(s: string | null): s is Scenario {

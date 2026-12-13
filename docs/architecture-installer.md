@@ -40,8 +40,7 @@ the back end only through the `Backend` interface in `src/backend/seam.ts`, one 
 name in snake case in the `app` crate, and `watchPlayer`, `install` and `restoreBackup` stream over a Tauri channel.
 `watchDrops`, added in ticket 0060, is an exception: it
 listens to Tauri's own drop event, the only place a dropped file's path is known. `checkUpdate` and `installUpdate`
-are the others: they call Tauri's updater and process plugins from the front end, and ask the Rust command
-`self_updates` only whether this build installs its own updates. The flow in
+are the others: they call Tauri's updater and process plugins from the front end. The flow in
 `src/flow/installer.ts` holds no React and is tested through the seam with the mock's scenarios. Development builds
 put the mock in `src/dev/` behind every command, and inside the Tauri window a "real commands where built" choice
 uses the Rust command for each one listed in `BUILT` in `src/backend/tauri.ts` and the mock for the rest. That list
@@ -59,7 +58,7 @@ comes from.
 **The app releases on its own**, settled in 0130 and built in 0150. A tag `vX.Y.Z` matching the workspace's
 version builds the universal Mac app in `.github/workflows/release.yml`, through the same `scripts/build-mac.sh` a
 developer runs, and attaches its `.dmg` and zipped `.app` to a draft GitHub Release. The same workflow builds the
-x86_64 Linux AppImage and `.deb`, which go on the same release, and the Windows `.msi`, which is in beta. For a
+x86_64 Linux AppImage, which goes on the same release, and the Windows `.msi`, which is in beta. For a
 regular tag the `.msi` goes to a separate draft beta prerelease on the tag `vX.Y.Z-windows-beta` at the same commit,
 and its name says beta. For a prerelease tag such as `v0.7.0-beta.1`, one draft prerelease holds every file. Built in 0170, the Mac app is
 signed with Developer ID and the hardened runtime, notarised and stapled, with the `.dmg` notarised and stapled
@@ -81,9 +80,7 @@ version, a notice under the header shows the version and its notes with Update a
 file, checks its signature against the public key in `tauri.conf.json` (`plugins.updater.pubkey`), installs it and
 restarts the app; on Windows the `.msi` installs in passive mode and restarts the app itself. A failed check, with
 no network, no manifest or GitHub unreachable, is only logged, and the app carries on. The notice never shows, and
-Update does nothing, while an install, a restore or a music repair runs; it comes back when that finishes. A Linux
-build outside an AppImage came from the `.deb`, which the package manager owns, so its notice opens the release
-page instead of installing. `requireSignedVersion` is on, so an update's signature must name the version the
+Update does nothing, while an install, a restore or a music repair runs; it comes back when that finishes. `requireSignedVersion` is on, so an update's signature must name the version the
 manifest announces, which stops a replayed older release.
 
 The release workflow makes the update files when the repository has the `TAURI_SIGNING_PRIVATE_KEY` secret and its

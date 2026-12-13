@@ -18,8 +18,6 @@ export type UpdateState = {
 
 export type Updater = ReturnType<typeof createUpdater>;
 
-const RELEASES = "https://github.com/rainbos-ipod/rainbos-ipod-installer/releases";
-
 /** True while the installer writes to the iPod or its music library. */
 export function busy(s: State): boolean {
   return s.phase === "installing" || s.restoring || s.repairingMusic;
@@ -58,7 +56,7 @@ export function createUpdater(backend: Pick<Backend, "checkUpdate" | "installUpd
 
     /** Downloads, checks and installs the update, then restarts the app. Not while `installer` is busy. */
     update(installer: State) {
-      if (!state.offer?.installs || state.updating || busy(installer)) return;
+      if (!state.offer || state.updating || busy(installer)) return;
       set({ updating: true, download: null, problem: null });
       backend
         // The updater reports every chunk, thousands of them; the notice only changes with the whole percent.
@@ -90,12 +88,3 @@ function percentOf(d: Download | null): number | null {
   return d?.total ? Math.min(100, Math.floor((d.done / d.total) * 100)) : null;
 }
 
-/**
- * The release that holds the Linux files, from the update manifest's Linux entry, for a build that
- * sends the person there; the releases page when the manifest doesn't say.
- */
-export function releasePage(manifest: unknown): string {
-  const url = (manifest as { platforms?: Record<string, { url?: unknown }> })?.platforms?.["linux-x86_64"]?.url;
-  const tag = typeof url === "string" ? url.match(/^https:\/\/github\.com\/rainbos-ipod\/rainbos-ipod-installer\/releases\/download\/([^/]+)\//)?.[1] : undefined;
-  return tag ? `${RELEASES}/tag/${tag}` : RELEASES;
-}

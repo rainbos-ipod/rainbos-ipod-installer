@@ -4,7 +4,6 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
-import { releasePage } from "../flow/update";
 import type { Backend, Command, PlayerReport, Progress } from "./seam";
 
 /** The commands the Rust side implements so far. Each later ticket adds its own when it makes one real. */
@@ -75,8 +74,7 @@ export const tauriBackend: Backend = {
   async checkUpdate() {
     found = await check();
     if (!found) return null;
-    const installs = await invoke<boolean>("self_updates");
-    return { version: found.version, notes: found.body ?? "", installs, page: releasePage(found.rawJson) };
+    return { version: found.version, notes: found.body ?? "" };
   },
   async installUpdate(onProgress) {
     if (!found) throw new Error("There is no update to install");

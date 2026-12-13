@@ -2,8 +2,8 @@
 //   node scripts/release.mjs version            the workspace's version, from src-tauri/Cargo.toml
 //   node scripts/release.mjs check-tag <tag>    fails unless the tag is v and that version
 //   node scripts/release.mjs names <target>     the target's files' names, one per line: the .dmg, the zipped
-//                                               app and the update's .app.tar.gz for a Mac, the AppImage and the
-//                                               .deb for Linux, the .msi for Windows
+//                                               app and the update's .app.tar.gz for a Mac, the AppImage for
+//                                               Linux, the .msi for Windows
 //   node scripts/release.mjs msi-version        the version the .msi carries, which Windows wants as numbers only
 //   node scripts/release.mjs beta-tag           the tag of the Windows beta that a regular release makes
 //   node scripts/release.mjs notes [part] [--signed]
@@ -66,7 +66,7 @@ export function betaTag(version) {
 
 export function assetNames(version, target) {
   const base = `RainbOS-iPod-Installer-${version}`;
-  if (target === LINUX_TARGET) return { appimage: `${base}-linux-x86_64.AppImage`, deb: `${base}-linux-x86_64.deb` };
+  if (target === LINUX_TARGET) return { appimage: `${base}-linux-x86_64.AppImage` };
   // Windows is in beta: on a regular version its file's name says so.
   if (target === WINDOWS_TARGET) return { msi: `${isPrerelease(version) ? base : `${base}-beta`}-windows-x86_64.msi` };
   const mac = `${base}-mac-${archLabel(target)}`;
@@ -80,9 +80,8 @@ const SIGNED = { mac: "updater", appimage: "appimage", msi: "msi" };
 
 /**
  * latest.json, the manifest Tauri's updater reads, for a regular release. Both kinds of Mac get the universal app
- * and Linux the AppImage from the release; Windows gets the .msi from the beta prerelease beside it. The .deb
- * has no entry, since the app sends people who installed it to the release page instead. `signatures` holds each
- * .sig file's contents, as `tauri build` writes them.
+ * and Linux the AppImage from the release; Windows gets the .msi from the beta prerelease beside it. `signatures`
+ * holds each .sig file's contents, as `tauri build` writes them.
  */
 export function updateManifest(version, signatures, { pubDate = new Date().toISOString() } = {}) {
   if (isPrerelease(version)) throw new Error(`${version} is a prerelease, which publishes no update manifest`);

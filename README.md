@@ -19,9 +19,7 @@ software before it changes anything, so you can put it back at any time.
    whose name ends in "for Windows (beta)". We haven't tested it on many machines yet, so if something goes wrong,
    please tell us in a [GitHub issue](https://github.com/rainbos-ipod/rainbos-ipod-installer/issues).
    - Mac: the `.dmg`. Open it and drag the app to Applications. The `.app.zip` holds the same app.
-   - Linux: the `.AppImage` or the `.deb`. Run `chmod +x RainbOS-iPod-Installer-*.AppImage` to make the AppImage
-     runnable, then open it. On Debian or Ubuntu, install the `.deb` with
-     `sudo apt install ./RainbOS-iPod-Installer-*.deb`.
+   - Linux: the `.AppImage`. Run `chmod +x RainbOS-iPod-Installer-*.AppImage` to make it runnable, then open it.
    - Windows: the `.msi`. Open it to install the app.
 2. Open the app. On Windows, the `.msi` isn't signed yet, so SmartScreen stops it the first time.
    Click More info, then Run anyway.
@@ -34,8 +32,7 @@ software before it changes anything, so you can put it back at any time.
 5. Tick the features you want, check the summary and click Install. The app saves a copy of your iPod's software,
    writes RainbOS, and tells you when to eject.
 
-The app tells you when a new version of it is out, and installs it when you click Update. If you installed the
-`.deb`, it links to the new `.deb` instead.
+The app tells you when a new version of it is out, and installs it when you click Update.
 
 ## Change features or update
 

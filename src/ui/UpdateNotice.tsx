@@ -40,22 +40,15 @@ export default function UpdateNotice({
       <div className="flex-1 space-y-0.5">
         <p>{name} is out.</p>
         {notice.notes && <Notes text={notice.notes} open={backend.openLink} />}
-        {!notice.installs && <p>You installed this app from the .deb, so get the new .deb from its release page and install it the same way.</p>}
         {notice.problem && <p>The update stopped: {notice.problem}. This version still works.</p>}
       </div>
       <div className="flex shrink-0 gap-2">
         <button className={`${button} bg-white/10 hover:bg-white/15`} onClick={updater.later}>
           Later
         </button>
-        {notice.installs ? (
-          <button className={`${button} bg-indigo-500 font-semibold hover:bg-indigo-400`} onClick={() => updater.update(state)}>
-            {notice.problem ? "Try again" : "Update"}
-          </button>
-        ) : (
-          <button className={`${button} bg-indigo-500 font-semibold hover:bg-indigo-400`} onClick={() => void backend.openLink(notice.page)}>
-            Open the release page
-          </button>
-        )}
+        <button className={`${button} bg-indigo-500 font-semibold hover:bg-indigo-400`} onClick={() => updater.update(state)}>
+          {notice.problem ? "Try again" : "Update"}
+        </button>
       </div>
     </div>
   );

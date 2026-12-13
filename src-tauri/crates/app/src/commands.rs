@@ -151,17 +151,6 @@ fn is_release_page(url: &str) -> bool {
     url.strip_prefix(RELEASES).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-/// True when the updater installs an update here. A Linux build outside an AppImage came from the .deb, which the
-/// package manager owns, so the app sends the person to the release page instead.
-#[tauri::command]
-pub fn self_updates() -> bool {
-    installs_updates(std::env::consts::OS, std::env::var_os("APPIMAGE").is_some())
-}
-
-fn installs_updates(os: &str, appimage: bool) -> bool {
-    os != "linux" || appimage
-}
-
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Card {
     pub name: String,
@@ -731,14 +720,6 @@ mod tests {
         assert!(!is_release_page("https://github.com/rainbos-ipod/rainbos-ipod-installer/releases.evil.example/x"));
         assert!(!is_release_page("https://github.com/someone/else/releases/tag/v1"));
         assert!(!is_release_page("http://github.com/rainbos-ipod/rainbos-ipod-installer/releases"));
-    }
-
-    #[test]
-    fn only_a_linux_build_outside_an_appimage_leaves_updates_to_the_person() {
-        assert!(installs_updates("macos", false));
-        assert!(installs_updates("windows", false));
-        assert!(installs_updates("linux", true));
-        assert!(!installs_updates("linux", false));
     }
 
     #[cfg(not(windows))]
