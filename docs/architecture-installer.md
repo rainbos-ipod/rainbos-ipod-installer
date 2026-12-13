@@ -302,13 +302,24 @@ with no `Apple_MDFW` or `Apple_HFS` partition or more than one, and a map holdin
 `Apple_partition_map` and `Apple_Free`. The watcher then reads the volume's header, 1,024 bytes into it, and
 refuses an HFSX volume, which tells names apart by case, and anything that isn't HFS+. Inside `Apple_MDFW` the
 firmware is the same as under an MBR, so recognition goes on as above. The watcher, the command line and each
-system's `open_firmware` use the same parser (`recognise::firmware_partition` for the opens). No install accepts a
-Mac-formatted player yet: `recognise::installable` refuses it with the advice to restore it formatted for Windows,
-and `open_firmware` refuses to open one for writing. Every other refusal of a disk whose sector 0 starts `ER`, an
-unreadable map, an unaccepted block size, an unexpected entry, an HFSX volume or firmware that isn't the supported
-build, keeps its reason and gives the same advice (`recognise::on_a_mac`). Ticket 0197 lifts that on macOS. The research is
-`rainbos-4g`'s `docs/research/hfs-formatted-players.md`. The firmware area is then judged
-against two hashes in the model entry, `stock_osos_sha256` and `stock_aupd_sha256`, so recognising a player needs
+system's `open_firmware` use the same parser (`recognise::firmware_partition` for the opens). A refusal of the map or
+the volume keeps its reason and says it is formatted for a Mac, with what to do on this system: restore it in
+Finder or iTunes on a Mac, restore it formatted for Windows on Linux, and restore it in iTunes or Apple Devices on
+Windows.
+
+**Only macOS installs on a Mac-formatted player** (ticket 0197). macOS mounts its HFS+ music volume read-write, and
+every file the installer writes there goes through the same code as on FAT. Linux and Windows refuse it in
+`recognise::installable`, with the reason and what to do: "it is formatted for a Mac, and the installer writes its
+HFS+ music volume only on a Mac; install from a Mac, or restore it formatted for Windows" on Linux, and "Windows
+can't write its HFS+ music volume" with the Windows advice on Windows. Their `open_firmware` refuses to open one for
+writing, so no install, restore or recovery reaches it there. On those systems every other refusal of a disk whose
+sector 0 starts `ER`, firmware that isn't the supported build or an area past the end of the disk, keeps its reason
+and gives the same advice (`recognise::on_a_mac`), since the format would stop an install anyway. On macOS such a
+refusal says only what is wrong, as for any player. Linux's kernel writes a non-journaled HFS+ volume and Windows
+writes none, so those wait for later tickets: a read-write mount on Linux and a userspace HFS+ writer for both. The
+research is `rainbos-4g`'s `docs/research/hfs-formatted-players.md`.
+
+Whatever the table, the firmware area is then judged against two hashes in the model entry, `stock_osos_sha256` and `stock_aupd_sha256`, so recognising a player needs
 no stock binary: the directory version and `aupd` decide the build, as above; an `osos` that is Apple's means no
 RainbOS; and Rockbox's loader is found as the command line finds it. The name comes from the iTunesDB's master
 playlist, which is the name Finder shows, with the volume label as the fallback; the version from `SysInfo`, or
@@ -360,7 +371,7 @@ moved one boot, and the running firmware wrote nothing after `aupd` in either.
 
 **How the app does it**, built in ticket 0062. Install on the
 review step runs `installer-core`'s `install::run`, which the command line's own pieces make up: it opens the
-firmware area for writing, the one write prompt, after unmounting the disk; saves the backup in the backup store,
+firmware area for writing, the one write prompt, after unmounting the disk, as below; saves the backup in the backup store,
 `backups/<device id>/<time>.bin` in the state directory, read twice and read back after saving, then loads it again
 to check its hash; builds from Apple's file, the backup and the release's core; and writes with the intent record
 set and rereads. Then it closes the disk, mounts the music volume again and writes RainbOS's files. A build that
@@ -368,9 +379,23 @@ doesn't fit or a refused write stops before the first byte lands and says why; a
 the intent record for the restore. The intent record's target is the player's device id. The command line's
 `restore --backup` accepts a backup from the store as it is.
 
+**Unmounting on a Mac** (ticket 0197). macOS opens a disk for writing only while none of its volumes is mounted, and
+`diskutil unmountDisk` fails while a program holds one. Spotlight reads a volume soon after it mounts, HFS+ or FAT,
+and holds it while it does. So `platform::macos::open_firmware` tries `unmountDisk` up to ten times, two seconds
+apart, while diskutil says a volume is busy or a program dissented, as iPod5.5Firm tries five times. If it is
+still held it mounts the disk again and refuses, naming the program from diskutil's dissent: "Spotlight is still
+reading its music volume, so macOS couldn't unmount it to write (tried for 18 seconds); wait a minute and try
+again", or "Music is using its music volume ... quit Music or close its files on the iPod, and try again". It also
+refuses when diskutil reports success and `diskutil list` still shows a mount point. Nothing is opened for writing
+until the disk is unmounted, so a mounted volume is never written through the raw disk. The parsing and the retry
+are `platform::ioreg::busy_in` and `unmount_while_busy`, tested on every system.
+
 **RainbOS's files on the music volume.** Everything RainbOS writes there is under `RainbOS/`: the extensions in
 `RainbOS/ext/`, `RainbOS/version.txt` with the release's version, and `RainbOS/art/covers.bin` when Album Art is
-chosen. Each file is written as its real name with `.tmp` added, synced, and renamed into place, so a pulled cable
+chosen. Every install makes `RainbOS/art/`, with Album Art chosen or not: the player's Album Art lists that folder to
+learn whether `covers.bin` is there, and on HFS+, unlike FAT, a folder that isn't there won't list, so Album Art
+couldn't make `covers.bin` from nothing (ticket 0197). Each file is written as its real name with `.tmp` added,
+synced, and renamed into place, so a pulled cable
 never leaves half a file under its real name; the loader loads only names ending in `.rbx`, so it never loads a
 temporary file. Each install first deletes any `.tmp` file under `RainbOS/`, then copies the chosen extensions the
 volume lacks or holds an older version of, and those the request's `update` names, and deletes any other `.rbx` in
@@ -551,7 +576,8 @@ before (ticket 0122). Old downloads are never deleted yet.
 - The supplied binary's hash is not the supported build.
 - The selected features write overlapping bytes, or do not fit.
 - The firmware area cannot be read cleanly, or the device cannot be opened for writing.
-- The player is formatted for a Mac, until ticket 0197.
+- The player is formatted for a Mac, and the installer runs on Linux or Windows.
+- On a Mac, a program such as Spotlight still holds the music volume after unmounting has been tried for 18 seconds.
 - The backup just taken does not read back as written. A backup that can't be trusted is worse than no
   backup, and this is the cheapest guarantee available.
 - For a restore: the backup on the Mac no longer hashes to what was recorded when it was taken.
@@ -631,10 +657,10 @@ sudo dd if=table.bin of=/dev/rdiskN
 For a Mac-formatted player this writes the driver descriptor and the map's entries; blocks after the last entry
 are not part of the map, since each entry gives the count. `Record::partition_table` gives the same bytes.
 
-Putting a backup back onto a Mac-formatted player waits for ticket 0197. The command line's `restore --disk`,
-the app's recovery of an unfinished write and its Put back a saved copy all open the firmware area for writing, which `open_firmware` refuses
-on a Mac-formatted disk. Until then such a backup is a record: its area and map are kept and check out when loaded,
-and the test of it only proves that they round-trip.
+A backup of a Mac-formatted player goes back on a Mac (ticket 0197): the command line's `restore --disk`, the app's
+recovery of an unfinished write and its Put back a saved copy open the firmware area through the map's `Apple_MDFW`
+partition, as an install does. On Linux and Windows `open_firmware` refuses to open a Mac-formatted disk for
+writing, so they say to put it back from a Mac.
 
 Apple's restore through iTunes or Finder is the last resort. It wipes the disk and the music with it, and
 [write and recovery](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/write-and-recovery-path.md) records that it may need a period Mac or legacy iTunes.

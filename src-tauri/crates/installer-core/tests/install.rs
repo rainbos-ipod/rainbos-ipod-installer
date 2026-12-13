@@ -260,6 +260,30 @@ fn installs_the_core_and_exactly_the_chosen_extensions_with_a_backup_in_the_stor
     assert_eq!(&fs::read(v.join("RainbOS/art/covers.bin")).unwrap()[..4], b"RBA1");
 }
 
+/// The player's Album Art lists `RainbOS/art` to learn whether `covers.bin` is there, and on HFS+ a folder that
+/// isn't there won't list, so every install makes it, with Album Art chosen or not.
+#[test]
+fn every_install_makes_the_album_art_folder() {
+    let dir = folder("art-folder");
+    let (stock, state) = (synthetic::stock(), dir.join("state"));
+    let rel = release(&dir, 0x1000, "c0ffee00");
+    let mut disk = FakeDisk::new(&dir, &stock);
+    let artists = ids(&["album-artists"]);
+    install::run(&mut disk, &model(), &state, &request(&rel, &stock, &artists, false), &mut |_| {}).unwrap();
+    let art = disk.volume.join(volume::ART_DIR);
+    assert!(art.is_dir());
+    assert_eq!(fs::read_dir(&art).unwrap().count(), 0);
+
+    // An update that leaves the firmware area alone makes it again.
+    fs::remove_dir(&art).unwrap();
+    let osos = osos_sha(&fs::read(&disk.area).unwrap());
+    disk.opened = false;
+    let req = Request { osos_on_player: Some(&osos), ..request(&rel, &stock, &artists, false) };
+    install::run(&mut disk, &model(), &state, &req, &mut |_| {}).unwrap();
+    assert!(!disk.opened);
+    assert!(art.is_dir());
+}
+
 #[test]
 fn a_core_that_does_not_fit_stops_before_writing_anything_and_says_why() {
     let dir = folder("too-big");
@@ -718,13 +742,13 @@ fn copies_over_a_file_with_no_version_and_keeps_a_newer_one_unless_asked() {
 }
 
 /// A real disk whose cable is pulled after `writes` writes to its firmware area.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 struct Cut {
     disk: platform::HostDisk,
     writes: usize,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 impl Disk for Cut {
     fn name(&self) -> String {
         self.disk.name()
@@ -766,7 +790,7 @@ fn lay_out_as_ipod(number: u32, size: u64, area: &[u8]) {
     disk.sync_all().unwrap();
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn firmware_area_of(bsd: &str) -> Vec<u8> {
     let (mut dev, _) = platform::open_firmware(bsd, &model(), false).unwrap();
     injector::read_area(&mut dev as &mut dyn BlockDevice).unwrap()
@@ -853,4 +877,166 @@ fn installs_updates_recovers_and_restores_on_a_scratch_windows_disk() {
     drop(disk);
     assert_eq!(firmware_area_of(&bsd), stock);
     assert!(!volume.join("RainbOS").exists());
+}
+
+/// A disk image attached as a disk, detached again when dropped, even after a failed assertion.
+#[cfg(target_os = "macos")]
+struct Attached {
+    bsd: String,
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Attached {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("/usr/bin/hdiutil").args(["detach", "-force", &self.bsd]).output();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn hdiutil(args: &[&str]) -> String {
+    let out = std::process::Command::new("/usr/bin/hdiutil").args(args).output().unwrap();
+    assert!(out.status.success(), "hdiutil {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Builds in `dir` a disk image laid out as a Mac-formatted iPod's and attaches it: an Apple partition map of
+/// 512-byte blocks, `area` as the Apple_MDFW partition at block 64, and a journaled HFS+ volume, which hdiutil makes,
+/// as the Apple_HFS partition after it. No byte of it is Apple's.
+#[cfg(target_os = "macos")]
+fn attach_mac_formatted(dir: &Path, area: &[u8]) -> Attached {
+    let (volume, raw, image) = (dir.join("volume.dmg"), dir.join("volume.cdr"), dir.join("ipod.img"));
+    for f in [&volume, &raw, &image] {
+        let _ = fs::remove_file(f);
+    }
+    let path = |p: &Path| p.to_str().unwrap().to_string();
+    hdiutil(&["create", "-quiet", "-fs", "HFS+J", "-layout", "NONE", "-size", "16m", "-volname", "SCRATCH IPOD", &path(&volume)]);
+    hdiutil(&["convert", "-quiet", &path(&volume), "-format", "UDTO", "-o", &path(&dir.join("volume"))]);
+    let hfs = fs::read(&raw).unwrap();
+    let sectors = (area.len() / injector::SECTOR) as u32;
+    let hfs_sectors = (hfs.len() / injector::SECTOR) as u32;
+    let map = [("Apple_partition_map", 1, 63), ("Apple_MDFW", 64, sectors), ("Apple_HFS", 64 + sectors, hfs_sectors)];
+    let mut disk = injector::disk::synthetic_apple_map(512, &map);
+    disk.resize(64 * injector::SECTOR, 0);
+    disk.extend_from_slice(area);
+    disk.extend_from_slice(&hfs);
+    fs::write(&image, disk).unwrap();
+    let said = hdiutil(&["attach", "-imagekey", "diskimage-class=CRawDiskImage", "-nobrowse", &path(&image)]);
+    let bsd = said.split_whitespace().next().and_then(|d| d.strip_prefix("/dev/")).expect("hdiutil names the disk");
+    Attached { bsd: bsd.to_string() }
+}
+
+/// What the watcher's read, an install, an update, a recovery, a restore and a held volume do on a Mac-formatted
+/// scratch disk image, when `RAINBOW_SCRATCH_MAC_DIR` names a folder to build it in, outside the repository. The
+/// image is attached as a disk and detached at the end; nothing else is opened.
+#[cfg(target_os = "macos")]
+#[test]
+fn installs_updates_recovers_and_restores_on_a_mac_formatted_scratch_disk_image() {
+    use installer_core::recognise::{self, Scheme};
+    let Ok(scratch) = std::env::var("RAINBOW_SCRATCH_MAC_DIR") else {
+        eprintln!("skipped: set RAINBOW_SCRATCH_MAC_DIR");
+        return;
+    };
+    let scratch = PathBuf::from(scratch);
+    fs::create_dir_all(&scratch).unwrap();
+    let stock = synthetic::stock();
+    let attached = attach_mac_formatted(&scratch, &stock);
+    let bsd = attached.bsd.clone();
+
+    // What the watcher reads: a disk that isn't on USB, its HFS+ volume, and a Mac-formatted iPod's layout. With no
+    // USB device attached at all, ioreg prints nothing to read.
+    assert!(!matches!(platform::identity(&bsd), Ok(Some(_))));
+    let volume = platform::mount_point(&bsd).expect("the scratch volume is mounted");
+    let (dev, head) = platform::open_firmware(&bsd, &model(), false).unwrap();
+    drop(dev);
+    let layout = recognise::disk_layout(&head, &model()).unwrap();
+    assert_eq!((layout.scheme, layout.firmware.start_lba, layout.data_index), (Scheme::Apple, 64, 2));
+    assert_eq!(recognise::installable(&layout), Ok(()));
+    assert_eq!(firmware_area_of(&bsd), stock);
+
+    let dir = folder("mac-disk");
+    let state = dir.join("state");
+    let first = release(&dir, 0x1000, "c0ffee00");
+    let artists = ids(&["album-artists"]);
+
+    // An install writes the firmware area with the volume unmounted, then adds the features once it is back.
+    let mut disk = platform::HostDisk::scratch(&bsd, model());
+    let done = install::run(&mut disk, &model(), &state, &request(&first, &stock, &artists, false), &mut |_| {}).unwrap();
+    drop(disk);
+    let installed = firmware_area_of(&bsd);
+    let osos = parse(&installed).unwrap().find("osos").unwrap().data();
+    assert_eq!(&installed[osos][0x1000..], [0xc0, 0xff, 0xee, 0x00]);
+    let (saved, record) = backup::load(done.backup.as_ref().unwrap()).unwrap();
+    assert_eq!(saved, stock);
+    let map = record.partition_map.expect("the backup keeps the partition map");
+    assert_eq!(map.len(), 2 * 4 * injector::SECTOR, "the map is four sectors, in hex");
+    let volume = platform::mount_point(&bsd).unwrap_or(volume);
+    assert_eq!(volume::extensions(&volume).unwrap(), artists);
+    assert!(volume.join(volume::ART_DIR).is_dir());
+
+    // An update that changes only the features leaves the firmware area alone.
+    let both = ids(&["album-artists", "album-art"]);
+    let on_player = osos_sha(&installed);
+    let req = Request { osos_on_player: Some(&on_player), ..request(&first, &stock, &both, false) };
+    let mut disk = platform::HostDisk::scratch(&bsd, model());
+    assert!(install::run(&mut disk, &model(), &state, &req, &mut |_| {}).unwrap().backup.is_none());
+    drop(disk);
+    assert_eq!(firmware_area_of(&bsd), installed);
+    assert_eq!(volume::extensions(&volume).unwrap(), ids(&["album-art", "album-artists"]));
+
+    // A write cut off part way brings the volume back, and recovery writes the backup taken before it.
+    let second = versioned(&dir, "0.3", 0x1000, "deadbeef0badf00d");
+    let mut cut = Cut { disk: platform::HostDisk::scratch(&bsd, model()), writes: 1 };
+    let err = install::run(&mut cut, &model(), &state, &request(&second, &stock, &artists, false), &mut |_| {}).unwrap_err();
+    assert!(err.starts_with("Writing stopped part way"), "{err}");
+    drop(cut);
+    assert_ne!(firmware_area_of(&bsd), installed);
+    let volume = platform::mount_point(&bsd).expect("the volume came back after the failed write");
+    assert!(volume.join("RainbOS").is_dir());
+    let mut disk = platform::HostDisk::scratch(&bsd, model());
+    recover::run(&mut disk, &model(), &state, PLAYER, &mut |_| {}).unwrap();
+    drop(disk);
+    assert_eq!(firmware_area_of(&bsd), installed);
+    assert!(recover::unfinished(&state, PLAYER).is_none());
+
+    // Apple's software goes back from the first copy saved, and RainbOS's folder with it when asked.
+    let saved = recover::saved(&state, PLAYER, &model());
+    let apple = saved.iter().find(|s| s.firmware.as_ref().is_some_and(|f| f.stock_osos)).expect("a copy of Apple's software");
+    let mut disk = platform::HostDisk::scratch(&bsd, model());
+    recover::put_back(&mut disk, &model(), &state, PLAYER, &apple.name, true, &mut |_| {}).unwrap();
+    drop(disk);
+    assert_eq!(firmware_area_of(&bsd), stock);
+    let volume = platform::mount_point(&bsd).expect("the volume is mounted again");
+    assert!(!volume.join("RainbOS").exists());
+
+    // A program that lets go of the volume while unmounting is tried again doesn't stop a write.
+    let held = volume.join("held.txt");
+    fs::write(&held, b"open").unwrap();
+    let file = fs::File::open(&held).unwrap();
+    let let_go = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        drop(file);
+    });
+    let (dev, _) = platform::open_firmware(&bsd, &model(), true).expect("unmounted once the file was closed");
+    drop(dev);
+    let_go.join().unwrap();
+    platform::mount_disk(&bsd).unwrap();
+
+    // One that holds it throughout is named, and the disk is neither opened for writing nor left unmounted.
+    let volume = (0..80)
+        .find_map(|_| platform::mount_point(&bsd).or_else(|| { std::thread::sleep(std::time::Duration::from_millis(250)); None }))
+        .expect("the volume is mounted again");
+    let file = fs::File::open(volume.join("held.txt")).unwrap();
+    let e = platform::open_firmware(&bsd, &model(), true).map(|_| ()).unwrap_err();
+    assert!(e.contains("its music volume, so macOS couldn't unmount it") && e.contains("tried for 18 seconds"), "{e}");
+    assert_eq!(platform::mount_point(&bsd), Some(volume));
+    drop(file);
+    assert_eq!(firmware_area_of(&bsd), stock);
+
+    // Everything the installer wrote left the volume whole.
+    let unmounted = std::process::Command::new("/usr/sbin/diskutil").args(["unmountDisk", &bsd]).output().unwrap();
+    assert!(unmounted.status.success(), "{}", String::from_utf8_lossy(&unmounted.stderr));
+    let slice = format!("/dev/r{bsd}s{}", layout.data_index + 1);
+    let checked = std::process::Command::new("/sbin/fsck_hfs").args(["-n", "-f", &slice]).output().unwrap();
+    assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stdout));
+    drop(attached);
 }

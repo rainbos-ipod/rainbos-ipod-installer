@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 
 pub const ROOT: &str = "RainbOS";
 pub const EXT_DIR: &str = "RainbOS/ext";
+/// Album Art's folder. The player's Album Art lists it to learn whether `covers.bin` is there, and on HFS+, unlike FAT,
+/// a folder that isn't there won't list, so Album Art can't make `covers.bin` from nothing. Every install makes it.
+pub const ART_DIR: &str = "RainbOS/art";
 /// The release version last installed, one line.
 pub const VERSION_PATH: &str = "RainbOS/version.txt";
 /// Every extension a release offered at an install, one id a line, so an update can tell an extension new in its
@@ -36,6 +39,12 @@ pub fn put(volume: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
     f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|e| err(&tmp, e))?;
     drop(f);
     fs::rename(&tmp, &path).map_err(|e| err(&path, e))
+}
+
+/// Makes the folder `rel` on `volume`, and those above it, if it isn't there.
+pub fn folder(volume: &Path, rel: &str) -> Result<(), String> {
+    let dir = volume.join(rel);
+    fs::create_dir_all(&dir).map_err(|e| err(&dir, e))
 }
 
 /// Deletes the temporary files an earlier install left anywhere under `RainbOS/`, and returns them.

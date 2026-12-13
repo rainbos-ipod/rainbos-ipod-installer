@@ -203,8 +203,8 @@ pub fn run(
     Ok(Installed { backup: Some(backup_path), osos_sha256, version: req.release.version.clone(), rockbox, art })
 }
 
-/// Sets `RainbOS/ext` to the chosen extensions, copying only those added or updated, records the version and what the release offered, and makes the
-/// album art when Album Art is chosen. Each extension's saved settings, the `.set` files beside `ext`, are kept,
+/// Sets `RainbOS/ext` to the chosen extensions, copying only those added or updated, makes `RainbOS/art`, records
+/// the version and what the release offered, and makes the album art when Album Art is chosen. Each extension's saved settings, the `.set` files beside `ext`, are kept,
 /// so an extension added back finds them. Reports steps from `done` on, and returns what the album art came to.
 /// Album art that can't be made leaves an earlier `covers.bin` whole, since it is replaced only by a rename. Once
 /// the new one is in place, what a player's Update Album Art left behind is deleted, since it is older.
@@ -218,6 +218,7 @@ fn add_features(
     let features = |e: String| format!("RainbOS is on your iPod, but adding the features stopped: {e}. Install again to add them.");
     volume::sweep(volume).map_err(features)?;
     volume::set_extensions(volume, chosen, req.update).map_err(features)?;
+    volume::folder(volume, volume::ART_DIR).map_err(features)?;
     volume::put(volume, volume::VERSION_PATH, format!("{}\n", req.release.version).as_bytes()).map_err(features)?;
     let mut offered = volume::offered(volume);
     for e in &req.release.extensions {

@@ -94,21 +94,44 @@ pub struct DiskLayout {
 
 const FAT32: [u8; 2] = [0x0b, 0x0c];
 
-/// What to do about a disk with an Apple partition map. Apple's restore on Windows formats an iPod for Windows,
-/// and on a Mac it formats it for a Mac again.
-const MAC_ADVICE: &str = if cfg!(windows) {
-    "restore it in iTunes or Apple Devices on this computer to format it for Windows"
+/// A system the installer runs on, as far as Mac-formatted players go: only macOS writes their HFS+ music volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum System {
+    MacOs,
+    Linux,
+    Windows,
+}
+
+/// The system this installer was built for. Any other than macOS or Windows is treated as Linux.
+pub const HOST: System = if cfg!(target_os = "macos") {
+    System::MacOs
+} else if cfg!(windows) {
+    System::Windows
 } else {
-    "restore it formatted for Windows"
+    System::Linux
 };
 
-/// Why a Mac-formatted player is refused, with the technical `reason` when there is one. Until ticket 0197 every
-/// refusal of a Mac-formatted player says this, so each one carries the advice.
-fn mac_formatted(reason: Option<&str>) -> String {
-    match reason {
-        Some(r) => format!("it is formatted for a Mac ({r}); {MAC_ADVICE}"),
-        None => format!("it is formatted for a Mac; {MAC_ADVICE}"),
+/// What to do about a Mac-formatted player that can't be installed on as it is formatted. Apple's restore formats an
+/// iPod for the computer it runs on: for Windows on Windows, and for a Mac again on a Mac.
+pub fn mac_advice(system: System) -> &'static str {
+    match system {
+        System::MacOs => "restore it in Finder or iTunes to format it again",
+        System::Linux => "restore it formatted for Windows",
+        System::Windows => "restore it in iTunes or Apple Devices on this computer to format it for Windows",
     }
+}
+
+/// Why a Mac-formatted player is refused, with the technical `reason` when there is one, and what to do on `system`.
+fn mac_formatted_on(reason: Option<&str>, system: System) -> String {
+    let advice = mac_advice(system);
+    match reason {
+        Some(r) => format!("it is formatted for a Mac ({r}); {advice}"),
+        None => format!("it is formatted for a Mac; {advice}"),
+    }
+}
+
+fn mac_formatted(reason: Option<&str>) -> String {
+    mac_formatted_on(reason, HOST)
 }
 
 /// Whether the start of a disk, `head`, is an Apple partition map rather than an MBR.
@@ -116,13 +139,24 @@ pub fn is_apple(head: &[u8]) -> bool {
     head.starts_with(b"ER") && mbr_partitions(head).is_none()
 }
 
-/// A refusal of a Mac-formatted player, given the advice `mac_formatted` gives if it lacks it. A read that failed
-/// is left as it is, since its remedy is to read again.
+/// A refusal of a Mac-formatted player, given the advice `mac_formatted` gives if it lacks it, on a system that
+/// can't install on one, so that every refusal says what stands in the way. On macOS, which can, a refusal is left as
+/// it is: the format isn't the problem there. A read that failed is left as it is everywhere, since its remedy is to
+/// read again.
 pub fn on_a_mac(r: Refusal) -> Refusal {
+    on_a_mac_on(r, HOST)
+}
+
+/// `on_a_mac` as it is on `system`.
+pub fn on_a_mac_on(r: Refusal, system: System) -> Refusal {
+    if system == System::MacOs {
+        return r;
+    }
+    let advice = mac_advice(system);
     match r {
-        Refusal::UnexpectedLayout { detail } if detail.contains(MAC_ADVICE) => Refusal::UnexpectedLayout { detail },
-        Refusal::UnexpectedLayout { detail } => layout(mac_formatted(Some(&detail))),
-        Refusal::EarlierBuild => layout(mac_formatted(Some("its software is not the supported build"))),
+        Refusal::UnexpectedLayout { detail } if detail.contains(advice) => Refusal::UnexpectedLayout { detail },
+        Refusal::UnexpectedLayout { detail } => layout(mac_formatted_on(Some(&detail), system)),
+        Refusal::EarlierBuild => layout(mac_formatted_on(Some("its software is not the supported build"), system)),
         other => other,
     }
 }
@@ -157,7 +191,7 @@ const APPLE_TYPES: [&str; 4] = ["Apple_partition_map", "Apple_MDFW", "Apple_HFS"
 
 /// An Apple partition map's layout: its block size must be one the model reads, it may hold only `APPLE_TYPES`,
 /// the firmware area is its one `Apple_MDFW` partition and the music volume its one `Apple_HFS` partition, which
-/// must lie after the firmware area. A refusal of a map says it is formatted for a Mac, with the advice.
+/// must lie after the firmware area. A refusal of a map says it is formatted for a Mac, with this system's advice.
 fn apple_layout(head: &[u8], model: &Model) -> Result<DiskLayout, String> {
     if !head.starts_with(b"ER") {
         return Err("its disk has no partition table".into());
@@ -220,17 +254,25 @@ pub fn music_volume(header: &[u8]) -> Result<(), Refusal> {
     }
 }
 
-/// Whether the installer writes to a player with this layout. Nothing writes to a Mac-formatted player yet.
+/// Whether the installer writes to a player with this layout on this system. See `installable_on`.
 pub fn installable(l: &DiskLayout) -> Result<(), Refusal> {
-    match l.scheme {
-        Scheme::Mbr => Ok(()),
-        Scheme::Apple => Err(layout(mac_formatted(None))),
-    }
+    installable_on(l, HOST)
+}
+
+/// Whether the installer writes to a player with this layout on `system`. A Mac-formatted player is installed on only
+/// on macOS, which writes its HFS+ music volume; Linux and Windows refuse it with the reason and what to do.
+pub fn installable_on(l: &DiskLayout, system: System) -> Result<(), Refusal> {
+    let why = match (l.scheme, system) {
+        (Scheme::Mbr, _) | (Scheme::Apple, System::MacOs) => return Ok(()),
+        (Scheme::Apple, System::Linux) => "and the installer writes its HFS+ music volume only on a Mac",
+        (Scheme::Apple, System::Windows) => "and Windows can't write its HFS+ music volume",
+    };
+    Err(layout(format!("it is formatted for a Mac, {why}; install from a Mac, or {}", mac_advice(system))))
 }
 
 /// The firmware area's partition in `head`, the start of the disk, which each system opens through this. Under an
 /// MBR it is the model's entry, whatever else the table holds; under an Apple partition map the whole map must be
-/// as `disk_layout` expects, and `write` is refused as `installable` refuses it.
+/// as `disk_layout` expects, and `write` is refused where `installable` refuses it, on every system but macOS.
 pub fn firmware_partition(head: &[u8], model: &Model, write: bool) -> Result<Partition, String> {
     if !head.starts_with(b"ER") || mbr_partitions(head).is_some() {
         let parts = mbr_partitions(head).ok_or("it has no master boot record")?;
@@ -486,7 +528,7 @@ mod tests {
         // Every refusal keeps its reason and says what to do about a Mac-formatted player.
         let refused = |h: Vec<u8>, m: &Model| match disk_layout(&h, m) {
             Err(Refusal::UnexpectedLayout { detail }) => {
-                assert!(detail.contains("formatted for a Mac") && detail.contains(MAC_ADVICE), "{detail}");
+                assert!(detail.contains("formatted for a Mac") && detail.contains(mac_advice(HOST)), "{detail}");
                 detail
             }
             other => panic!("{other:?}"),
@@ -533,39 +575,69 @@ mod tests {
     }
 
     #[test]
-    fn nothing_installs_on_a_mac_formatted_player_yet() {
+    fn installs_on_a_mac_formatted_player_only_on_a_mac() {
         let mbr = disk_layout(&mbr(&[(0, 63, 80_262), (0x0b, 80_325, 9)]), &model()).unwrap();
         let apple = disk_layout(&apm(512, &[("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)]), &mac_model()).unwrap();
-        assert_eq!(installable(&mbr), Ok(()));
-        assert!(matches!(installable(&apple), Err(Refusal::UnexpectedLayout { detail }) if detail.contains("formatted for a Mac")));
-    }
-
-    #[test]
-    fn a_mac_formatted_players_other_refusals_carry_the_advice_once() {
-        let advised = |r: Refusal| match on_a_mac(r) {
-            Refusal::UnexpectedLayout { detail } => {
-                assert_eq!(detail.matches(MAC_ADVICE).count(), 1, "{detail}");
+        for system in [System::MacOs, System::Linux, System::Windows] {
+            assert_eq!(installable_on(&mbr, system), Ok(()));
+        }
+        assert_eq!(installable_on(&apple, System::MacOs), Ok(()));
+        let refused = |system| match installable_on(&apple, system) {
+            Err(Refusal::UnexpectedLayout { detail }) => {
+                assert!(detail.starts_with("it is formatted for a Mac, and "), "{detail}");
+                assert!(detail.contains("HFS+ music volume") && detail.contains("install from a Mac"), "{detail}");
+                assert!(detail.ends_with(mac_advice(system)), "{detail}");
                 detail
             }
             other => panic!("{other:?}"),
         };
-        assert!(advised(Refusal::EarlierBuild).contains("not the supported build"));
-        assert!(advised(layout("its firmware area runs past the end of the disk")).contains("past the end"));
-        assert!(advised(layout(mac_formatted(Some("x")))).contains("(x)"));
-        let unread = Refusal::Unreadable { detail: "declined".into() };
-        assert_eq!(on_a_mac(unread.clone()), unread);
+        assert!(refused(System::Linux).contains("only on a Mac"));
+        assert!(refused(System::Windows).contains("Windows can't write"));
+        assert!(refused(System::Windows).contains("Apple Devices on this computer"));
+        assert_eq!(installable(&apple).is_ok(), HOST == System::MacOs);
+    }
+
+    #[test]
+    fn a_mac_formatted_players_other_refusals_carry_the_advice_once_where_it_cant_be_installed() {
+        for system in [System::Linux, System::Windows] {
+            let advice = mac_advice(system);
+            let advised = |r: Refusal| match on_a_mac_on(r, system) {
+                Refusal::UnexpectedLayout { detail } => {
+                    assert_eq!(detail.matches(advice).count(), 1, "{detail}");
+                    detail
+                }
+                other => panic!("{other:?}"),
+            };
+            assert!(advised(Refusal::EarlierBuild).contains("not the supported build"));
+            assert!(advised(layout("its firmware area runs past the end of the disk")).contains("past the end"));
+            assert!(advised(layout(mac_formatted_on(Some("x"), system))).contains("(x)"));
+            let apple = disk_layout(&apm(512, &[("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)]), &mac_model()).unwrap();
+            assert!(advised(installable_on(&apple, system).unwrap_err()).contains("install from a Mac"));
+            let unread = Refusal::Unreadable { detail: "declined".into() };
+            assert_eq!(on_a_mac_on(unread.clone(), system), unread);
+        }
+        // On a Mac the format stands in nobody's way, so a refusal says only what does.
+        assert_eq!(on_a_mac_on(Refusal::EarlierBuild, System::MacOs), Refusal::EarlierBuild);
+        let past = layout("its firmware area runs past the end of the disk");
+        assert_eq!(on_a_mac_on(past.clone(), System::MacOs), past);
         let apple = apm(512, &[("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)]);
         assert!(is_apple(&apple) && !is_apple(&mbr(&[(0, 63, 80_262)])));
     }
 
     #[test]
-    fn opens_the_firmware_partition_from_either_table_and_writes_only_through_an_mbr() {
+    fn opens_the_firmware_partition_from_either_table_and_writes_through_a_map_only_on_a_mac() {
         let m = mac_model();
         let mbr_disk = mbr(&[(0, 63, 80_262), (0x0b, 80_325, 9)]);
         assert_eq!(firmware_partition(&mbr_disk, &m, true).map(|p| p.start_lba), Ok(63));
         let apple = apm(512, &[("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)]);
         assert_eq!(firmware_partition(&apple, &m, false).map(|p| (p.start_lba, p.sectors)), Ok((64, 80_262)));
-        assert!(firmware_partition(&apple, &m, true).unwrap_err().contains("formatted for a Mac"));
+        let written = firmware_partition(&apple, &m, true);
+        if HOST == System::MacOs {
+            assert_eq!(written.map(|p| p.start_lba), Ok(64));
+        } else {
+            let e = written.unwrap_err();
+            assert!(e.contains("formatted for a Mac") && e.contains("install from a Mac"), "{e}");
+        }
         assert!(firmware_partition(&[0; 512], &m, false).unwrap_err().contains("no master boot record"));
         let no_fw = mbr(&[(0x0b, 63, 80_262)]);
         assert!(firmware_partition(&no_fw, &m, false).unwrap_err().contains("MBR entry 0"));

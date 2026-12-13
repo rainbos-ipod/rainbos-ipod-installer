@@ -3,7 +3,7 @@
 //! `authopen`, and the firmware area opened for writing and the volume mounted again for an install. The parsing
 //! is in `ioreg`, apart from running the tools, so it is tested on their output on every system.
 
-use super::ioreg::{identity_in, ipods_in, volumes_in, Volume};
+use super::ioreg::{disk_image_in, identity_in, ipods_in, unmount_while_busy, volumes_in, Volume};
 use crate::install::Disk;
 use crate::model::Model;
 use crate::recognise::{firmware_partition, ipod_name, software_version, supported};
@@ -78,15 +78,42 @@ fn list(bsd: &str) -> Option<(u64, Vec<Volume>)> {
     volumes_in(&out.stdout)
 }
 
+/// How many times, and how far apart, unmounting is tried while a program holds the volume. Spotlight reads a volume
+/// soon after it mounts, and iPod5.5Firm tries five times two seconds apart; Spotlight can take longer on a big
+/// library.
+const UNMOUNT_TRIES: usize = 10;
+const UNMOUNT_WAIT: Duration = Duration::from_secs(2);
+
+/// Unmounts every volume of the disk `bsd` before the disk is opened for writing, trying again while a program such
+/// as Spotlight holds one, and refuses with who holds it when one stays mounted. A disk that didn't unmount whole is
+/// mounted again, so nothing is left half unmounted, and nothing writes to it.
+fn unmount_for_writing(bsd: &str) -> Result<(), String> {
+    let waited = format!("{} seconds", (UNMOUNT_TRIES as u64 - 1) * UNMOUNT_WAIT.as_secs());
+    let unmounted = unmount_while_busy(
+        UNMOUNT_TRIES,
+        &waited,
+        || disk::diskutil("unmountDisk", bsd).map_err(|e| e.to_string()),
+        || std::thread::sleep(UNMOUNT_WAIT),
+    )
+    .and_then(|()| match mount_point(bsd) {
+        Some(m) => Err(format!("its music volume is still mounted at {}, so nothing was written", m.display())),
+        None => Ok(()),
+    });
+    if unmounted.is_err() {
+        let _ = disk::diskutil("mountDisk", bsd);
+    }
+    unmounted
+}
+
 /// Opens the firmware area of the whole disk `bsd`, such as `disk4`, through `authopen`, which asks the person for
 /// permission, and returns it with the start of the disk, its partition table. The area is the model entry's MBR entry
 /// or the Apple_MDFW partition, as `recognise::firmware_partition` finds it, and nothing outside it can be reached
-/// through the device returned. For writing, the disk's volumes are unmounted first, since macOS refuses to open a disk
-/// for writing while one is mounted, and mounted again if the open fails.
+/// through the device returned. For writing, the disk's volumes are unmounted first, as `unmount_for_writing` does,
+/// since macOS refuses to open a disk for writing while one is mounted, and mounted again if the open fails.
 pub fn open_firmware(bsd: &str, model: &Model, write: bool) -> Result<(FileDevice, Vec<u8>), String> {
     let raw = format!("/dev/r{bsd}");
     if write {
-        disk::diskutil("unmountDisk", bsd).map_err(|e| e.to_string())?;
+        unmount_for_writing(bsd)?;
     }
     let opened = (|| {
         let file = authopen(&raw, write).map_err(|e| e.to_string())?;
@@ -105,6 +132,7 @@ pub struct MacDisk {
     bsd: String,
     model: Model,
     unmounted: bool,
+    scratch: bool,
 }
 
 /// How long an install waits for the data volume to mount again after the write.
@@ -112,7 +140,16 @@ const MOUNT_WAIT: Duration = Duration::from_secs(20);
 
 impl MacDisk {
     pub fn new(bsd: &str, model: Model) -> MacDisk {
-        MacDisk { bsd: bsd.to_string(), model, unmounted: false }
+        MacDisk { bsd: bsd.to_string(), model, unmounted: false, scratch: false }
+    }
+
+    /// A scratch disk image standing in for an iPod in a test. Opening it refuses any disk that isn't a disk image
+    /// under 1 GB, so it can't reach a real one.
+    #[doc(hidden)]
+    pub fn scratch(bsd: &str, model: Model) -> MacDisk {
+        let mut disk = MacDisk::new(bsd, model);
+        disk.scratch = true;
+        disk
     }
 }
 
@@ -123,7 +160,13 @@ impl Disk for MacDisk {
 
     fn open_firmware(&mut self) -> Result<(Box<dyn BlockDevice>, Option<Vec<u8>>), String> {
         // The disk was named when the player arrived; make sure it is still that model before writing.
-        if !identity(&self.bsd)?.is_some_and(|id| supported(&id, &self.model)) {
+        if self.scratch {
+            let info = Command::new("/usr/sbin/diskutil").args(["info", "-plist", &self.bsd]).output();
+            match info.ok().and_then(|o| disk_image_in(&o.stdout)) {
+                Some((true, size)) if size < 1 << 30 => {}
+                found => return Err(format!("{} is not a scratch disk image under 1 GB ({found:?})", self.bsd)),
+            }
+        } else if !identity(&self.bsd)?.is_some_and(|id| supported(&id, &self.model)) {
             return Err(format!("{} is no longer the {}", self.bsd, self.model.name));
         }
         let (dev, head) = open_firmware(&self.bsd, &self.model, true)?;

@@ -171,8 +171,8 @@ impl<C: Computer> Watcher<C> {
     }
 
     /// Opens the disk once and picks among `candidates` the entry whose build its firmware area holds. The
-    /// partition table, an MBR or an Apple partition map, places the area; a Mac-formatted player is read and then
-    /// refused as `recognise::installable` refuses it.
+    /// partition table, an MBR or an Apple partition map, places the area; a Mac-formatted player is read and then,
+    /// on a system that can't install on one, refused as `recognise::installable` refuses it.
     fn read<'a>(
         &self,
         d: &UsbDisk,
@@ -199,7 +199,7 @@ impl<C: Computer> Watcher<C> {
             }
             injector::read_area(&mut Window { dev: disk.as_mut(), base, len }).map_err(|e| unreadable(e.to_string()))
         });
-        // Until ticket 0197 every refusal of a Mac-formatted player says so, whatever else was wrong.
+        // Where a Mac-formatted player can't be installed on, every refusal of one says so, whatever else was wrong.
         let picked = if recognise::is_apple(&head) { picked.map_err(recognise::on_a_mac)? } else { picked? };
         recognise::installable(&disk_layout(&head, picked.0)?)?;
         Ok(picked)
@@ -524,13 +524,20 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_mac_formatted_player_and_refuses_it_for_now() {
+    fn reads_a_mac_formatted_player_and_accepts_it_only_on_a_mac() {
+        let on_a_mac = recognise::HOST == recognise::System::MacOs;
         let (mac, mut w) = setup("mac-formatted", synthetic::stock());
         *mac.bytes.borrow_mut() = mac_disk(&synthetic::stock(), b"H+");
         mac.attached.borrow_mut().push(ipod(0x1203));
         let r = last(&poll(&mut w));
         assert_eq!(r.player.model, "iPod 4th generation (mono)");
-        assert!(matches!(&r.refusal, Some(Refusal::UnexpectedLayout { detail }) if detail.contains("formatted for a Mac")));
+        if on_a_mac {
+            assert_eq!(r.refusal, None);
+            assert_eq!(r.player.osos_sha256.as_deref(), Some(model().stock_osos_sha256.as_str()));
+        } else {
+            assert!(matches!(&r.refusal, Some(Refusal::UnexpectedLayout { detail })
+                if detail.contains("formatted for a Mac") && detail.contains("install from a Mac")), "{r:?}");
+        }
         assert!(mac.log.borrow().iter().all(|op| matches!(op, Op::Read(..))));
         // The firmware area was read from the Apple_MDFW partition.
         assert!(mac.log.borrow().contains(&Op::Read(64 * SECTOR as u64, synthetic::stock().len())));
@@ -541,17 +548,24 @@ mod tests {
         let r = last(&poll(&mut w));
         let mac_says = |r: &Report, reason: &str| {
             matches!(&r.refusal, Some(Refusal::UnexpectedLayout { detail })
-                if detail.contains(reason) && detail.contains("formatted for a Mac") && detail.contains("for Windows"))
+                if detail.contains(reason) && detail.contains("formatted for a Mac")
+                    && detail.contains(recognise::mac_advice(recognise::HOST)))
         };
         assert!(mac_says(&r, "HFSX"), "{r:?}");
 
-        // Firmware that isn't the supported build, and a map the 4G mono can't read, say what to do too.
+        // Firmware that isn't the supported build is refused as on any player on a Mac, and elsewhere says what to
+        // do about the format too.
         let (mac, mut w) = setup("mac-earlier", synthetic::stock());
         *mac.bytes.borrow_mut() = mac_disk(&stock_at(0x500a), b"H+");
         mac.attached.borrow_mut().push(ipod(0x1203));
         let r = last(&poll(&mut w));
-        assert!(mac_says(&r, "not the supported build"), "{r:?}");
+        if on_a_mac {
+            assert_eq!(r.refusal, Some(Refusal::EarlierBuild));
+        } else {
+            assert!(mac_says(&r, "not the supported build"), "{r:?}");
+        }
 
+        // A map the 4G mono can't read is refused everywhere.
         let (mac, mut w) = setup("mac-2048", synthetic::stock());
         // The same disk described in 2048-byte blocks: the firmware still at sector 64, block 16.
         let blocks = (synthetic::stock().len() / 2048) as u32;

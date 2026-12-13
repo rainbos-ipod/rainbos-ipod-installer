@@ -25,8 +25,9 @@ software before it changes anything, so you can put it back at any time.
    Click More info, then Run anyway.
 3. Put the iPod in disk mode and plug it in. Hold Menu and the centre button until the Apple logo shows, then hold
    the centre button and Play until the disk mode screen shows. The app asks for permission before it reads or writes
-   the iPod: macOS and Linux ask for your password, and Windows asks for administrator permission. On Windows, an
-   iPod last restored on a Mac needs restoring in iTunes or Apple Devices first, which erases it.
+   the iPod: macOS and Linux ask for your password, and Windows asks for administrator permission. An iPod last
+   restored on a Mac installs from a Mac as it is. On Linux and Windows it needs restoring formatted for Windows
+   first, in iTunes or Apple Devices on Windows, which erases it.
 4. The app asks for Apple's iPod software, `iPod_4.3.1.1.ipsw`. Click Get it from Apple, then come back to the app.
    It finds the file in Downloads.
 5. Tick the features you want, check the summary and click Install. The app saves a copy of your iPod's software,
@@ -193,7 +194,9 @@ fallback mirror are in [RetailOS build identity](https://github.com/rainbos-ipod
 `RAINBOW_AREA` to a captured firmware area to add the test that builds from them and rehearses a write and a
 restore on a copy, and set `RAINBOS_RELEASE` as well to add the test that installs that release on a copy. `RAINBOW_STOCK` alone, set to `Firmware-4.3.1.1` or `iPod_4.3.1.1.ipsw`, adds the app's test
 that finds Apple's file in a Downloads folder and accepts it. `RAINBOW_MUSIC_VOLUME`, set to a mounted player's
-volume such as `/Volumes/PLAYLIST`, adds a test that checks its music database's sizes, reading only.
+volume such as `/Volumes/PLAYLIST`, adds a test that checks its music database's sizes, reading only. On a Mac,
+`RAINBOW_SCRATCH_MAC_DIR`, set to a folder outside the repository, adds a test that builds a Mac-formatted disk
+image there with `hdiutil`, attaches it, and installs, updates, recovers and restores on it.
 
 ## Documentation
 

@@ -133,8 +133,8 @@ mod tests {
         let (area, loaded) = load(&saved).unwrap();
         assert_eq!((area, loaded.partition_table()), (synthetic::stock(), Some(map.clone())));
 
-        // The area round-trips through ops::restore on the device opened here. No shipped path does this yet: every
-        // open for writing refuses a Mac-formatted disk until ticket 0197.
+        // The area round-trips through ops::restore on the device opened here, as a restore on macOS opens it; Linux
+        // and Windows refuse to open a Mac-formatted disk for writing.
         dev.write_at(0x4400, &[0xff; SECTOR]).unwrap();
         ops::restore(&state, &mut dev, &saved, "disk9").unwrap();
         assert_eq!(injector::read_area(&mut dev).unwrap(), synthetic::stock());
