@@ -304,7 +304,9 @@ refuses an HFSX volume, which tells names apart by case, and anything that isn't
 firmware is the same as under an MBR, so recognition goes on as above. The watcher, the command line and each
 system's `open_firmware` use the same parser (`recognise::firmware_partition` for the opens). No install accepts a
 Mac-formatted player yet: `recognise::installable` refuses it with the advice to restore it formatted for Windows,
-and `open_firmware` refuses to open one for writing. Ticket 0197 lifts that on macOS. The research is
+and `open_firmware` refuses to open one for writing. Every other refusal of a disk whose sector 0 starts `ER`, an
+unreadable map, an unaccepted block size, an unexpected entry, an HFSX volume or firmware that isn't the supported
+build, keeps its reason and gives the same advice (`recognise::on_a_mac`). Ticket 0197 lifts that on macOS. The research is
 `rainbos-4g`'s `docs/research/hfs-formatted-players.md`. The firmware area is then judged
 against two hashes in the model entry, `stock_osos_sha256` and `stock_aupd_sha256`, so recognising a player needs
 no stock binary: the directory version and `aupd` decide the build, as above; an `osos` that is Apple's means no
@@ -628,6 +630,11 @@ sudo dd if=table.bin of=/dev/rdiskN
 
 For a Mac-formatted player this writes the driver descriptor and the map's entries; blocks after the last entry
 are not part of the map, since each entry gives the count. `Record::partition_table` gives the same bytes.
+
+Putting a backup back onto a Mac-formatted player waits for ticket 0197. The command line's `restore --disk`,
+the app's recovery of an unfinished write and its Put back a saved copy all open the firmware area for writing, which `open_firmware` refuses
+on a Mac-formatted disk. Until then such a backup is a record: its area and map are kept and check out when loaded,
+and the test of it only proves that they round-trip.
 
 Apple's restore through iTunes or Finder is the last resort. It wipes the disk and the music with it, and
 [write and recovery](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/write-and-recovery-path.md) records that it may need a period Mac or legacy iTunes.

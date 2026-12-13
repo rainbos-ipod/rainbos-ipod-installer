@@ -94,13 +94,38 @@ pub struct DiskLayout {
 
 const FAT32: [u8; 2] = [0x0b, 0x0c];
 
-/// Why a disk with an Apple partition map is refused. Apple's restore on Windows formats an iPod for Windows, and
-/// on a Mac it formats it for a Mac again.
-const MAC_FORMATTED: &str = if cfg!(windows) {
-    "it is formatted for a Mac; restore it in iTunes or Apple Devices on this computer to format it for Windows"
+/// What to do about a disk with an Apple partition map. Apple's restore on Windows formats an iPod for Windows,
+/// and on a Mac it formats it for a Mac again.
+const MAC_ADVICE: &str = if cfg!(windows) {
+    "restore it in iTunes or Apple Devices on this computer to format it for Windows"
 } else {
-    "it is formatted for a Mac; restore it formatted for Windows"
+    "restore it formatted for Windows"
 };
+
+/// Why a Mac-formatted player is refused, with the technical `reason` when there is one. Until ticket 0197 every
+/// refusal of a Mac-formatted player says this, so each one carries the advice.
+fn mac_formatted(reason: Option<&str>) -> String {
+    match reason {
+        Some(r) => format!("it is formatted for a Mac ({r}); {MAC_ADVICE}"),
+        None => format!("it is formatted for a Mac; {MAC_ADVICE}"),
+    }
+}
+
+/// Whether the start of a disk, `head`, is an Apple partition map rather than an MBR.
+pub fn is_apple(head: &[u8]) -> bool {
+    head.starts_with(b"ER") && mbr_partitions(head).is_none()
+}
+
+/// A refusal of a Mac-formatted player, given the advice `mac_formatted` gives if it lacks it. A read that failed
+/// is left as it is, since its remedy is to read again.
+pub fn on_a_mac(r: Refusal) -> Refusal {
+    match r {
+        Refusal::UnexpectedLayout { detail } if detail.contains(MAC_ADVICE) => Refusal::UnexpectedLayout { detail },
+        Refusal::UnexpectedLayout { detail } => layout(mac_formatted(Some(&detail))),
+        Refusal::EarlierBuild => layout(mac_formatted(Some("its software is not the supported build"))),
+        other => other,
+    }
+}
 
 /// Reads the partition table at the start of the disk, `head`, at least its sector 0 for an MBR and `disk::HEAD`
 /// bytes for an Apple partition map. Under an MBR the firmware area must be in the model's MBR entry, and the FAT32
@@ -132,9 +157,16 @@ const APPLE_TYPES: [&str; 4] = ["Apple_partition_map", "Apple_MDFW", "Apple_HFS"
 
 /// An Apple partition map's layout: its block size must be one the model reads, it may hold only `APPLE_TYPES`,
 /// the firmware area is its one `Apple_MDFW` partition and the music volume its one `Apple_HFS` partition, which
-/// must lie after the firmware area.
+/// must lie after the firmware area. A refusal of a map says it is formatted for a Mac, with the advice.
 fn apple_layout(head: &[u8], model: &Model) -> Result<DiskLayout, String> {
-    let map = apple_map(head).ok_or("its disk has no partition table")??;
+    if !head.starts_with(b"ER") {
+        return Err("its disk has no partition table".into());
+    }
+    apple_map_layout(head, model).map_err(|r| mac_formatted(Some(&r)))
+}
+
+fn apple_map_layout(head: &[u8], model: &Model) -> Result<DiskLayout, String> {
+    let map = apple_map(head).ok_or("its Apple partition map is cut short")??;
     if !model.map_block_sizes.contains(&map.block_size) {
         let reads = match &model.map_block_sizes[..] {
             [] => "no Apple partition map".to_string(),
@@ -181,8 +213,10 @@ pub const VOLUME_HEADER: u64 = 1024;
 pub fn music_volume(header: &[u8]) -> Result<(), Refusal> {
     match header.get(..2) {
         Some(b"H+") => Ok(()),
-        Some(b"HX") => Err(layout("its music volume is HFSX, which tells names apart by case; Apple's restore makes HFS+")),
-        _ => Err(layout("its Apple_HFS music volume is not HFS+")),
+        Some(b"HX") => Err(layout(mac_formatted(Some(
+            "its music volume is HFSX, which tells names apart by case, where Apple's restore makes HFS+",
+        )))),
+        _ => Err(layout(mac_formatted(Some("its Apple_HFS music volume is not HFS+")))),
     }
 }
 
@@ -190,7 +224,7 @@ pub fn music_volume(header: &[u8]) -> Result<(), Refusal> {
 pub fn installable(l: &DiskLayout) -> Result<(), Refusal> {
     match l.scheme {
         Scheme::Mbr => Ok(()),
-        Scheme::Apple => Err(layout(MAC_FORMATTED)),
+        Scheme::Apple => Err(layout(mac_formatted(None))),
     }
 }
 
@@ -449,8 +483,12 @@ mod tests {
 
     #[test]
     fn refuses_an_apple_partition_map_it_does_not_expect() {
+        // Every refusal keeps its reason and says what to do about a Mac-formatted player.
         let refused = |h: Vec<u8>, m: &Model| match disk_layout(&h, m) {
-            Err(Refusal::UnexpectedLayout { detail }) => detail,
+            Err(Refusal::UnexpectedLayout { detail }) => {
+                assert!(detail.contains("formatted for a Mac") && detail.contains(MAC_ADVICE), "{detail}");
+                detail
+            }
             other => panic!("{other:?}"),
         };
         let good = [("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)];
@@ -469,7 +507,13 @@ mod tests {
         assert!(refused(apm(512, &[("Apple_MDFW", 64, 0), good[1]]), &mac_model()).contains("empty"));
         let mut bare = vec![0; 512];
         bare[..4].copy_from_slice(b"ER\x02\x00");
-        assert!(refused(bare, &mac_model()).contains("no entries"));
+        assert!(refused(bare.clone(), &mac_model()).contains("no entries"));
+        assert!(refused(b"ER".to_vec(), &mac_model()).contains("cut short"));
+        // The same through the opens every system makes.
+        let opened = firmware_partition(&bare, &mac_model(), false).unwrap_err();
+        assert!(opened.contains("formatted for a Mac") && opened.contains("no entries"), "{opened}");
+        // A disk with neither table is not called Mac-formatted.
+        assert!(!format!("{:?}", disk_layout(&[0; 512], &mac_model())).contains("Mac"));
     }
 
     #[test]
@@ -481,7 +525,7 @@ mod tests {
         };
         assert_eq!(music_volume(&header(b"H+")), Ok(()));
         let refused = |h: Vec<u8>| match music_volume(&h) {
-            Err(Refusal::UnexpectedLayout { detail }) => detail,
+            Err(Refusal::UnexpectedLayout { detail }) if detail.contains("formatted for a Mac") => detail,
             other => panic!("{other:?}"),
         };
         assert!(refused(header(b"HX")).contains("HFSX"));
@@ -494,6 +538,24 @@ mod tests {
         let apple = disk_layout(&apm(512, &[("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)]), &mac_model()).unwrap();
         assert_eq!(installable(&mbr), Ok(()));
         assert!(matches!(installable(&apple), Err(Refusal::UnexpectedLayout { detail }) if detail.contains("formatted for a Mac")));
+    }
+
+    #[test]
+    fn a_mac_formatted_players_other_refusals_carry_the_advice_once() {
+        let advised = |r: Refusal| match on_a_mac(r) {
+            Refusal::UnexpectedLayout { detail } => {
+                assert_eq!(detail.matches(MAC_ADVICE).count(), 1, "{detail}");
+                detail
+            }
+            other => panic!("{other:?}"),
+        };
+        assert!(advised(Refusal::EarlierBuild).contains("not the supported build"));
+        assert!(advised(layout("its firmware area runs past the end of the disk")).contains("past the end"));
+        assert!(advised(layout(mac_formatted(Some("x")))).contains("(x)"));
+        let unread = Refusal::Unreadable { detail: "declined".into() };
+        assert_eq!(on_a_mac(unread.clone()), unread);
+        let apple = apm(512, &[("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)]);
+        assert!(is_apple(&apple) && !is_apple(&mbr(&[(0, 63, 80_262)])));
     }
 
     #[test]

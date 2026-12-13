@@ -117,7 +117,7 @@ mod tests {
     }
 
     #[test]
-    fn a_backup_of_a_mac_formatted_disk_keeps_its_partition_map_and_restores_from_it() {
+    fn a_backup_of_a_mac_formatted_disk_keeps_its_partition_map_and_both_round_trip() {
         let dir = folder("apple");
         let (state, image, saved) = (dir.join("state"), dir.join("disk.img"), dir.join("backup.bin"));
         let (whole, map) = mac_disk();
@@ -133,7 +133,8 @@ mod tests {
         let (area, loaded) = load(&saved).unwrap();
         assert_eq!((area, loaded.partition_table()), (synthetic::stock(), Some(map.clone())));
 
-        // The firmware area goes back into Apple_MDFW from the backup.
+        // The area round-trips through ops::restore on the device opened here. No shipped path does this yet: every
+        // open for writing refuses a Mac-formatted disk until ticket 0197.
         dev.write_at(0x4400, &[0xff; SECTOR]).unwrap();
         ops::restore(&state, &mut dev, &saved, "disk9").unwrap();
         assert_eq!(injector::read_area(&mut dev).unwrap(), synthetic::stock());

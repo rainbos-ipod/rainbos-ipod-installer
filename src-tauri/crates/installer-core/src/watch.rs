@@ -198,7 +198,9 @@ impl<C: Computer> Watcher<C> {
                 recognise::music_volume(&header)?;
             }
             injector::read_area(&mut Window { dev: disk.as_mut(), base, len }).map_err(|e| unreadable(e.to_string()))
-        })?;
+        });
+        // Until ticket 0197 every refusal of a Mac-formatted player says so, whatever else was wrong.
+        let picked = if recognise::is_apple(&head) { picked.map_err(recognise::on_a_mac)? } else { picked? };
         recognise::installable(&disk_layout(&head, picked.0)?)?;
         Ok(picked)
     }
@@ -537,7 +539,31 @@ mod tests {
         *mac.bytes.borrow_mut() = mac_disk(&synthetic::stock(), b"HX");
         mac.attached.borrow_mut().push(ipod(0x1203));
         let r = last(&poll(&mut w));
-        assert!(matches!(&r.refusal, Some(Refusal::UnexpectedLayout { detail }) if detail.contains("HFSX")), "{r:?}");
+        let mac_says = |r: &Report, reason: &str| {
+            matches!(&r.refusal, Some(Refusal::UnexpectedLayout { detail })
+                if detail.contains(reason) && detail.contains("formatted for a Mac") && detail.contains("for Windows"))
+        };
+        assert!(mac_says(&r, "HFSX"), "{r:?}");
+
+        // Firmware that isn't the supported build, and a map the 4G mono can't read, say what to do too.
+        let (mac, mut w) = setup("mac-earlier", synthetic::stock());
+        *mac.bytes.borrow_mut() = mac_disk(&stock_at(0x500a), b"H+");
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        let r = last(&poll(&mut w));
+        assert!(mac_says(&r, "not the supported build"), "{r:?}");
+
+        let (mac, mut w) = setup("mac-2048", synthetic::stock());
+        // The same disk described in 2048-byte blocks: the firmware still at sector 64, block 16.
+        let blocks = (synthetic::stock().len() / 2048) as u32;
+        let map = [("Apple_partition_map", 1, 15), ("Apple_MDFW", 16, blocks), ("Apple_HFS", 16 + blocks, 2)];
+        let mut wide = mac_disk(&synthetic::stock(), b"H+");
+        wide[..HEAD].fill(0);
+        let map = injector::disk::synthetic_apple_map(2048, &map);
+        wide[..map.len()].copy_from_slice(&map);
+        *mac.bytes.borrow_mut() = wide;
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        let r = last(&poll(&mut w));
+        assert!(mac_says(&r, "2048-byte blocks"), "{r:?}");
     }
 
     #[test]
