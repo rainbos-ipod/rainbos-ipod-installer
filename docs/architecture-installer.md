@@ -612,6 +612,23 @@ refuses a name outside the player's folder, a copy that no longer hashes as its 
 while another player's install is unfinished, before opening the disk. It writes through the same `ops::restore`
 and reread as recovery, then sweeps the `.tmp` files or removes the folder.
 
+**The partition table is kept for a rescue** (ticket 0196). A backup's sidecar records `sector0`, the first 512
+bytes of the disk, and on a Mac-formatted player also `partition_map`, the Apple partition map from sector 0
+through its last entry: four sectors on a map of 512-byte blocks with the map, `Apple_MDFW` and `Apple_HFS`. Both are
+hex. A backup taken before 0196 has no `partition_map` and loads as before; one whose `partition_map` isn't a map
+is refused. No install or restore writes the table, since every write goes through the firmware area's partition.
+When a player's table is lost, so that the disk shows no partitions, a person can write it back by hand, then put
+back a saved copy as above. On a Mac, with the player in disk mode as `diskN`:
+
+```sh
+jq -r '.partition_map // .sector0' <backup>.bin.json | xxd -r -p > table.bin
+diskutil unmountDisk diskN
+sudo dd if=table.bin of=/dev/rdiskN
+```
+
+For a Mac-formatted player this writes the driver descriptor and the map's entries; blocks after the last entry
+are not part of the map, since each entry gives the count. `Record::partition_table` gives the same bytes.
+
 Apple's restore through iTunes or Finder is the last resort. It wipes the disk and the music with it, and
 [write and recovery](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/write-and-recovery-path.md) records that it may need a period Mac or legacy iTunes.
 The confirmation screen says both before the first write. It does so as the warning built in

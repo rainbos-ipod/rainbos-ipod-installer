@@ -1,8 +1,9 @@
 //! Backups: the firmware area as read, with a sidecar recording its SHA-256, so a restore can refuse a backup that
-//! has changed since it was taken.
+//! has changed since it was taken, and the disk's partition table, for a rescue a firmware-area write cannot do.
 
 use crate::hex;
 use crate::stock::sha256_hex;
+use injector::disk::apple_map;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -15,6 +16,18 @@ pub struct Record {
     pub source: String,
     /// Sector 0 of the player's disk, the partition table, kept for a rescue a firmware-area write cannot do.
     pub sector0: Option<String>,
+    /// On a Mac-formatted player, the Apple partition map: sector 0 through the map's last entry. Backups taken
+    /// before ticket 0196 have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partition_map: Option<String>,
+}
+
+impl Record {
+    /// The bytes a rescue writes back at the start of the disk: the Apple partition map when there is one, or else
+    /// sector 0.
+    pub fn partition_table(&self) -> Option<Vec<u8>> {
+        self.partition_map.as_ref().or(self.sector0.as_ref()).and_then(|s| hex::decode(s))
+    }
 }
 
 pub fn sidecar(path: &Path) -> PathBuf {
@@ -35,6 +48,10 @@ pub fn save(path: &Path, area: &[u8], source: &str, head: Option<&[u8]>) -> Resu
         taken_at_unix: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
         source: source.to_string(),
         sector0: head.map(|h| hex::encode(&h[..h.len().min(512)])),
+        partition_map: head.and_then(|h| match apple_map(h) {
+            Some(Ok(map)) if map.end() <= h.len() => Some(hex::encode(&h[..map.end()])),
+            _ => None,
+        }),
     };
     std::fs::write(path, area).map_err(|e| format!("{}: {e}", path.display()))?;
     let back = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -62,5 +79,112 @@ pub fn load(path: &Path) -> Result<(Vec<u8>, Record), String> {
     if let Some(s) = &record.sector0 {
         hex::decode(s).filter(|b| b.len() == 512).ok_or_else(|| format!("{}: sector0 is not 512 hex bytes", side.display()))?;
     }
+    if let Some(s) = &record.partition_map {
+        hex::decode(s)
+            .filter(|b| matches!(apple_map(b), Some(Ok(map)) if map.end() == b.len()))
+            .ok_or_else(|| format!("{}: partition_map is not an Apple partition map", side.display()))?;
+    }
     Ok((bytes, record))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Model;
+    use crate::{ops, recognise};
+    use firmware_format::synthetic;
+    use injector::disk::{self, synthetic_apple_map, HEAD};
+    use injector::{BlockDevice, SECTOR};
+    use std::fs::{self, OpenOptions};
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../target/test-backup-{name}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A whole disk as a Mac formats it, the synthetic stock area in its Apple_MDFW partition, and its map.
+    fn mac_disk() -> (Vec<u8>, Vec<u8>) {
+        let area = synthetic::stock();
+        let sectors = (area.len() / SECTOR) as u32;
+        let map = synthetic_apple_map(512, &[("Apple_partition_map", 1, 63), ("Apple_MDFW", 64, sectors), ("Apple_HFS", 64 + sectors, 8)]);
+        let mut d = map.clone();
+        d.resize(HEAD, 0);
+        d.extend_from_slice(&area);
+        d.extend(vec![0u8; 8 * SECTOR]);
+        (d, map)
+    }
+
+    #[test]
+    fn a_backup_of_a_mac_formatted_disk_keeps_its_partition_map_and_restores_from_it() {
+        let dir = folder("apple");
+        let (state, image, saved) = (dir.join("state"), dir.join("disk.img"), dir.join("backup.bin"));
+        let (whole, map) = mac_disk();
+        fs::write(&image, &whole).unwrap();
+        let open = || OpenOptions::new().read(true).write(true).open(&image).unwrap();
+        let head = disk::read_head(&open()).unwrap();
+        let p = recognise::firmware_partition(&head, &Model::ipod_4g_mono(), false).unwrap();
+        let mut dev = disk::partition_device(open(), &p);
+
+        let record = ops::take_backup(&state, &mut dev, &saved, "disk9", Some(&head)).unwrap();
+        assert_eq!(record.sector0, Some(hex::encode(&map[..512])));
+        assert_eq!(record.partition_map, Some(hex::encode(&map)));
+        let (area, loaded) = load(&saved).unwrap();
+        assert_eq!((area, loaded.partition_table()), (synthetic::stock(), Some(map.clone())));
+
+        // The firmware area goes back into Apple_MDFW from the backup.
+        dev.write_at(0x4400, &[0xff; SECTOR]).unwrap();
+        ops::restore(&state, &mut dev, &saved, "disk9").unwrap();
+        assert_eq!(injector::read_area(&mut dev).unwrap(), synthetic::stock());
+
+        // With the map wiped, the recorded one written back finds the same partition.
+        injector::write_all_at(&open(), &[0; HEAD], 0).unwrap();
+        injector::write_all_at(&open(), &loaded.partition_table().unwrap(), 0).unwrap();
+        assert_eq!(recognise::firmware_partition(&disk::read_head(&open()).unwrap(), &Model::ipod_4g_mono(), false), Ok(p));
+    }
+
+    #[test]
+    fn an_mbr_backup_keeps_sector_0_alone() {
+        let dir = folder("mbr");
+        let mut head = vec![0u8; HEAD];
+        head[510..512].copy_from_slice(&[0x55, 0xaa]);
+        let record = save(&dir.join("b.bin"), &synthetic::stock(), "disk9", Some(&head)).unwrap();
+        assert_eq!((record.sector0.map(|s| s.len()), record.partition_map), (Some(1024), None));
+        assert_eq!(load(&dir.join("b.bin")).unwrap().1.partition_table(), Some(head[..512].to_vec()));
+    }
+
+    #[test]
+    fn a_backup_from_before_partition_maps_were_kept_still_loads() {
+        let dir = folder("old");
+        let path = dir.join("b.bin");
+        let area = synthetic::stock();
+        fs::write(&path, &area).unwrap();
+        let mut sector0 = vec![0u8; 512];
+        sector0[510..512].copy_from_slice(&[0x55, 0xaa]);
+        let old = format!(
+            "{{\"sha256\": \"{}\", \"size\": {}, \"taken_at_unix\": 1765000000, \"source\": \"disk4\", \"sector0\": \"{}\"}}\n",
+            sha256_hex(&area),
+            area.len(),
+            hex::encode(&sector0)
+        );
+        fs::write(sidecar(&path), old).unwrap();
+        let (bytes, record) = load(&path).unwrap();
+        assert_eq!((bytes, record.partition_map.clone(), record.partition_table()), (area, None, Some(sector0)));
+        // Saved again, it reads as it was.
+        assert!(!serde_json::to_string(&record).unwrap().contains("partition_map"));
+    }
+
+    #[test]
+    fn refuses_a_record_whose_partition_map_is_not_one() {
+        let dir = folder("bad-map");
+        let path = dir.join("b.bin");
+        let (whole, _) = mac_disk();
+        save(&path, &synthetic::stock(), "disk9", Some(&whole[..HEAD])).unwrap();
+        let text = fs::read_to_string(sidecar(&path)).unwrap();
+        let mut record: Record = serde_json::from_str(&text).unwrap();
+        record.partition_map = Some(hex::encode(&[0u8; 1024]));
+        fs::write(sidecar(&path), serde_json::to_string(&record).unwrap()).unwrap();
+        assert!(load(&path).unwrap_err().contains("partition_map"));
+    }
 }
