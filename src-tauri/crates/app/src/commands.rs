@@ -726,7 +726,7 @@ mod tests {
 
     #[test]
     fn only_the_apps_own_releases_open_beside_apples_links() {
-        assert!(is_release_page("https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/tag/v0.7.0-linux-windows-beta"));
+        assert!(is_release_page("https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/tag/v0.7.0"));
         assert!(is_release_page("https://github.com/rainbos-ipod/rainbos-ipod-installer/releases"));
         assert!(!is_release_page("https://github.com/rainbos-ipod/rainbos-ipod-installer/releases.evil.example/x"));
         assert!(!is_release_page("https://github.com/someone/else/releases/tag/v1"));

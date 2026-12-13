@@ -13,12 +13,11 @@ software before it changes anything, so you can put it back at any time.
 
 ## Install RainbOS
 
-1. Download the file for your computer. The Mac app is in the
-   [latest release](https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/latest). The Linux and Windows
-   apps are a beta, in the [releases](https://github.com/rainbos-ipod/rainbos-ipod-installer/releases) list as a
-   prerelease whose name ends in "for Linux and Windows (beta)". We haven't tested them on many machines yet, so if
-   something goes wrong, please tell us in a
-   [GitHub issue](https://github.com/rainbos-ipod/rainbos-ipod-installer/issues).
+1. Download the file for your computer. The Mac and Linux apps are in the
+   [latest release](https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/latest). The Windows app is a
+   beta, in the [releases](https://github.com/rainbos-ipod/rainbos-ipod-installer/releases) list as a prerelease
+   whose name ends in "for Windows (beta)". We haven't tested it on many machines yet, so if something goes wrong,
+   please tell us in a [GitHub issue](https://github.com/rainbos-ipod/rainbos-ipod-installer/issues).
    - Mac: the `.dmg`. Open it and drag the app to Applications. The `.app.zip` holds the same app.
    - Linux: the `.AppImage` or the `.deb`. Run `chmod +x RainbOS-iPod-Installer-*.AppImage` to make the AppImage
      runnable, then open it. On Debian or Ubuntu, install the `.deb` with

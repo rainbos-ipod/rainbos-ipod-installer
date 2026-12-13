@@ -122,11 +122,11 @@ describe("the release page", () => {
     const manifest = {
       platforms: {
         "linux-x86_64": {
-          url: "https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/download/v0.7.0-linux-windows-beta/RainbOS-iPod-Installer-0.7.0-beta-linux-x86_64.AppImage",
+          url: "https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/download/v0.7.0/RainbOS-iPod-Installer-0.7.0-linux-x86_64.AppImage",
         },
       },
     };
-    expect(releasePage(manifest)).toBe("https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/tag/v0.7.0-linux-windows-beta");
+    expect(releasePage(manifest)).toBe("https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/tag/v0.7.0");
   });
 
   it("is the releases page when the manifest doesn't say", () => {

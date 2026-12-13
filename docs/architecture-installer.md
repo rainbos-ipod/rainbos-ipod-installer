@@ -59,9 +59,9 @@ comes from.
 **The app releases on its own**, settled in 0130 and built in 0150. A tag `vX.Y.Z` matching the workspace's
 version builds the universal Mac app in `.github/workflows/release.yml`, through the same `scripts/build-mac.sh` a
 developer runs, and attaches its `.dmg` and zipped `.app` to a draft GitHub Release. The same workflow builds the
-x86_64 Linux AppImage and `.deb` and the Windows `.msi`, which are in beta. For a regular tag they go to a separate
-draft beta prerelease on the tag `vX.Y.Z-linux-windows-beta` at the same commit, and their names say beta. For a
-prerelease tag such as `v0.7.0-beta.1`, one draft prerelease holds every file. Built in 0170, the Mac app is
+x86_64 Linux AppImage and `.deb`, which go on the same release, and the Windows `.msi`, which is in beta. For a
+regular tag the `.msi` goes to a separate draft beta prerelease on the tag `vX.Y.Z-windows-beta` at the same commit,
+and its name says beta. For a prerelease tag such as `v0.7.0-beta.1`, one draft prerelease holds every file. Built in 0170, the Mac app is
 signed with Developer ID and the hardened runtime, notarised and stapled, with the `.dmg` notarised and stapled
 too, when the repository has the six signing secrets: `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`,
 `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`, `APPLE_API_KEY` and `APPLE_API_KEY_P8`. Tauri signs and notarises
@@ -76,7 +76,7 @@ explicit `RAINBOS_RELEASE` points a release build elsewhere.
 
 **The app updates itself**, built in 0171 with Tauri's updater plugin. At startup `src/flow/update.ts` asks for
 `https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/latest/download/latest.json`. GitHub serves that
-from the Latest release, which is always the regular Mac release, since betas are prereleases. When it names a newer
+from the Latest release, which is always the regular release, since betas are prereleases. When it names a newer
 version, a notice under the header shows the version and its notes with Update and Later. Update downloads the
 file, checks its signature against the public key in `tauri.conf.json` (`plugins.updater.pubkey`), installs it and
 restarts the app; on Windows the `.msi` installs in passive mode and restarts the app itself. A failed check, with
@@ -89,11 +89,11 @@ manifest announces, which stops a replayed older release.
 The release workflow makes the update files when the repository has the `TAURI_SIGNING_PRIVATE_KEY` secret and its
 password, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: each build script then turns on `bundle.createUpdaterArtifacts`,
 and Tauri signs the Mac's `.app.tar.gz`, the AppImage and the `.msi`. For a regular tag, `node scripts/release.mjs
-manifest` writes `latest.json` from their `.sig` files and the workflow attaches it to the Mac release. Its
-`platforms` are `darwin-aarch64` and `darwin-x86_64`, both the universal `.app.tar.gz` on the Mac release, and
-`linux-x86_64` and `windows-x86_64`, the AppImage and the `.msi` on the beta prerelease, so a Mac never gets a
-beta and Linux and Windows get their own builds. Publish the beta prerelease along with the Mac release: its files
-are private while it is a draft, and Linux and Windows updates fail until it is published. A prerelease tag
+manifest` writes `latest.json` from their `.sig` files and the workflow attaches it to the release. Its
+`platforms` are `darwin-aarch64` and `darwin-x86_64`, both the universal `.app.tar.gz`, and `linux-x86_64`, the
+AppImage, all on the release, and `windows-x86_64`, the `.msi` on the Windows beta prerelease, so only Windows gets
+a beta. Publish the beta prerelease along with the release: its files are private while it is a draft, and Windows
+updates fail until it is published. A prerelease tag
 publishes no manifest. Without the secret, as in a fork or a local build, there are no update files and no
 manifest, and the app builds and runs the same.
 

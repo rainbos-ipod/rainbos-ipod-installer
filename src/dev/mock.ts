@@ -282,7 +282,7 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
         version: "9.9.0",
         notes: `See what's new in 9.9.0: ${APP_RELEASES}/tag/v9.9.0`,
         installs: scenario === "app-update",
-        page: `${APP_RELEASES}/tag/v9.9.0-linux-windows-beta`,
+        page: `${APP_RELEASES}/tag/v9.9.0`,
       };
     },
     // Downloads nothing and, unlike the real one, can't restart the app.

@@ -91,7 +91,7 @@ function percentOf(d: Download | null): number | null {
 }
 
 /**
- * The release that holds the Linux and Windows files, from the update manifest's Linux entry, for a build that
+ * The release that holds the Linux files, from the update manifest's Linux entry, for a build that
  * sends the person there; the releases page when the manifest doesn't say.
  */
 export function releasePage(manifest: unknown): string {

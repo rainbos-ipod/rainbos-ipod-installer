@@ -1,16 +1,16 @@
 The RainbOS iPod Installer {{version}} for {{platforms}}. It installs [RainbOS](https://github.com/rainbos-ipod/rainbos-4g),
 patched-stock firmware for the iPod 4th generation with a monochrome screen, and the extensions you pick.
-{{#linux-windows}}
+{{#windows}}
 
-The Linux and Windows builds are a beta. We haven't tested them on many machines yet, so they may not work on yours.
-If something goes wrong, or if they work well, please tell us in a
-[GitHub issue](https://github.com/rainbos-ipod/rainbos-ipod-installer/issues) and say which system you use.
-{{/linux-windows}}
-{{#mac-only}}
+The Windows build is a beta. We haven't tested it on many machines yet, so it may not work on yours. If something
+goes wrong, or if it works well, please tell us in a
+[GitHub issue](https://github.com/rainbos-ipod/rainbos-ipod-installer/issues) and say which version of Windows you use.
+{{/windows}}
+{{#release-only}}
 
-The Linux and Windows builds of this version are a beta, in the separate prerelease
+The Windows build of this version is a beta, in the separate prerelease
 [{{betaTag}}](https://github.com/rainbos-ipod/rainbos-ipod-installer/releases/tag/{{betaTag}}).
-{{/mac-only}}
+{{/release-only}}
 
 ## Download
 
@@ -20,13 +20,17 @@ The Linux and Windows builds of this version are a beta, in the separate prerele
 
 Both run on Apple silicon and Intel Macs.
 {{/mac}}
-{{#linux-windows}}
+{{#linux}}
 
 - **{{appimage}}**: for any x86_64 Linux. Run `chmod +x {{appimage}}` once, then open it.
-- **{{deb}}**: for Debian, Ubuntu and their relatives on x86_64. Install it with `sudo apt install ./{{deb}}`.
+- **{{deb}}**: for Debian, Ubuntu and their relatives on x86_64. Install it with `sudo apt install ./{{deb}}`. It
+  doesn't update itself: when a new version is out, the app links to the new .deb.
+{{/linux}}
+{{#windows}}
+
 - **{{msi}}**: for Windows 10 or later on x86_64. It isn't signed yet, so SmartScreen stops it the first time: click
   **More info**, then **Run anyway**.
-{{/linux-windows}}
+{{/windows}}
 
 The app downloads the newest RainbOS firmware release and the extensions catalog from GitHub when you reach the
 features step, so it needs an internet connection. It never ships Apple's firmware: download `iPod_4.3.1.1.ipsw`

@@ -1,9 +1,9 @@
 # The app's release. Pushing an app tag, vX.Y.Z matching the version in src-tauri/Cargo.toml, runs the checks,
 # builds the universal Mac app, the x86_64 Linux AppImage and .deb,
 # and the unsigned x86_64 Windows .msi, and drafts GitHub Releases with the notes from .github/release-notes.md. A
-# prerelease tag such as v0.7.0-beta.1 gets one draft prerelease with every file. A regular tag such as v0.6.0 gets a
-# draft release with the Mac files, and a draft beta prerelease with the Linux and Windows files on a new tag
-# vX.Y.Z-linux-windows-beta at the same commit, which GitHub makes when the beta is published. Run it by hand to build
+# prerelease tag such as v0.7.0-beta.1 gets one draft prerelease with every file. A regular tag such as v0.7.0 gets a
+# draft release with the Mac and Linux files, and a draft beta prerelease with the Windows file on a new tag
+# vX.Y.Z-windows-beta at the same commit, which GitHub makes when the beta is published. Run it by hand to build
 # without releasing; the files are then the run's artifacts. It needs no Apple firmware.
 #
 # The Mac app is signed with Developer ID and the hardened runtime, notarised and stapled when the repository has
@@ -13,7 +13,7 @@
 #
 # With the TAURI_SIGNING_PRIVATE_KEY secret (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD, its password), each build also
 # signs its update file for the app's updater: the Mac's .app.tar.gz, the AppImage and the .msi. A regular release
-# then attaches latest.json, the update manifest, to the Mac release, which GitHub serves as the Latest release's
+# then attaches latest.json, the update manifest, to the release, which GitHub serves as the Latest release's
 # latest.json. A prerelease tag publishes no manifest. Without the secret, as in a fork, there are no update files and
 # no manifest, and the app still builds and runs.
 name: Release
@@ -21,7 +21,7 @@ name: Release
 on:
   push:
     # The beta's tag is the release's own, so pushing it builds nothing; check-tag refuses it too.
-    tags: ['v*', '!v*-linux-windows-beta']
+    tags: ['v*', '!v*-windows-beta']
   workflow_dispatch:
 
 permissions:
@@ -259,19 +259,19 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: mac-app
-          path: build/release/mac
+          path: build/release/release
 
       - name: Fetch the Linux build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux-app
-          path: build/release/linux-windows
+          path: build/release/release
 
       - name: Fetch the Windows build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-app
-          path: build/release/linux-windows
+          path: build/release/windows
 
       # latest.json carries each update file's signature, so the .sig files themselves aren't attached.
       - name: Write the update manifest
@@ -281,8 +281,8 @@ jobs:
           elif [[ "$GITHUB_REF_NAME" == *-* ]]; then
             echo "A prerelease publishes no update manifest."
           else
-            node scripts/release.mjs manifest build/release/mac build/release/linux-windows > build/release/mac/latest.json
-            cat build/release/mac/latest.json
+            node scripts/release.mjs manifest build/release/release build/release/windows > build/release/release/latest.json
+            cat build/release/release/latest.json
           fi
           rm -f build/release/*/*.sig
 
@@ -310,10 +310,10 @@ jobs:
           }
           if [[ "$TAG" == *-* ]]; then
             mkdir -p build/release/all
-            cp build/release/mac/* build/release/linux-windows/* build/release/all/
+            cp build/release/release/* build/release/windows/* build/release/all/
             draft "$TAG" "RainbOS iPod Installer $version" all build/release/all --verify-tag --prerelease
           else
-            draft "$TAG" "RainbOS iPod Installer $version for Mac" mac build/release/mac --verify-tag
-            draft "$(node scripts/release.mjs beta-tag)" "RainbOS iPod Installer $version for Linux and Windows (beta)" \
-              linux-windows build/release/linux-windows --prerelease --target "$GITHUB_SHA"
+            draft "$TAG" "RainbOS iPod Installer $version" release build/release/release --verify-tag
+            draft "$(node scripts/release.mjs beta-tag)" "RainbOS iPod Installer $version for Windows (beta)" \
+              windows build/release/windows --prerelease --target "$GITHUB_SHA"
           fi
