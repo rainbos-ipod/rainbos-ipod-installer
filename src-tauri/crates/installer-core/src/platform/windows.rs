@@ -14,8 +14,8 @@
 
 use super::pnp::{self, HelperRequest, Node, PnpDisk};
 use crate::install::Disk;
-use crate::model::Model;
-use crate::recognise::{ipod_name, software_version, supported};
+use crate::model::{self, Model};
+use crate::recognise::{by_usb, ipod_name, software_version, supported};
 use crate::usb::Identity;
 use crate::volume;
 use crate::watch::{Computer, Described, UsbDisk};
@@ -502,11 +502,11 @@ fn is_this_program(process: HANDLE) -> bool {
     std::env::current_exe().is_ok_and(|mine| pnp::same_program(&theirs, &mine.display().to_string()))
 }
 
-/// Whether `path`, a whole disk or a volume, is on a disk whose USB identity is the supported model's.
+/// Whether `path`, a whole disk or a volume, is on a disk whose USB identity belongs to a listed model.
 fn on_supported_ipod(path: &str) -> bool {
     let number = pnp::disk_number(path).or_else(|| open_raw(path, false, false).ok().and_then(|f| disk_number_of(&f)));
     number.is_some_and(|n| {
-        identity(&pnp::disk_name(n)).ok().flatten().is_some_and(|id| supported(&id, &Model::ipod_4g_mono()))
+        identity(&pnp::disk_name(n)).ok().flatten().is_some_and(|id| !by_usb(&id, &model::all()).is_empty())
     })
 }
 

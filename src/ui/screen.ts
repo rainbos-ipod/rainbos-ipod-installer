@@ -1,6 +1,6 @@
 // What the big iPod's own screen shows, and the caption under it, for each moment of the flow.
 import type { Art, Backup, Extension } from "../backend/seam";
-import { canRestore, changeOf, reviewSummary, type Change, type State } from "../flow/installer";
+import { canRestore, changeOf, modelOf, reviewSummary, type Change, type State } from "../flow/installer";
 import { HERE, type Words } from "./system";
 
 /** A line on the iPod's screen; `plain` for a line that leads nowhere, which has no arrow. */
@@ -115,10 +115,12 @@ function restoreCaption(s: State, w: Words): string {
 function refusalCaption(s: State, w: Words): string {
   const r = s.refusal!;
   switch (r.kind) {
-    case "unsupported-model":
-      return `This ${s.player?.model ?? "iPod"} can't run RainbOS yet. It needs an iPod 4th generation with a black-and-white screen.`;
+    case "unsupported-model": {
+      const supported = s.models.length ? ` RainbOS runs on ${list(s.models.map((m) => `the ${m.name}`))}.` : "";
+      return `This ${s.player?.model ?? "iPod"} can't run RainbOS yet.${supported}`;
+    }
     case "earlier-build":
-      return `This iPod has older Apple software. Update it to ${s.model?.build ?? "the latest version"} in ${w.appleApp} first, then plug it in again.`;
+      return `This iPod has older Apple software. Update it to ${modelOf(s)?.build ?? "the latest version"} in ${w.appleApp} first, then plug it in again.`;
     case "unexpected-layout":
       return `This iPod's software isn't laid out the way we expect (${r.detail}), so we won't change it.`;
     case "unreadable":

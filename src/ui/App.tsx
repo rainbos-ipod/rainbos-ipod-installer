@@ -43,7 +43,7 @@ export default function App({ backend }: { backend: Backend }) {
         <div className="flex flex-col items-center">
           <Ipod
             scale={1.3}
-            look={lookFor(state.player?.model ?? state.model?.name)}
+            look={lookFor(state.player?.model ?? state.models[0]?.name)}
             title={screen.title}
             rows={screen.rows}
             bar={screen.bar}

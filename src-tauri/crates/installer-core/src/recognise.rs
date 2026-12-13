@@ -28,6 +28,30 @@ pub fn supported(usb: &Identity, model: &Model) -> bool {
     model.usb.as_ref().is_some_and(|u| (u.vendor, u.product) == (usb.vendor, usb.product))
 }
 
+/// The entries a USB identity belongs to, in the list's order. None means a model the installer has no entry for.
+pub fn by_usb<'a>(usb: &Identity, models: &'a [Model]) -> Vec<&'a Model> {
+    models.iter().filter(|m| supported(usb, m)).collect()
+}
+
+/// Picks among the entries a player's USB identity belongs to the first whose build its firmware area holds, as
+/// `firmware` judges it. `area` reads the firmware area where an entry places it. When no entry's build is there,
+/// the first entry's refusal is the answer.
+pub fn by_firmware<'a>(
+    candidates: &[&'a Model],
+    mut area: impl FnMut(&Model) -> Result<Vec<u8>, Refusal>,
+) -> Result<(&'a Model, Firmware), Refusal> {
+    let mut refused = None;
+    for &m in candidates {
+        match area(m).and_then(|a| firmware(&a, m)) {
+            Ok(f) => return Ok((m, f)),
+            Err(r) => {
+                refused.get_or_insert(r);
+            }
+        }
+    }
+    Err(refused.unwrap_or(Refusal::UnsupportedModel))
+}
+
 /// Whether a USB identity is an iPod in disk mode: Apple's vendor id and a product id in the iPods' range.
 pub fn is_ipod(usb: &Identity) -> bool {
     usb.vendor == 0x05ac && (usb.product >> 8) == 0x12
@@ -205,6 +229,47 @@ mod tests {
             stock_aupd_sha256: sha256_hex(&stock[aupd.extent()]),
             ..Model::ipod_4g_mono()
         }
+    }
+
+    /// A made-up second model, never shipped: its own USB identity, and a directory version the synthetic stock
+    /// area doesn't carry.
+    fn made_up() -> Model {
+        Model {
+            name: "Made-up iPod".into(),
+            directory_version: 0x6001,
+            usb: Some(crate::model::Usb { vendor: 0x05ac, product: 0x12ff }),
+            ..model()
+        }
+    }
+
+    /// The synthetic stock area with its directory version set to `version`.
+    fn stock_at(version: u32) -> Vec<u8> {
+        let mut a = synthetic::stock();
+        a[0x4200 + 32..0x4200 + 36].copy_from_slice(&version.to_le_bytes());
+        a
+    }
+
+    #[test]
+    fn picks_entries_by_usb_identity() {
+        let id = |product| Identity { vendor: 0x05ac, product, name: "iPod".into() };
+        let models = [model(), made_up()];
+        let names = |product| by_usb(&id(product), &models).iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(0x1203), ["iPod 4th generation (mono)"]);
+        assert_eq!(names(0x12ff), ["Made-up iPod"]);
+        assert!(names(0x1204).is_empty());
+    }
+
+    #[test]
+    fn the_firmware_directory_decides_among_entries_sharing_a_usb_identity() {
+        let twin = Model { usb: model().usb, ..made_up() };
+        let (mono, twin) = (model(), twin);
+        let both = [&mono, &twin];
+        let picked = |area: Vec<u8>| by_firmware(&both, |_| Ok(area.clone())).map(|(m, _)| m.name.clone());
+        assert_eq!(picked(synthetic::stock()).as_deref(), Ok("iPod 4th generation (mono)"));
+        assert_eq!(picked(stock_at(0x6001)).as_deref(), Ok("Made-up iPod"));
+        // Neither build: the first entry's refusal.
+        assert_eq!(picked(stock_at(0x500a)), Err(Refusal::EarlierBuild));
+        assert_eq!(by_firmware(&[], |_| unreachable!()).map(|(m, _)| m.name.clone()), Err(Refusal::UnsupportedModel));
     }
 
     /// Sector 0 with the given (kind, start, sectors) entries.

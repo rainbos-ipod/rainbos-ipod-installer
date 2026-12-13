@@ -2,7 +2,7 @@
 // build implements every command in Rust (tauri.ts); development builds put the mock (src/dev/mock.ts) behind
 // any command the Rust side doesn't implement yet, so each later ticket swaps one command at a time.
 
-/** The model the installer supports, from the model entry compiled into the app. */
+/** A model the installer supports, from its model entry compiled into the app. */
 export type SupportedModel = {
   name: string;
   build: string;
@@ -189,8 +189,8 @@ export type Download = { done: number; total: number | null };
 export type Unsubscribe = () => void;
 
 export interface Backend {
-  /** The model entry's name, build and Apple's links. */
-  supportedModel(): Promise<SupportedModel>;
+  /** Each model entry's name, build and Apple's links. */
+  supportedModels(): Promise<SupportedModel[]>;
   /** Reports the player now and every time one arrives or leaves; null while none is attached. Ticket 0059. */
   watchPlayer(onChange: (report: PlayerReport | null) => void): Unsubscribe;
   /** Apple's file, remembered from an earlier run or found in Downloads, or null. Ticket 0060. */

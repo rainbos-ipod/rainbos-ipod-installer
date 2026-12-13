@@ -14,7 +14,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
-            commands::supported_model,
+            commands::supported_models,
             commands::watch_player,
             commands::unwatch_player,
             commands::find_stock,

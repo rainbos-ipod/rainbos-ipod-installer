@@ -4,7 +4,7 @@ use crate::stock::{self, StockCheck, StockFile};
 use installer_core::download;
 use installer_core::install::{self, Installed};
 use installer_core::intent;
-use installer_core::model::Model;
+use installer_core::model::{self, Model};
 use installer_core::music;
 use installer_core::on_player::{self, OnPlayer};
 use installer_core::platform::{self, Host, HostDisk};
@@ -45,10 +45,10 @@ impl From<&Model> for SupportedModel {
     }
 }
 
-/// The model entry the app supports: its name, build and Apple's links to the stock firmware.
+/// Every model the app has an entry for: its name, build and Apple's links to the stock firmware.
 #[tauri::command]
-pub fn supported_model() -> SupportedModel {
-    SupportedModel::from(&Model::ipod_4g_mono())
+pub fn supported_models() -> Vec<SupportedModel> {
+    model::all().iter().map(SupportedModel::from).collect()
 }
 
 /// The players' watch: one thread looks at the computer every second and sends each change to every window that
@@ -89,7 +89,7 @@ pub fn watch_player(on_change: Channel<Option<Report>>, watchers: State<Watchers
         s.started = true;
         let shared = Arc::clone(&watchers.0);
         std::thread::spawn(move || {
-            let mut watcher = Watcher::new(Host, Model::ipod_4g_mono(), intent::state_dir());
+            let mut watcher = Watcher::new(Host, model::all(), intent::state_dir());
             loop {
                 watcher.poll(&mut |report| shared.lock().expect("the watchers' lock").publish(report));
                 shared.lock().expect("the watchers' lock").disk = watcher.disk().cloned();
@@ -109,12 +109,28 @@ fn memory_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().app_config_dir().map_err(|e| e.to_string())
 }
 
-/// Apple's file, remembered from an earlier run or found in Downloads. Async, as every command that reads files
-/// is, so it runs off the main thread and the window keeps drawing.
+/// The model entry the watcher picked for the attached player, or none while no supported player is attached. The
+/// report is published before the watcher hands over the disk, so this needs no disk.
+fn attached_model(shared: &Mutex<Subscribers>, id: Option<&str>) -> Option<Model> {
+    let s = shared.lock().expect("the watchers' lock");
+    s.current.as_ref().filter(|r| id.is_none_or(|id| r.player.id == id)).and_then(|r| r.entry(&model::all()).cloned())
+}
+
+/// The entry of the player `report` describes.
+fn entry_of(report: &Report) -> Result<Model, String> {
+    let unsupported = || "RainbOS doesn't support this iPod. Nothing was written to it.".to_string();
+    report.entry(&model::all()).cloned().ok_or_else(unsupported)
+}
+
+const NOT_CONNECTED: &str = "Your iPod isn't connected any more. Nothing was written to it.";
+
+/// Apple's file for the attached player's model, remembered from an earlier run or found in Downloads. Async, as
+/// every command that reads files is, so it runs off the main thread and the window keeps drawing.
 #[tauri::command]
-pub async fn find_stock(app: AppHandle) -> Result<Option<StockFile>, String> {
+pub async fn find_stock(app: AppHandle, watchers: State<'_, Watchers>) -> Result<Option<StockFile>, String> {
+    let Some(model) = attached_model(&watchers.0, None) else { return Ok(None) };
     let downloads = app.path().download_dir().map_err(|e| e.to_string())?;
-    Ok(stock::find(&downloads, &Model::ipod_4g_mono(), &memory_dir(&app)?))
+    Ok(stock::find(&downloads, &model, &memory_dir(&app)?))
 }
 
 /// The open dialog, starting in Downloads; the chosen path, or none when the person cancels. Any file can be
@@ -128,17 +144,18 @@ pub async fn choose_stock_file(app: AppHandle) -> Option<String> {
     dialog.blocking_pick_file().and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned())
 }
 
-/// Judges a chosen or dropped file, and remembers it when it is right.
+/// Judges a chosen or dropped file against the attached player's model, and remembers it when it is right.
 #[tauri::command]
-pub async fn check_stock(app: AppHandle, path: String) -> Result<StockCheck, String> {
-    Ok(stock::check(Path::new(&path), &Model::ipod_4g_mono(), &memory_dir(&app)?))
+pub async fn check_stock(app: AppHandle, path: String, watchers: State<'_, Watchers>) -> Result<StockCheck, String> {
+    let model = attached_model(&watchers.0, None).ok_or(NOT_CONNECTED)?;
+    Ok(stock::check(Path::new(&path), &model, &memory_dir(&app)?))
 }
 
-/// Opens one of the model entry's links to Apple's software, or a page of the app's own releases, in the person's
+/// Opens one of the model entries' links to Apple's software, or a page of the app's own releases, in the person's
 /// browser, and nothing else.
 #[tauri::command]
 pub fn open_link(app: AppHandle, url: String) -> Result<(), String> {
-    if !stock::is_apple_link(&url, &Model::ipod_4g_mono()) && !is_release_page(&url) {
+    if !model::all().iter().any(|m| stock::is_apple_link(&url, m)) && !is_release_page(&url) {
         return Err(format!("{url} is not one of Apple's links for this iPod or a release of this app"));
     }
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
@@ -231,7 +248,8 @@ fn release_from(setting: Option<std::ffi::OsString>, development: bool, beside: 
     }
 }
 
-fn load_release() -> Result<Release, String> {
+/// The release for `model`.
+fn load_release(model: &Model) -> Result<Release, String> {
     // src-tauri/crates/app, up to the folder that holds this repository and rainbos-4g.
     let beside = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../rainbos-4g/build/release");
     let result = match release_from(std::env::var_os("RAINBOS_RELEASE"), cfg!(debug_assertions), &beside) {
@@ -240,7 +258,7 @@ fn load_release() -> Result<Release, String> {
             &download::Source::github(),
             &intent::state_dir().join("downloads"),
             env!("CARGO_PKG_VERSION"),
-            &Model::ipod_4g_mono(),
+            model,
         ),
     };
     result.map_err(|e| e.to_string())
@@ -250,23 +268,24 @@ fn load_release() -> Result<Release, String> {
 #[derive(Default)]
 pub struct Releases(Arc<Mutex<Option<Release>>>);
 
-/// The release last read, or a fresh one when none has been.
-fn current_release(releases: &Mutex<Option<Release>>) -> Result<Release, String> {
+/// The release last read, or a fresh one for `model` when none has been.
+fn current_release(releases: &Mutex<Option<Release>>, model: &Model) -> Result<Release, String> {
     if let Some(r) = releases.lock().expect("the release's lock").clone() {
         return Ok(r);
     }
-    let r = load_release()?;
+    let r = load_release(model)?;
     *releases.lock().expect("the release's lock") = Some(r.clone());
     Ok(r)
 }
 
-/// The release to install from: the core's card and the extensions a person can choose, downloaded from GitHub and
-/// checked, or read from a local folder in development.
+/// The release to install on the attached player: the core's card and the extensions a person can choose,
+/// downloaded from GitHub and checked, or read from a local folder in development.
 #[tauri::command]
-pub async fn read_release(releases: State<'_, Releases>) -> Result<ReleaseView, String> {
+pub async fn read_release(releases: State<'_, Releases>, watchers: State<'_, Watchers>) -> Result<ReleaseView, String> {
+    let model = attached_model(&watchers.0, None).ok_or(NOT_CONNECTED)?;
     let shared = Arc::clone(&releases.0);
     tauri::async_runtime::spawn_blocking(move || {
-        let r = load_release();
+        let r = load_release(&model);
         *shared.lock().expect("the release's lock") = r.as_ref().ok().cloned();
         r.map(ReleaseView::from)
     })
@@ -472,9 +491,9 @@ pub async fn core_is_current(
     releases: State<'_, Releases>,
 ) -> Result<bool, String> {
     let Ok((report, _)) = attached(&watchers.0, &player_id) else { return Ok(false) };
-    let model = Model::ipod_4g_mono();
+    let model = entry_of(&report)?;
     let stock = stock::load(Path::new(&stock_path), &model)?;
-    let release = current_release(&releases.0)?;
+    let release = current_release(&releases.0, &model)?;
     let req = install::Request {
         player: &player_id,
         stock: &stock,
@@ -511,7 +530,7 @@ fn attached(shared: &Mutex<Subscribers>, id: &str) -> Result<(Report, UsbDisk), 
     let s = shared.lock().expect("the watchers' lock");
     match (s.current.clone().filter(|r| r.player.id == id), s.disk.clone()) {
         (Some(report), Some(disk)) => Ok((report, disk)),
-        _ => Err("Your iPod isn't connected any more. Nothing was written to it.".into()),
+        _ => Err(NOT_CONNECTED.into()),
     }
 }
 
@@ -521,10 +540,10 @@ fn install_now(
     shared: &Mutex<Subscribers>,
     releases: &Mutex<Option<Release>>,
 ) -> Result<Option<install::Art>, String> {
-    let model = Model::ipod_4g_mono();
     let (report, disk) = attached(shared, &request.player_id)?;
+    let model = entry_of(&report)?;
     let stock = stock::load(Path::new(&request.stock_path), &model)?;
-    let release = current_release(releases)?;
+    let release = current_release(releases, &model)?;
     let req = install::Request {
         player: &request.player_id,
         stock: &stock,
@@ -638,15 +657,16 @@ impl From<&recover::Saved> for BackupView {
     }
 }
 
-/// The saved copies of this player's software on this computer, newest first.
+/// The saved copies of the attached player's software on this computer, newest first, judged against its model.
 #[tauri::command]
-pub async fn find_backups(player_id: String) -> Vec<BackupView> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let saved = recover::saved(&intent::state_dir(), &player_id, &Model::ipod_4g_mono());
+pub async fn find_backups(player_id: String, watchers: State<'_, Watchers>) -> Result<Vec<BackupView>, String> {
+    let Some(model) = attached_model(&watchers.0, Some(&player_id)) else { return Ok(vec![]) };
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        let saved = recover::saved(&intent::state_dir(), &player_id, &model);
         saved.iter().map(BackupView::from).collect()
     })
     .await
-    .unwrap_or_default()
+    .unwrap_or_default())
 }
 
 /// The seam's `RestoreRequest`.
@@ -680,9 +700,9 @@ fn restore_now(
     on_progress: &Channel<Progress>,
     shared: &Mutex<Subscribers>,
 ) -> Result<Option<String>, String> {
-    let model = Model::ipod_4g_mono();
     let player = request.player_id.as_str();
     let (report, disk) = attached(shared, player)?;
+    let model = entry_of(&report)?;
     let steps: Vec<String> = match request.backup {
         Some(_) => recover::steps(request.remove_rainbos).to_vec(),
         None => recover::STEPS.to_vec(),

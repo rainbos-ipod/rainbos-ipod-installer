@@ -55,7 +55,8 @@ export type Stock =
 
 export type State = {
   phase: Phase;
-  model: SupportedModel | null;
+  /** Every model the installer has an entry for. */
+  models: SupportedModel[];
   player: Player | null;
   refusal: Refusal | null;
   stock: Stock;
@@ -116,9 +117,12 @@ export type State = {
   musicDismissed: boolean;
 };
 
+/** The attached player's model entry, which the back end reports the player by, or null before it is known. */
+export const modelOf = (s: State) => s.models.find((m) => m.name === s.player?.model) ?? null;
+
 const initial: State = {
   phase: "waiting",
-  model: null,
+  models: [],
   player: null,
   refusal: null,
   stock: { kind: "missing" },
@@ -175,7 +179,7 @@ export function createInstaller(backend: Backend) {
 
   async function arrived(report: PlayerReport, gen: number, replaceRockbox = false) {
     const { player, refusal } = report;
-    const fresh = { ...initial, model: state.model };
+    const fresh = { ...initial, models: state.models };
     if (report.reading) return set({ ...fresh, phase: "reading", player });
     // A half-written firmware area can read as a refusal, so an unfinished install is looked for first. Only a
     // model we don't support, or a player that couldn't be read, is refused without asking.
@@ -226,7 +230,7 @@ export function createInstaller(backend: Backend) {
     if (report && report.player.id === dismissed) return;
     dismissed = null;
     generation++;
-    if (!report) return set({ ...initial, model: state.model });
+    if (!report) return set({ ...initial, models: state.models });
     void arrived(report, generation).catch(fail);
   }
 
@@ -278,7 +282,7 @@ export function createInstaller(backend: Backend) {
 
     /** Starts listening for players and dropped files. Returns the function that stops it. */
     start() {
-      backend.supportedModel().then((model) => set({ model }), () => {});
+      backend.supportedModels().then((models) => set({ models }), () => {});
       const unwatchPlayer = backend.watchPlayer(onReport);
       // A file dropped on the window counts only while the window asks for Apple's software.
       const unwatchDrops = backend.watchDrops((path) => {
@@ -303,7 +307,7 @@ export function createInstaller(backend: Backend) {
         .catch(fail);
     },
     getFromApple() {
-      const url = state.model?.downloads[0]?.url;
+      const url = modelOf(state)?.downloads[0]?.url;
       if (url) void backend.openLink(url).catch(fail);
     },
     next() {
@@ -425,12 +429,12 @@ export function createInstaller(backend: Backend) {
     tryAnother() {
       dismissed = current?.player.id ?? null;
       generation++;
-      set({ ...initial, model: state.model });
+      set({ ...initial, models: state.models });
     },
     /** From done or a failure: look at the attached player afresh. */
     startAgain() {
       generation++;
-      if (!current) return set({ ...initial, model: state.model });
+      if (!current) return set({ ...initial, models: state.models });
       void arrived(current, generation).catch(fail);
     },
   };

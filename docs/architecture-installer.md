@@ -35,7 +35,7 @@ a player, or an image built from one, which is why dumps and stock images live i
 **The seam, as built.** Added 2026-12-06 in
 ticket 0058. The screens call
 the back end only through the `Backend` interface in `src/backend/seam.ts`, one typed function per command:
-`supportedModel`, `watchPlayer`, `findStock`, `chooseStockFile`, `checkStock`, `openLink`, `readRelease`,
+`supportedModels` (`supportedModel` until 0182), `watchPlayer`, `findStock`, `chooseStockFile`, `checkStock`, `openLink`, `readRelease`,
 `readInstalled`, `checkMusic` and `repairMusic` (added in 0139), `coreIsCurrent` (added in 0064), `install`, `findUnfinished`, `findBackups` (added in 0152), `restoreBackup`, `backupFolder` (added in 0147), `checkUpdate` and `installUpdate` (added in 0171) and `watchDrops`. Each is a Tauri command of the same
 name in snake case in the `app` crate, and `watchPlayer`, `install` and `restoreBackup` stream over a Tauri channel.
 `watchDrops`, added in ticket 0060, is an exception: it
@@ -142,7 +142,11 @@ Four parts, and the boundary between them is the decision, not an implementation
 
 **The model entry** ships inside the app on the Mac and holds facts about the player: how to recognise this
 model from the device, which firmware format its firmware area uses, where that area sits, the growth limit, the
-screen, and a measured memory allowance. It holds no feature addresses. It holds no chip family.
+screen, and a measured memory allowance. It holds no feature addresses. It holds no chip family. Each entry is a
+TOML file in `src-tauri/crates/installer-core/models/`, and `model::all()` is the list of them compiled into the
+app (ticket 0182). Only the 4G mono has an entry so far. No code outside that list names an entry: the watcher,
+the app's commands, the command-line tool and the Windows helper all work from the list, as *Identifying the
+player* describes.
 
 **A feature** is written for exactly one model and carries its own addresses and its own code. Album Artists on
 the 4G mono is one feature. If another model gets the same behaviour, that is a second feature with its own
@@ -182,7 +186,7 @@ an open is refused, the installer starts a copy of itself through User Account C
 the copy opens them as administrator, duplicates the handles into the installer with `DuplicateHandle`, writes
 their values to a pipe it takes from the installer the same way, and exits. That is one prompt per open, as
 `authopen` is on the Mac, and declining it leaves nothing open. The copy serves only a process running the same
-program file, and opens only a disk whose USB identity is the supported model's or a volume on one, so another
+program file, and opens only a disk whose USB identity belongs to a listed model or a volume on one, so another
 program can't borrow its prompt to reach the system disk, and it writes no file by name. When the person approves
 with another account's password, the copy runs as that account and can't reach the installer's process, so it
 says to run the installer as administrator, which opens the disk directly. Before a write the music volume is opened the same way, locked with `FSCTL_LOCK_VOLUME` and
@@ -210,12 +214,12 @@ file. Nothing from Apple goes into a repository.
 
 **The app asks for as little as it can.** Added 2026-12-06 in
 ticket 0060. It looks in Downloads for a file named as one
-of the model entry's restore images, allowing for the " (1)" a browser adds, and offers the first that passes the
+of the attached player's model entry's restore images, allowing for the " (1)" a browser adds, and offers the first that passes the
 check with one button. Otherwise it offers to open Apple's link, a file dialog, and dropping the file on the window.
-A refusal names the file, says what it was, and names the restore images to look for. The app remembers only the
-accepted file's path, in `stock.json` in its configuration folder, and checks the file again on every run; a moved
+A refusal names the file, says what it was, and names the restore images to look for. The file is judged against the
+attached player's entry, which the watcher picked. The app remembers only the accepted file's path, in `stock.json` in its configuration folder, and checks the file again on every run; a moved
 or changed file is asked for again. A file over 64 MiB is refused without being read, and the app opens only the
-model entry's own links.
+model entries' own links.
 
 For the 4G mono the supported build is RetailOS 3.1.1, the last one Apple released, `BuildID 0x03118000`, and
 the 4G mono's own update releases reached capacities through different updater files while shipping identical
@@ -236,7 +240,7 @@ front, 160 by 128 screen and labelled white click wheel is the only look and the
 (ticket 0121).
 
 **A player we cannot make sense of gets named, not shrugged at.** The screen says what the player reported about
-itself and which model we support, and offers to save what the installer found. A layout we have not seen on the
+itself and lists every model with an entry, and offers to save what the installer found. A layout we have not seen on the
 one player we have measured is the only way the second model ever gets supported, and the person holding the
 player cannot help without being given something to hand over.
 
@@ -250,8 +254,9 @@ in and saying that deselecting something is the remedy. Offering to show remaini
 better experience and cannot be honest until somebody measures what a feature costs, which is firmware work.
 
 **The empty start explains itself.** With nothing attached the app says which players it supports, which
-firmware build, and where the patches come from. Someone deciding whether to trust this reads it before plugging
-anything in, and one supported model and one build are answers worth giving early.
+firmware build, and where the patches come from. `supportedModels` gives the name, build and Apple's links of
+every model with an entry. Someone deciding whether to trust this reads it before plugging
+anything in, and the supported models and their builds are answers worth giving early.
 
 **A player with a backup on this Mac can be restored.** Added 2026-12-01. A recognised player, or one whose
 interrupted write the intent record remembers, is offered its saved backup, with its own confirmation and its own
@@ -270,9 +275,17 @@ nothing useful, and no decision here keys on it.
 **How the app does it**, built in
 ticket 0059. The app looks at the I/O Registry
 once a second for an iPod in disk mode, Apple's vendor id with a product id in the iPods' `0x12xx` range and a
-disk under it, so no one types a disk name. A player whose USB identity is not the model entry's is refused there,
-without opening its disk. For the supported model the app opens the whole disk read-only through `authopen`, which
-is the one password prompt, and reads the partition table and the firmware area. The partition table must hold the
+disk under it, so no one types a disk name. The watcher then looks the player up in the list of model entries
+(ticket 0182): first the entries whose USB identity it has, in `recognise::by_usb`. A player whose USB identity no
+entry has is refused there, without opening its disk, and named by `recognise::ipod_model` from its product id.
+Otherwise the app opens the whole disk read-only through `authopen`, which is the one password prompt, and reads
+the partition table, then the firmware area where each of those entries places it, until one matches. `recognise::by_firmware`
+then picks the first of them whose directory version and `aupd` hash the area holds, which tells apart entries
+that share a USB identity; when none does, the player is refused with the first entry's refusal and keeps that
+entry, so a saved copy can still go back. The player is reported by its entry's name, and the app's commands
+look the entry up from the report by that name (`watch::Report::entry`). The command-line tool picks the same
+way: by USB identity for `--disk`, every entry for `--file`, then by the firmware directory of the area, backup
+or image it works on. The partition table must hold the
 firmware area in the entry's MBR entry, and the FAT32 music volume is found wherever the table starts it, as long
 as it lies after the firmware area, rather than assumed at the stock offset. The firmware area is then judged
 against two hashes in the model entry, `stock_osos_sha256` and `stock_aupd_sha256`, so recognising a player needs

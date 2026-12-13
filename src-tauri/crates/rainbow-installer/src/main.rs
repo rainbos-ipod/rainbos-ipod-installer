@@ -2,7 +2,7 @@
 //! in disk mode or a file that holds a firmware area, and write the album art file to a player's volume.
 
 use injector::{BlockDevice, FileDevice, WriteReport};
-use installer_core::model::Model;
+use installer_core::model::{self, Model};
 use installer_core::patch::Patch;
 use installer_core::{backup, build, checks, intent, ops, platform, recognise, stock};
 use std::fs::OpenOptions;
@@ -108,6 +108,35 @@ impl Drop for Target {
     }
 }
 
+/// The entries a target may be: those its USB identity belongs to for a disk, which refuses a disk no entry has,
+/// and every entry for a file.
+fn entries(a: &Args, models: &[Model]) -> Result<Vec<Model>, String> {
+    let Some(disk) = &a.disk else { return Ok(models.to_vec()) };
+    let Some(id) = platform::identity(disk)? else {
+        return Err(format!("{disk} is not a USB disk; attach the player in disk mode"));
+    };
+    println!("{disk}: USB {:04x}:{:04x} \"{}\"", id.vendor, id.product, id.name);
+    let found: Vec<Model> = recognise::by_usb(&id, models).into_iter().cloned().collect();
+    if found.is_empty() {
+        let names: Vec<&str> = models.iter().map(|m| m.name.as_str()).collect();
+        return Err(format!(
+            "{disk} is USB {:04x}:{:04x}, an {}; this installer supports only the {}",
+            id.vendor,
+            id.product,
+            recognise::ipod_model(id.product),
+            names.join(", the ")
+        ));
+    }
+    Ok(found)
+}
+
+/// Among `entries`, the one whose build `area` holds, as the app picks a player's entry; or else the first, whose
+/// checks then refuse the area as before.
+fn pick<'a>(entries: &'a [Model], area: &[u8]) -> &'a Model {
+    let entries: Vec<&Model> = entries.iter().collect();
+    recognise::by_firmware(&entries, |_| Ok(area.to_vec())).map_or(entries[0], |(m, _)| m)
+}
+
 fn open_target(a: &Args, model: &Model, write: bool) -> Result<Target, String> {
     match (&a.disk, &a.file) {
         (Some(d), None) => open_disk(d, model, write),
@@ -120,23 +149,8 @@ fn open_target(a: &Args, model: &Model, write: bool) -> Result<Target, String> {
     }
 }
 
+/// Opens a disk `entries` has already checked the USB identity of.
 fn open_disk(disk: &str, model: &Model, write: bool) -> Result<Target, String> {
-    match platform::identity(disk)? {
-        None => return Err(format!("{disk} is not a USB disk; attach the player in disk mode")),
-        Some(id) => {
-            println!("{disk}: USB {:04x}:{:04x} \"{}\"", id.vendor, id.product, id.name);
-            match &model.usb {
-                Some(u) if (u.vendor, u.product) != (id.vendor, id.product) => {
-                    return Err(format!(
-                        "{disk} is USB {:04x}:{:04x}, not the {} ({:04x}:{:04x}); this installer supports only that model",
-                        id.vendor, id.product, model.name, u.vendor, u.product
-                    ));
-                }
-                Some(_) => {}
-                None => println!("  (the {}'s USB identity is not recorded yet, so the directory decides)", model.name),
-            }
-        }
-    }
     #[cfg(target_os = "macos")]
     println!("asking macOS for {} access to /dev/r{disk}", if write { "write" } else { "read" });
     #[cfg(windows)]
@@ -157,9 +171,11 @@ fn report(what: &str, r: &WriteReport) {
     }
 }
 
-fn identify(a: &Args, model: &Model) -> Result<(), String> {
-    let mut t = open_target(a, model, false)?;
+fn identify(a: &Args, models: &[Model]) -> Result<(), String> {
+    let entries = entries(a, models)?;
+    let mut t = open_target(a, &entries[0], false)?;
     let area = injector::read_area(t.dev() as &mut dyn BlockDevice).map_err(|e| e.to_string())?;
+    let model = pick(&entries, &area);
     let dir = firmware_format::parse(&area).map_err(|e| format!("{}: {e}", t.name))?;
     for e in &dir.entries {
         println!(
@@ -194,9 +210,10 @@ fn identify(a: &Args, model: &Model) -> Result<(), String> {
     Ok(())
 }
 
-fn run_build(a: &Args, model: &Model) -> Result<(), String> {
-    let stock = stock::load(need(&a.stock, "--stock")?, model)?;
+fn run_build(a: &Args, models: &[Model]) -> Result<(), String> {
     let (base, _) = backup::load(need(&a.base, "--base")?)?;
+    let model = pick(models, &base);
+    let stock = stock::load(need(&a.stock, "--stock")?, model)?;
     let player = checks::player(&base, &stock, model)?;
     let mut patches = Vec::new();
     for p in &a.patches {
@@ -223,10 +240,12 @@ fn run_build(a: &Args, model: &Model) -> Result<(), String> {
     Ok(())
 }
 
-fn run_write(a: &Args, model: &Model) -> Result<(), String> {
+fn run_write(a: &Args, models: &[Model]) -> Result<(), String> {
     let image_path = need(&a.image, "--image")?;
     let image = std::fs::read(image_path).map_err(|e| format!("{}: {e}", image_path.display()))?;
     let backup = need(&a.backup, "--backup")?;
+    let entries = entries(a, models)?;
+    let model = pick(&entries, &image);
     let mut t = open_target(a, model, true)?;
     let name = t.name.clone();
     println!("writing {} to {name}. From the first byte until the reread, the player will not boot", image_path.display());
@@ -235,18 +254,18 @@ fn run_write(a: &Args, model: &Model) -> Result<(), String> {
     Ok(())
 }
 
-fn run_restore(a: &Args, model: &Model) -> Result<(), String> {
+fn run_restore(a: &Args, models: &[Model]) -> Result<(), String> {
     let backup = need(&a.backup, "--backup")?;
-    let mut t = open_target(a, model, true)?;
+    let mut t = open_target(a, &entries(a, models)?[0], true)?;
     let name = t.name.clone();
     let r = ops::restore(&intent::state_dir(), t.dev(), backup, &name)?;
     report("restored", &r);
     Ok(())
 }
 
-fn run_backup(a: &Args, model: &Model) -> Result<(), String> {
+fn run_backup(a: &Args, models: &[Model]) -> Result<(), String> {
     let out: &Path = need(&a.out, "--out")?;
-    let mut t = open_target(a, model, false)?;
+    let mut t = open_target(a, &entries(a, models)?[0], false)?;
     let name = t.name.clone();
     let sector0 = t.sector0.clone();
     let r = ops::take_backup(&intent::state_dir(), t.dev(), out, &name, sector0.as_deref())?;
@@ -288,13 +307,13 @@ fn run_covers(a: &Args) -> Result<(), String> {
 
 fn main() -> ExitCode {
     platform::serve_elevated();
-    let model = Model::ipod_4g_mono();
+    let models = model::all();
     let result = parse_args().and_then(|a| match a.command.as_str() {
-        "identify" => identify(&a, &model),
-        "backup" => run_backup(&a, &model),
-        "build" => run_build(&a, &model),
-        "write" => run_write(&a, &model),
-        "restore" => run_restore(&a, &model),
+        "identify" => identify(&a, &models),
+        "backup" => run_backup(&a, &models),
+        "build" => run_build(&a, &models),
+        "write" => run_write(&a, &models),
+        "restore" => run_restore(&a, &models),
         "covers" => run_covers(&a),
         other => Err(format!("unknown command {other}\n\n{USAGE}")),
     });

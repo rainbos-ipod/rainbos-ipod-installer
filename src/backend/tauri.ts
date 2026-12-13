@@ -8,7 +8,7 @@ import type { Backend, Command, PlayerReport, Progress } from "./seam";
 
 /** The commands the Rust side implements so far. Each later ticket adds its own when it makes one real. */
 export const BUILT: readonly Command[] = [
-  "supportedModel",
+  "supportedModels",
   "watchPlayer",
   "findStock",
   "chooseStockFile",
@@ -33,7 +33,7 @@ export const BUILT: readonly Command[] = [
 let found: Update | null = null;
 
 export const tauriBackend: Backend = {
-  supportedModel: () => invoke("supported_model"),
+  supportedModels: () => invoke("supported_models"),
   watchPlayer(onChange) {
     const channel = new Channel<PlayerReport | null>();
     channel.onmessage = onChange;

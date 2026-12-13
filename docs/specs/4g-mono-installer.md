@@ -38,7 +38,9 @@ board name and build, is read when it is there and is supporting evidence only, 
 rebuilt drive may not have it. No chip-family taxonomy sits in front of that: the 4G mono's single build carries
 drivers for two PortalPlayer chips, so chip family predicts nothing useful here.
 
-The **model entry** ships inside the application and covers exactly one supported build. It carries what is
+The **model entry** ships inside the application and covers exactly one supported build. The application holds
+a list of them, one TOML file each, and picks the attached player's entry by its USB identity and then by its
+firmware directory (ticket 0182); the 4G mono's is the only one so far. It carries what is
 needed to recognise the player, which firmware format its firmware area uses, where that area is, how far an
 image may grow, and the numbers a feature author needs. It carries no feature addresses and no chip family. Rule
 from ticket 0012.
@@ -86,8 +88,8 @@ development. Rule from ticket 0018.
 With nothing attached, the application explains itself: which players it supports, which firmware build, and
 where the patches come from.
 
-On attach, one of: a player we do not recognise, which is named as what it reported and paired with the model we
-do support, plus an offer to save what was found; no firmware partition where the entry expects one, same
+On attach, one of: a player we do not recognise, which is named as what it reported and paired with every model
+we have an entry for, plus an offer to save what was found; no firmware partition where the entry expects one, same
 treatment; a player on an earlier build, refused with the advice to update it with Apple's tools first; a
 Rockbox boot loader present, which is consent rather than refusal, saying that installing removes it and how to
 put it back; or recognised. A recognised player with a backup already on this Mac also offers to restore that

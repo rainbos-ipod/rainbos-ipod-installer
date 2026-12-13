@@ -1,7 +1,8 @@
 //! Watching for a player: what the seam's `watchPlayer` reports as players arrive and leave. The watcher asks
-//! the computer which iPods are attached, describes a new one from what the system reports, and for the supported model reads
-//! its partition table and firmware area once, read-only, to judge it. Reading asks the person for permission, so
-//! it happens once per arrival and never for a player that is not the supported model.
+//! the computer which iPods are attached, describes a new one from what the system reports, and picks its model
+//! entry: by its USB identity, then, reading its partition table and firmware area once, read-only, by the build
+//! the area holds. Reading asks the person for permission, so it happens once per arrival and never for a player
+//! whose USB identity no entry has.
 
 use crate::devices;
 use crate::model::Model;
@@ -42,6 +43,17 @@ pub struct Report {
     pub reading: bool,
 }
 
+impl Report {
+    /// The entry the watcher picked for this player from `models`, or none for a model with no entry. A player
+    /// refused for its build or layout keeps the entry its USB identity picked, so its backup can go back.
+    pub fn entry<'a>(&self, models: &'a [Model]) -> Option<&'a Model> {
+        if self.refusal == Some(Refusal::UnsupportedModel) {
+            return None;
+        }
+        models.iter().find(|m| m.name == self.player.model)
+    }
+}
+
 /// An iPod in disk mode, as the USB bus shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsbDisk {
@@ -71,15 +83,15 @@ pub trait Computer {
 
 pub struct Watcher<C: Computer> {
     computer: C,
-    model: Model,
+    models: Vec<Model>,
     state_dir: PathBuf,
     seen: Option<(UsbDisk, Report)>,
 }
 
 impl<C: Computer> Watcher<C> {
-    /// `state_dir` keeps the device ids given to players.
-    pub fn new(computer: C, model: Model, state_dir: PathBuf) -> Self {
-        Watcher { computer, model, state_dir, seen: None }
+    /// `models` are the entries a player may be; `state_dir` keeps the device ids given to players.
+    pub fn new(computer: C, models: Vec<Model>, state_dir: PathBuf) -> Self {
+        Watcher { computer, models, state_dir, seen: None }
     }
 
     /// The disk of the player attached now, which an install opens.
@@ -116,23 +128,23 @@ impl<C: Computer> Watcher<C> {
         let facts = self.computer.describe(d);
         let fingerprint = d.serial.clone().unwrap_or_else(|| format!("{}:{}", d.bsd, facts.size));
         let id = devices::id_for(&self.state_dir, &fingerprint).unwrap_or_else(|_| format!("ipod-{}", d.bsd));
-        let supported = recognise::supported(&d.usb, &self.model);
+        let candidates = recognise::by_usb(&d.usb, &self.models);
         let mut player = Player {
             id,
             name: facts.name.clone().unwrap_or_else(|| "iPod".into()),
-            model: if supported { self.model.name.clone() } else { ipod_model(d.usb.product).into() },
+            model: candidates.first().map_or_else(|| ipod_model(d.usb.product).into(), |m| m.name.clone()),
             capacity: capacity(facts.size),
             software: facts.software.clone().unwrap_or_else(|| "unknown".into()),
             rainbos: None,
             rockbox: false,
             osos_sha256: None,
         };
-        if !supported {
+        if candidates.is_empty() {
             return Report { player, refusal: Some(Refusal::UnsupportedModel), reading: false };
         }
         self.seen = Some((d.clone(), Report { player: player.clone(), refusal: None, reading: true }));
         emit(self.current());
-        let judged = self.read(d, facts.size);
+        let judged = self.read(d, facts.size, &candidates);
         // The volume may have mounted while the system asked for permission, so it can name the player now.
         let later = self.computer.describe(d);
         if let Some(name) = later.name.or(facts.name) {
@@ -143,12 +155,13 @@ impl<C: Computer> Watcher<C> {
         }
         let version = later.rainbos.or(facts.rainbos);
         match judged {
-            Ok(f) => {
+            Ok((model, f)) => {
+                player.model = model.name.clone();
                 player.rockbox = f.rockbox;
                 player.rainbos = (!f.stock_osos && !f.rockbox).then(|| version.unwrap_or_else(|| "unknown".into()));
                 player.osos_sha256 = Some(f.osos_sha256);
                 if player.software == "unknown" {
-                    player.software = self.model.build.rsplit(' ').next().unwrap_or_default().into();
+                    player.software = model.build.rsplit(' ').next().unwrap_or_default().into();
                 }
                 Report { player, refusal: None, reading: false }
             }
@@ -156,19 +169,27 @@ impl<C: Computer> Watcher<C> {
         }
     }
 
-    fn read(&self, d: &UsbDisk, size: u64) -> Result<recognise::Firmware, Refusal> {
+    /// Opens the disk once and picks among `candidates` the entry whose build its firmware area holds.
+    fn read<'a>(
+        &self,
+        d: &UsbDisk,
+        size: u64,
+        candidates: &[&'a Model],
+    ) -> Result<(&'a Model, recognise::Firmware), Refusal> {
         let unreadable = |e: String| Refusal::Unreadable { detail: e };
         let mut disk = self.computer.open(d, size).map_err(unreadable)?;
         let mut sector0 = vec![0u8; SECTOR];
         disk.read_at(0, &mut sector0).map_err(|e| unreadable(e.to_string()))?;
-        let layout = disk_layout(&sector0, &self.model)?;
-        let base = layout.firmware.start_lba as u64 * SECTOR as u64;
-        let len = layout.firmware.sectors as u64 * SECTOR as u64;
-        if base + len > disk.len() {
-            return Err(Refusal::UnexpectedLayout { detail: "its firmware area runs past the end of the disk".into() });
-        }
-        let area = injector::read_area(&mut Window { dev: disk.as_mut(), base, len }).map_err(|e| unreadable(e.to_string()))?;
-        recognise::firmware(&area, &self.model)
+        recognise::by_firmware(candidates, |model| {
+            let layout = disk_layout(&sector0, model)?;
+            let base = layout.firmware.start_lba as u64 * SECTOR as u64;
+            let len = layout.firmware.sectors as u64 * SECTOR as u64;
+            if base + len > disk.len() {
+                let detail = "its firmware area runs past the end of the disk".into();
+                return Err(Refusal::UnexpectedLayout { detail });
+            }
+            injector::read_area(&mut Window { dev: disk.as_mut(), base, len }).map_err(|e| unreadable(e.to_string()))
+        })
     }
 }
 
@@ -291,7 +312,23 @@ mod tests {
         UsbDisk { bsd: "disk4".into(), usb: Identity { vendor: 0x05ac, product, name: "iPod".into() }, serial: Some("000A2700".into()) }
     }
 
+    /// A made-up second model, never shipped: its own USB identity, and a directory version the synthetic stock
+    /// area doesn't carry.
+    fn made_up() -> Model {
+        Model {
+            name: "Made-up iPod".into(),
+            build: "Made-up OS 9.9".into(),
+            directory_version: 0x6001,
+            usb: Some(crate::model::Usb { vendor: 0x05ac, product: 0x12ff }),
+            ..model()
+        }
+    }
+
     fn setup(name: &str, area: Vec<u8>) -> (FakeComputer, Watcher<FakeComputer>) {
+        setup_with(name, area, vec![model()])
+    }
+
+    fn setup_with(name: &str, area: Vec<u8>, models: Vec<Model>) -> (FakeComputer, Watcher<FakeComputer>) {
         let mac = FakeComputer::default();
         *mac.bytes.borrow_mut() = disk(&area);
         *mac.described.borrow_mut() =
@@ -302,7 +339,7 @@ mod tests {
             rainbos: None,
         };
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../target/test-watch-{name}"));
-        (mac.clone(), Watcher::new(mac, model(), dir))
+        (mac.clone(), Watcher::new(mac, models, dir))
     }
 
     fn poll(w: &mut Watcher<FakeComputer>) -> Vec<Option<Report>> {
@@ -335,6 +372,56 @@ mod tests {
         assert!(mac.log.borrow().iter().all(|op| matches!(op, Op::Read(..))));
     }
 
+    /// The synthetic stock area with its directory version set to `version`.
+    fn stock_at(version: u32) -> Vec<u8> {
+        let mut a = synthetic::stock();
+        a[0x4200 + 32..0x4200 + 36].copy_from_slice(&version.to_le_bytes());
+        a
+    }
+
+    #[test]
+    fn picks_a_second_models_entry_by_its_usb_identity_and_firmware_directory() {
+        let models = vec![model(), made_up()];
+        let (mac, mut w) = setup_with("made-up", stock_at(0x6001), models.clone());
+        *mac.described.borrow_mut() = Described { size: 20_003_880_960, ..Described::default() };
+        mac.attached.borrow_mut().push(ipod(0x12ff));
+        let reports = poll(&mut w);
+        assert_eq!(reports[0].as_ref().unwrap().player.model, "Made-up iPod");
+        let r = last(&reports);
+        assert_eq!((r.refusal.clone(), r.player.model.as_str()), (None, "Made-up iPod"));
+        // With no SysInfo, the version is the made-up entry's build's.
+        assert_eq!(r.player.software, "9.9");
+        assert_eq!(r.entry(&models).map(|m| m.name.as_str()), Some("Made-up iPod"));
+    }
+
+    #[test]
+    fn refuses_a_second_models_player_whose_firmware_directory_is_not_its_build() {
+        let models = vec![model(), made_up()];
+        // The 4G mono's directory version, on a player whose USB identity is the made-up model's.
+        let (mac, mut w) = setup_with("made-up-other-build", synthetic::stock(), models.clone());
+        mac.attached.borrow_mut().push(ipod(0x12ff));
+        let r = last(&poll(&mut w));
+        assert_eq!((r.refusal.clone(), r.player.model.as_str()), (Some(Refusal::EarlierBuild), "Made-up iPod"));
+        // Refused for its build, it keeps its entry, so a saved copy can go back.
+        assert_eq!(r.entry(&models).map(|m| m.name.as_str()), Some("Made-up iPod"));
+        assert_eq!(*mac.opens.borrow(), 1);
+    }
+
+    #[test]
+    fn still_picks_the_4g_mono_beside_a_second_model() {
+        let models = vec![model(), made_up()];
+        let (mac, mut w) = setup_with("mono-beside", synthetic::stock(), models.clone());
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        let r = last(&poll(&mut w));
+        assert_eq!((r.refusal.clone(), r.player.model.as_str()), (None, "iPod 4th generation (mono)"));
+        assert_eq!(r.entry(&models).map(|m| m.name.as_str()), Some("iPod 4th generation (mono)"));
+
+        // The made-up model's build on a 4G mono is not the 4G mono's.
+        let (mac, mut w) = setup_with("mono-other-build", stock_at(0x6001), models.clone());
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        assert_eq!(last(&poll(&mut w)).refusal, Some(Refusal::EarlierBuild));
+    }
+
     #[test]
     fn keeps_the_players_id_across_visits() {
         let (mac, mut w) = setup("id", synthetic::stock());
@@ -354,8 +441,9 @@ mod tests {
         let reports = poll(&mut w);
         assert_eq!(reports.len(), 1);
         let r = last(&reports);
-        assert_eq!((r.refusal, r.player.model.as_str()), (Some(Refusal::UnsupportedModel), "iPod photo"));
+        assert_eq!((r.refusal.clone(), r.player.model.as_str()), (Some(Refusal::UnsupportedModel), "iPod photo"));
         assert_eq!(*mac.opens.borrow(), 0);
+        assert!(r.entry(&[model()]).is_none());
     }
 
     #[test]

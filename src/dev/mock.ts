@@ -223,7 +223,7 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
   }, arriveMs);
 
   return {
-    supportedModel: async () => MODEL,
+    supportedModels: async () => [MODEL],
     watchPlayer(onChange) {
       listeners.add(onChange);
       onChange(now());

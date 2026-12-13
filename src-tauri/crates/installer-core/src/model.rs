@@ -1,4 +1,5 @@
-//! Model entries: facts about a player, compiled into the application. No feature addresses live here.
+//! Model entries: facts about a player, one TOML file each under `models/`, compiled into the application. No
+//! feature addresses live here. `recognise` picks the attached player's entry from the list.
 
 use firmware_format::Layout;
 use serde::Deserialize;
@@ -38,12 +39,35 @@ pub struct Model {
     pub usb: Option<Usb>,
 }
 
+/// Every model entry, in the order a lookup tries them.
+const ENTRIES: [&str; 1] = [include_str!("../models/ipod-4g-mono.toml")];
+
+/// Every model entry the installer has.
+pub fn all() -> Vec<Model> {
+    ENTRIES.iter().map(|e| toml::from_str(e).expect("every compiled-in model entry parses")).collect()
+}
+
 impl Model {
+    /// The 4G mono's entry, which tests build their fixtures from. The installer itself picks entries from `all`.
     pub fn ipod_4g_mono() -> Model {
-        toml::from_str(include_str!("../models/ipod-4g-mono.toml")).expect("the compiled-in model entry parses")
+        all().into_iter().find(|m| m.name == "iPod 4th generation (mono)").expect("the 4G mono has an entry")
     }
 
     pub fn layout(&self) -> Layout {
         Layout { moved_aupd_offset: self.moved_aupd_offset, max_osos_len: self.max_osos_len }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_entry_has_its_own_name() {
+        let names: Vec<String> = all().into_iter().map(|m| m.name).collect();
+        let mut unique = names.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), names.len(), "{names:?}");
     }
 }
