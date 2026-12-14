@@ -198,6 +198,11 @@ impl Computer for Linux {
         let file = open_device(&disk.bsd, false)?;
         Ok(Box::new(FileDevice::new(file, 0, size)))
     }
+
+    fn mounted_read_write(&self, disk: &UsbDisk) -> bool {
+        let m = mounts();
+        volumes(&disk.bsd).iter().any(|v| mount_entry(&m, v).is_some_and(|e| !e.read_only))
+    }
 }
 
 /// Opens the firmware area of the whole disk `name`, such as `sdb`, and returns it with the start of the disk, its

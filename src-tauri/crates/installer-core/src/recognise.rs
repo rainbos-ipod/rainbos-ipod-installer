@@ -277,12 +277,15 @@ pub fn installable_on(l: &DiskLayout, system: System) -> Result<(), Refusal> {
 /// `header`, and `read`, which reads bytes at an offset from the start of the volume. Only Linux asks: it writes a
 /// volume it mounts read-write, and one that is journaled with an empty journal, which the installer mounts with
 /// `force` (see `hfs_volume`). Any other volume Linux would mount read-only, and the refusal says why and what to do.
+/// A volume `mounted_read_write` already needs no judging, and its header can't be trusted for it: `hfsplus` clears
+/// the cleanly-unmounted bit on the disk for as long as it has the volume mounted read-write.
 pub fn volume_on(
     header: &[u8],
     read: &mut dyn FnMut(u64, &mut [u8]) -> std::io::Result<()>,
     system: System,
+    mounted_read_write: bool,
 ) -> Result<(), Refusal> {
-    if system != System::Linux {
+    if system != System::Linux || mounted_read_write {
         return Ok(());
     }
     hfs_volume::linux_mount(header, read)
@@ -617,15 +620,16 @@ mod tests {
     #[test]
     fn only_linux_judges_whether_it_can_write_the_music_volume() {
         use crate::hfs_volume::tests::volume;
-        let judged = |v: &[u8], system| {
+        let judged_as = |v: &[u8], system, mounted_read_write| {
             let mut reads = 0;
             let r = volume_on(&v[1024..1536], &mut |at, buf| {
                 reads += 1;
                 buf.copy_from_slice(&v[at as usize..at as usize + buf.len()]);
                 Ok(())
-            }, system);
+            }, system, mounted_read_write);
             (r, reads)
         };
+        let judged = |v: &[u8], system| judged_as(v, system, false);
         let (clean, journaled, dirty) = (0x100, 0x100 | 0x2000, (4096, 8192));
         assert_eq!(judged(&volume(clean, 0, 0, 0, false), System::Linux), (Ok(()), 0));
         assert_eq!(judged(&volume(journaled, 1, 4096, 4096, false), System::Linux), (Ok(()), 2));
@@ -636,6 +640,15 @@ mod tests {
         for system in [System::MacOs, System::Windows] {
             assert_eq!(judged(&volume(journaled, 1, dirty.0, dirty.1, false), system), (Ok(()), 0));
         }
+
+        // Mounted read-write, Linux writes it already, and its header says it wasn't unmounted cleanly because
+        // hfsplus has it mounted, so nothing is read or judged. Unmounted or read-only, the same header is refused.
+        let in_use = volume(0, 0, 0, 0, false);
+        assert_eq!(judged_as(&in_use, System::Linux, true), (Ok(()), 0));
+        assert!(judged(&in_use, System::Linux).0.is_err_and(|r| format!("{r:?}").contains("wasn't ejected cleanly")));
+        let forced = volume(journaled & !clean, 1, dirty.0, dirty.1, false);
+        assert_eq!(judged_as(&forced, System::Linux, true), (Ok(()), 0));
+        assert!(judged(&forced, System::Linux).0.is_err());
     }
 
     #[test]

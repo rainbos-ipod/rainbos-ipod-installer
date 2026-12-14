@@ -80,6 +80,10 @@ pub trait Computer {
     fn describe(&self, disk: &UsbDisk) -> Described;
     /// Opens the whole disk read-only. On a Mac this asks the person for permission.
     fn open(&self, disk: &UsbDisk, size: u64) -> Result<Box<dyn BlockDevice>, String>;
+    /// Whether one of the disk's volumes is mounted read-write now. Only Linux asks, and only Linux answers.
+    fn mounted_read_write(&self, _disk: &UsbDisk) -> bool {
+        false
+    }
 }
 
 pub struct Watcher<C: Computer> {
@@ -175,7 +179,9 @@ impl<C: Computer> Watcher<C> {
     /// Opens the disk once and picks among `candidates` the entry whose build its firmware area holds. The
     /// partition table, an MBR or an Apple partition map, places the area; a Mac-formatted player is read and then,
     /// on a system that can't install on one, refused as `recognise::installable` refuses it. On Linux its music
-    /// volume's header, and a journaled volume's journal, must show that Linux can write it (`recognise::volume_on`).
+    /// volume's header, and a journaled volume's journal, must show that Linux can write it (`recognise::volume_on`),
+    /// unless Linux has it mounted read-write already. That is asked after the header is read: a header read before a
+    /// read-write mount is the volume's true state, and one read after it is judged by the mount.
     fn read<'a>(
         &self,
         d: &UsbDisk,
@@ -200,7 +206,8 @@ impl<C: Computer> Watcher<C> {
                 let volume = layout.data.start_lba as u64 * SECTOR as u64;
                 disk.read_at(volume + recognise::VOLUME_HEADER, &mut header).map_err(|e| unreadable(e.to_string()))?;
                 recognise::music_volume(&header)?;
-                recognise::volume_on(&header, &mut |at, buf| disk.read_at(volume + at, buf), system)?;
+                let read_write = system == recognise::System::Linux && self.computer.mounted_read_write(d);
+                recognise::volume_on(&header, &mut |at, buf| disk.read_at(volume + at, buf), system, read_write)?;
             }
             injector::read_area(&mut Window { dev: disk.as_mut(), base, len }).map_err(|e| unreadable(e.to_string()))
         });
@@ -283,6 +290,8 @@ mod tests {
         later: Rc<RefCell<Option<Described>>>,
         describes: Rc<RefCell<usize>>,
         declined: Rc<RefCell<bool>>,
+        /// A volume of the disk is mounted read-write.
+        read_write: Rc<RefCell<bool>>,
         opens: Rc<RefCell<usize>>,
         log: Rc<RefCell<Vec<Op>>>,
     }
@@ -323,6 +332,9 @@ mod tests {
                 return Err("permission declined".into());
             }
             Ok(Box::new(Logged(MemDevice::new(self.bytes.borrow().clone()), self.log.clone())))
+        }
+        fn mounted_read_write(&self, _: &UsbDisk) -> bool {
+            *self.read_write.borrow()
         }
     }
 
@@ -624,6 +636,15 @@ mod tests {
         assert!(refused(unclean, "wasn't ejected cleanly"));
         // macOS replays its own journal, so it writes either.
         assert_eq!(judged(System::MacOs, volume(JOURNALED, 1, 4096, 8192, false)), None);
+
+        // Mounted read-write, as Linux mounts a clean volume or as a forced install leaves a journaled one, its
+        // header lacks the cleanly-unmounted bit, and it is accepted without reading the journal.
+        let (mac, mut w) = setup("mac-journal-mounted", synthetic::stock());
+        w.system = System::Linux;
+        *mac.read_write.borrow_mut() = true;
+        *mac.bytes.borrow_mut() = mac_disk_holding(&synthetic::stock(), &volume(JOURNALED & !CLEAN, 1, 4096, 8192, false));
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        assert_eq!(last(&poll(&mut w)).refusal, None);
     }
 
     #[test]

@@ -327,7 +327,10 @@ safe exactly when the journal is empty, and the installer forces only then, with
 install, and the player's own software writes its journaled volume in place in the same way every time it runs
 (the research above). `hfs_volume::linux_mount` judges the volume from its header and, for a journaled one, the
 journal info block and the journal header's `start` and `end`, in either byte order: as it is, with `force`, or
-refused. The watcher runs it on Linux (`recognise::volume_on`) after the HFSX check and refuses, with the reason and
+refused. The watcher runs it on Linux (`recognise::volume_on`) after the HFSX check, unless one of the disk's volumes is
+mounted read-write when the header has been read: Linux writes that volume already, and `hfsplus` clears the
+cleanly-unmounted bit on the disk for as long as it has it mounted read-write, so the header would wrongly say it
+wasn't ejected cleanly. Otherwise it refuses, with the reason and
 what to do, a volume that wasn't ejected cleanly ("eject it from a Mac, or check it with fsck.hfsplus"), one marked
 locked, one whose journal holds changes ("eject it from a Mac and plug it in again"), one whose journal is on
 another disk, and one whose journal it can't read or doesn't recognise. `LinuxDisk::volume` reads the mount's
