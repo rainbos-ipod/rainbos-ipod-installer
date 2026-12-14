@@ -159,7 +159,7 @@ planning and rehearsing a complete write against a captured image.
 
 Backups go to `~/Library/Application Support/` under the application's name, keyed by a device identifier
 generated on first contact rather than the serial number, and they are kept. A backup that does not read back as
-written stops the write with no override; that rule is borrowed from the shipped 5.5G patcher, which treats an
+written stops the write with no override; that rule is borrowed from a shipped iPod firmware patcher, which treats an
 untrustworthy backup as worse than none.
 
 **v1 writes its own backup back.** A player whose write was interrupted, or that boots badly after a write, is
@@ -228,7 +228,7 @@ Handed on, not glossed over.
 - **The memory allowance and screen geometry for the model entry.** Both measurable on hardware we have.
 - **Whether the firmware area sits at the same place on other 4G mono capacities, and whether it is ever
   anywhere other than the first partition entry.** Development has been on one player.
-- **The second model.** The mini 2G's seam cost is parked in
+- **The second model.** The seam cost of a second model is parked in
   ticket 0019 and its read-only
   probe in ticket 0028.
   The seam is designed for a second model and untested by one, and acceptance line 6 comes before any second

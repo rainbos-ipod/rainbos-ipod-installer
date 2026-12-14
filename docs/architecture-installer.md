@@ -146,17 +146,12 @@ model from the device, which firmware format its firmware area uses, where that 
 screen, and a measured memory allowance. It holds no feature addresses. It holds no chip family. Each entry is a
 TOML file in `src-tauri/crates/installer-core/models/`, and `model::all()` is the list of them compiled into the
 app (ticket 0182). An entry also lists `map_block_sizes`, the block sizes of an Apple partition map its firmware
-reads: 512 on the 4G mono, since 3.1.1 mounts nothing from a map of 2048-byte blocks (ticket 0195), and 512 on the
-mini 2G, whose 1.4.1 does the same in rainbow-emu (ticket 0189). The Videos list their disk's own block size, 512 on
-the 5G and 2048 on the 5.5G (ticket 0190). The 4G mono, the mini 2G (`ipod-mini-2g.toml`, ticket 0184), the 4G
-Color (`ipod-4g-color.toml`, ticket 0186) the 3G (`ipod-3g.toml`, ticket 0187) and the two Videos
-(`ipod-video-5g.toml` and `ipod-video-5-5g.toml`, ticket 0185) have entries. No code outside that list names an entry: the watcher, the app's commands, the command-line tool and the Windows
-helper all work from the list, as *Identifying the player* describes.
+reads: 512 on the 4G mono, since 3.1.1 mounts nothing from a map of 2048-byte blocks (ticket 0195). The 4G mono's
+entry is `ipod-4g-mono.toml`. No code outside that list names an entry: the watcher, the app's commands, the
+command-line tool and the Windows helper all work from the list, as *Identifying the player* describes.
 
-An entry whose firmware repository has no release yet sets `unreleased = true`, as the mini 2G's does until
-`rainbos-mini` publishes one, the 4G Color's until `rainbos-color` does, the 3G's
-until `rainbos-3g` does, and the Videos' until `rainbos-video` does. `model::offered()` is the list less
-those entries, and the app's commands, its watcher and the command-line tool use it, so a released app neither recognises nor lists such a model: its player
+An entry whose firmware repository has no release yet sets `unreleased = true`; today only the 4G mono's entry is
+offered. `model::offered()` is the list less those entries, and the app's commands, its watcher and the command-line tool use it, so a released app neither recognises nor lists such a model: its player
 gets the same "can't run RainbOS yet" refusal as any other iPod. Setting `RAINBOS_UNRELEASED_MODELS` to anything
 puts them back, for a developer trying a model with a local release (`RAINBOS_RELEASE`) or a test build. The Windows
 helper's USB check and the tests use `model::all()`. Offering the model is then one line: delete `unreleased`.
@@ -174,8 +169,8 @@ format, a `!ATA` directory at partition offset `0x4200` with 512-byte blocks and
 shared by the PortalPlayer-era disk-mode models, which is how Rockbox's `ipodpatcher` serves all of them. Added
 2026-12-01: the earlier three-part split left this code with no owner, because it is not data, it is not
 byte-moving, and it is not a feature. The header's format version at `0x10a` places each image's data: version 3, the 4G mono's, 512
-bytes after the image's directory offset behind a leading block, and version 2, the 3G's, at the offset itself, the
-rule ipodpatcher's `fwoffset` follows (ticket 0187). The model entry doesn't repeat it.
+bytes after the image's directory offset behind a leading block, and version 2 at the offset itself, the rule
+ipodpatcher's `fwoffset` follows. The model entry doesn't repeat it.
 
 **The injector** moves bytes: read, verify, write, reread. It knows neither models nor features.
 
@@ -232,8 +227,8 @@ ticket 0060. It looks in Downloads for a file named as one
 of the attached player's model entry's restore images, allowing for the " (1)" a browser adds, and offers the first that passes the
 check with one button. Otherwise it offers to open Apple's link, a file dialog, and dropping the file on the window.
 A refusal names the file, says what it was, and names the restore images to look for. The file is judged against the
-attached player's entry, which the watcher picked. The app remembers only the accepted file's path, one for each model, in `stock.json` for the 4G mono, as before
-there were other models, and `stock-<model id>.json` for each other model, in its configuration folder, and checks the file again on every run; a moved
+attached player's entry, which the watcher picked. The app remembers only the accepted file's path, one for each model, in `stock.json` for the 4G mono
+and `stock-<model id>.json` for any other model entry, in its configuration folder, and checks the file again on every run; a moved
 or changed file is asked for again. A file over 64 MiB is refused without being read, and the app opens only the
 model entries' own links.
 
@@ -253,9 +248,7 @@ one-page checklist and a conversation; the prototype is on branch `prototype/ins
 ticket 0058 describes it.
 The iPod is drawn in its model's look, from `src/ui/looks.ts` by the model entry's name: the 4G mono's white
 front, 160 by 128 screen and labelled white click wheel is the default for any model without its own look
-(ticket 0121). The 4G Color's look has a white front, a 220 by 176 colour screen drawn white with black text and
-a blue highlight, and a white click wheel with grey labels (ticket 0186).
-The 3G's look has a plain touch wheel and its four backlit buttons in a row above it (ticket 0187).
+(ticket 0121).
 
 **A player we cannot make sense of gets named, not shrugged at.** The screen says what the player reported about
 itself and lists every model with an entry, and offers to save what the installer found. A layout we have not seen on the
@@ -333,13 +326,7 @@ its reason and gives the same advice (`recognise::on_a_mac`), since the format w
 macOS and Linux such a refusal says only what is wrong, as for any player. Windows waits for a userspace HFS+
 writer (ticket 0199). The research is `rainbos-4g`'s `docs/research/hfs-formatted-players.md`.
 
-None of this names a model: an entry that lists a block size in `map_block_sizes` gets it. The mini 2G does (ticket
-0189), so a Mac-formatted mini installs on macOS and Linux and Windows refuses it in the same words as a 4G mono. Its
-`Apple_MDFW` partition is 32 MiB on a MacPod as Pixo Plus reads one (unchecked), against 41,094,144 bytes on a
-WinPod; `aupd` moved to `0x34F600` ends 4.3 MiB in, so the core's layout fits either. `tests/mini_2g.rs` builds a
-Mac-formatted mini from Apple's restore image and installs, updates and restores on it through the HFS+ writer and,
-on a Mac, through `diskutil` on an attached image; those tests need `RAINBOW_MINI_2G_STOCK` (see the file's
-comment).
+None of this names a model: an entry that lists a block size in `map_block_sizes` gets it.
 
 **The music volume on Linux** (ticket 0198). The kernel's `hfsplus` driver mounts a volume read-write only when its
 header has the cleanly-unmounted bit and lacks the software-lock and journaled bits; `force` overrides the lock and
@@ -651,47 +638,15 @@ release folder; `RAINBOS_RELEASE=github` downloads in a development build, which
 the model's firmware repository beside this one when it is there. Versions of extensions are compared with what is on the player as
 before (ticket 0122). Old downloads are never deleted yet.
 
-Decided for more models in ticket 0181, and built in 0225, 0227 and 0183:
-- Each model's firmware has its own repository, with its own versions and tags: `rainbos-mini`, `rainbos-color`,
-  `rainbos-video` and `rainbos-3g`. `rainbos-4g` is unchanged, and the model entry names its repository in
-  `firmware_repository`. Apps from before 0183 read only `rainbos-4g`, and refuse its releases on any other player
-  by USB identity before they ask, so a new model's repository never reaches them.
+Decided in ticket 0181, and built in 0225, 0227 and 0183:
+- Each model's firmware has its own repository, with its own versions and tags. The 4G mono's is `rainbos-4g`,
+  and the model entry names its repository in `firmware_repository`. Apps from before 0183 read only `rainbos-4g`,
+  and refuse its releases on any other player by USB identity before they ask, so another model's repository never
+  reaches them.
 - The app offers an extension only when that model's release provides the API it needs, by the `models` list and
   each model's file in `files` described above.
 - One extension tag builds one container per listed model. The 4G mono's keeps the name `<id>.rbx` and its link, so
   older apps still find it. Other models' containers are `<id>-<model>.rbx`, and the catalog lists each model's file.
-
-## The Video's layout
-
-Ticket 0185, from [the Video's builds and firmware layout](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/video-firmware-layout.md).
-The Video has two entries, `ipod-video-5g` (Apple's families 13 and 20) and `ipod-video-5-5g` (family 25). They
-share the USB identity `05ac:1209` and directory version `0xb012`, so the firmware area decides between them, as
-for any entries sharing a USB identity: each entry reads the area where its own layout places it, and only one
-finds its `aupd`.
-
-- **Sector size.** An entry's `sector_size`, 512 unless it says, is the device's block size: the MBR counts in it,
-  each image's data starts one such sector after its directory offset, the directory's held-back write is the
-  device sector holding it, and every write covers whole device sectors. The 5.5G's is 2048. `recognise` turns
-  the MBR's entries into 512-byte sectors, so `DiskLayout` and every system's `open_firmware` stay in 512-byte
-  units. On macOS and Linux, opening the firmware area refuses a disk whose system-reported block size is not the
-  entry's; Windows does not ask yet.
-- **Images.** A Video's directory holds `osos`, `rsrc`, `aupd`, and on a player that has slept, `hibe`, its
-  hibernation image. The format accepts `rsrc` only between `osos` and `aupd` and `hibe` only after `aupd`.
-- **What moves.** The image that follows `osos` moves when `osos` grows into it: `aupd` on the 4G mono, `rsrc` on
-  the Video. The Video's entries name its new place `moved_offset`, `0x4d44800`, past a 64 MiB hibernation image.
-  The move keeps `rsrc`'s whole entry from Apple's binary apart from its offset, `id` and `load_addr`, and leaves
-  `aupd`, `hibe` and their entries as the player has them. It is refused, before anything is written, when `rsrc`
-  would land on any image the directory holds, or `osos` would reach one.
-- **Mac-formatted** (ticket 0190). A Video restored on a Mac has an Apple partition map in its disk's own blocks:
-  `map_block_sizes` is `[512]` on the 5G and `[2048]` on the 5.5G, whose map counts each partition's start and
-  length in 2048-byte blocks, as iPod5.5Firm read one on a Mac-formatted 5.5G. `Apple_MDFW` holds the same firmware
-  as MBR entry 0, and its offsets count from the partition's start, so the layout above applies unchanged. A 5.5G's
-  map is refused by the 5G's entry for its block size, and the 5.5G's entry picks it. As for the 4G mono, macOS and
-  Linux install on it and Windows refuses it with the same words. Its `Apple_MDFW` must reach `0x5244a00` (5G) or
-  `0x5245800` (5.5G) for the moved `rsrc`; a smaller one is refused before anything is written. How big a
-  Mac-restored Video's `Apple_MDFW` is needs a player.
-- **Not yet offered.** Both entries are `unreleased` until rainbos-video publishes a release. Removing the line
-  from both TOML files offers the Video.
 
 ## What stops a write, with no override
 
@@ -769,8 +724,7 @@ and reread as recovery, then sweeps the `.tmp` files or removes the folder.
 
 **Backups and the intent record name the model** (ticket 0183). A firmware backup's sidecar records `model`, the id
 of the model entry whose firmware area it is, and the intent record records the model the write was for. A sidecar
-or intent record from before has none and is the 4G mono's, the one model there was; apps from before ignore the
-field. `recover::saved` lists a copy of another model's software with "It is a copy of the iPod 4th generation
+or intent record from before has none and is the 4G mono's; apps from before ignore the field. `recover::saved` lists a copy of another model's software with "It is a copy of the iPod 4th generation
 (mono)'s software, not this Made-up iPod's, so it can't be written back.", and `recover::run`, `recover::put_back`,
 `ops::restore` and `ops::write_image` refuse one before opening the player, naming both models. The command line's
 `restore` picks the backup's own model among the target's entries. A music database's backup records no model. A
@@ -779,8 +733,7 @@ device id names one player, so the check matters only when a backup or intent re
 **The partition table is kept for a rescue** (ticket 0196). A backup's sidecar records `sector0`, the first 512
 bytes of the disk, and on a Mac-formatted player also `partition_map`, the Apple partition map from sector 0
 through its last entry: four blocks on a map with the map, `Apple_MDFW` and `Apple_HFS`, 2,048 bytes on a map of
-512-byte blocks and 8,192 on a 5.5G Video's map of 2048-byte blocks. Both are
-hex. A backup taken before 0196 has no `partition_map` and loads as before; one whose `partition_map` isn't a map
+512-byte blocks. Both are hex. A backup taken before 0196 has no `partition_map` and loads as before; one whose `partition_map` isn't a map
 is refused. No install or restore writes the table, since every write goes through the firmware area's partition.
 When a player's table is lost, so that the disk shows no partitions, a person can write it back by hand, then put
 back a saved copy as above. On a Mac, with the player in disk mode as `diskN`:
@@ -790,9 +743,6 @@ jq -r '.partition_map // .sector0' <backup>.bin.json | xxd -r -p > table.bin
 diskutil unmountDisk diskN
 sudo dd if=table.bin of=/dev/rdiskN bs=512
 ```
-
-On a 5.5G Video, whose disk has 2048-byte blocks, write `bs=2048` instead: its raw disk refuses a write of part of a
-block.
 
 For a Mac-formatted player this writes the driver descriptor and the map's entries; blocks after the last entry
 are not part of the map, since each entry gives the count. `Record::partition_table` gives the same bytes.
@@ -848,7 +798,7 @@ the injector.
   single player, and family routing to different updater files was a packaging decision, so equal layout is
   likely and unverified.
 - Whether a firmware partition is ever found somewhere other than MBR entry 0 or, on a Mac-formatted player, the
-  `Apple_MDFW` partition. A Mac-formatted 4G mono's, mini 2G's or Video's map, its block size and its `Apple_MDFW` size need
+  `Apple_MDFW` partition. A Mac-formatted 4G mono's map, its block size and its `Apple_MDFW` size need
   a player restored on a Mac.
 - Whether other 4G mono players share the development player's USB identity, `05ac:1203` in disk mode, recorded on
   2026-12-03 in ticket 0032.
