@@ -268,7 +268,8 @@ export function createInstaller(backend: Backend) {
   function write() {
     const { player, stock, chosen } = state;
     if (!player || stock.kind !== "ok") return;
-    set({ phase: "installing", warning: false, progress: null });
+    // Writing finishes a change to the music volume that didn't finish, so what reading it found no longer holds.
+    set({ phase: "installing", warning: false, progress: null, volumeProblem: null });
     const update = chosen.filter((id) => ["update", "replace"].includes(changeOf(state, id) ?? ""));
     const request = { playerId: player.id, stockPath: stock.file.path, extensions: chosen, update, removeRockbox: player.rockbox };
     const gen = generation;
@@ -429,7 +430,7 @@ export function createInstaller(backend: Backend) {
       else if (phase === "restore" && state.restoreChoice)
         request = { playerId: player.id, backup: state.restoreChoice, removeRainbos: state.removeRainbos };
       else return;
-      set({ restoring: true, progress: null });
+      set({ restoring: true, progress: null, volumeProblem: null });
       void run((p) => backend.restoreBackup(request, p), { restored: true });
     },
     /** From the Rockbox question: go on, replacing the loader when RainbOS is installed. */

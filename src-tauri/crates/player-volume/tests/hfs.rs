@@ -113,11 +113,17 @@ fn a_volume_opened_to_read_writes_nothing_and_leaves_an_unfinished_change_to_an_
     assert_eq!((cable.writes(), redo_files(&redo)), (0, 1));
     assert!(cable.image() == before);
 
-    let (v, opened) = Hfs::open(Box::new(CutDevice::new(before, None, 1).0), "write", &redo).unwrap();
+    let (dev, written) = CutDevice::new(before.clone(), None, 1);
+    let (v, opened) = Hfs::open(Box::new(dev), "write", &redo).unwrap();
     assert_eq!(opened.redone, Redone::Finished);
+    assert_eq!(v.check().unwrap(), Vec::<String>::new());
     drop(v);
-    let (dev, cable) = CutDevice::new(cable.image(), None, 1);
+    let finished = written.image();
+    assert!(finished != before, "finishing the change wrote nothing");
+    assert_eq!(redo_files(&redo), 0);
+    let (dev, cable) = CutDevice::new(finished, None, 1);
     let v = Hfs::open_to_read(Box::new(dev), "read", &redo).unwrap();
+    assert_eq!(v.check().unwrap(), Vec::<String>::new());
     testing::steps_done(&v).unwrap();
     assert_eq!(v.write("RainbOS/x.txt", b"x").unwrap_err().kind(), io::ErrorKind::PermissionDenied);
     assert_eq!(cable.writes(), 0);
