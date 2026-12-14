@@ -568,6 +568,15 @@ folder; `RAINBOS_RELEASE=github` downloads in a development build, which otherwi
 `../rainbos-4g/build/release` when it is there. Versions of extensions are compared with what is on the player as
 before (ticket 0122). Old downloads are never deleted yet.
 
+Decided for more models in ticket 0181 and not built yet (0183, 0224 to 0227):
+- Each model's firmware has its own repository, with its own versions and tags: `rainbos-mini`, `rainbos-color`,
+  `rainbos-video` and `rainbos-3g`. `rainbos-4g` is unchanged, and the model entry names its repository.
+- Each `extension.json` lists the models it is for in `models`. The app offers an extension only for a model the
+  list names and only when that model's release provides the API it needs. All existing extensions list
+  `ipod-4g-mono`, and the app requires the field. The firmware never reads it.
+- One extension tag builds one container per listed model. The 4G mono's keeps the name `<id>.rbx` and its link, so
+  older apps still find it. Other models' containers are `<id>-<model>.rbx`, and the catalog lists each model's file.
+
 ## What stops a write, with no override
 
 - The attached player does not identify as a model we have an entry for.
