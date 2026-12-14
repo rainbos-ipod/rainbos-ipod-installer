@@ -3,6 +3,7 @@
 //! with pictures embedded the way iTunes embeds them.
 
 use image::{GrayImage, ImageFormat, Luma, Rgb, RgbImage};
+use player_volume::Volume;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
@@ -558,4 +559,32 @@ fn a_thumbnail_that_cannot_be_read_falls_back_to_the_embedded_cover_and_is_repor
     let summary = album_art::write(&root, &mut |_, _| {}).unwrap();
     assert_eq!(summary.problems.len(), 1, "{:?}", summary.problems);
     assert_eq!(read_covers(&root).pictures, vec![vec![0xff; 576]]);
+}
+
+#[test]
+fn makes_the_same_covers_bin_on_an_hfs_plus_volume_the_installer_opens_itself() {
+    let tracks = [
+        Track { album: "Owls", artist: "Birds", file: "A.mp3", bytes: AUDIO.to_vec() },
+        Track { album: "Night", artist: "Birds", file: "B.mp3", bytes: mp3_with(&[(3, solid(64, 255))]) },
+        Track { album: "Owls", artist: "Moths", file: "C.m4a", bytes: m4a_with(&png(&GrayImage::from_pixel(64, 64, Luma([0])))) },
+        Track { album: "Bare", artist: "Moths", file: "D.mp3", bytes: AUDIO.to_vec() },
+    ];
+    let root = library("hfs", &tracks);
+    artworkdb(&root, &[(100, 1, thumbnail(|x, _| if x < 160 { 0 } else { 0xffff }))]);
+    std::fs::create_dir_all(root.join("RainbOS/art")).unwrap();
+    std::fs::write(root.join("RainbOS/art/covers.new"), b"RBA1 older").unwrap();
+
+    let redo = root.with_extension("redo");
+    std::fs::create_dir_all(&redo).unwrap();
+    let dev = player_volume::testing::CutDevice::new(player_volume::testing::blank(16 << 20), None, 1).0;
+    let (hfs, _) = player_volume::hfs::Hfs::open(Box::new(dev), "hfs", &redo).unwrap();
+    player_volume::testing::copy_in(&root, &hfs).unwrap();
+
+    let on_hfs = album_art::write(&hfs, &mut |_, _| {}).unwrap();
+    let in_folder = album_art::write(&root, &mut |_, _| {}).unwrap();
+    assert_eq!((on_hfs.entries, on_hfs.without_art, on_hfs.pictures), (3, 1, 3));
+    assert_eq!((on_hfs.entries, on_hfs.without_art, on_hfs.pictures), (in_folder.entries, in_folder.without_art, in_folder.pictures));
+    assert_eq!(hfs.read(album_art::COVERS_PATH).unwrap(), std::fs::read(root.join(album_art::COVERS_PATH)).unwrap());
+    assert_eq!(hfs.stat("RainbOS/art/covers.new").unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(hfs.check().unwrap(), Vec::<String>::new());
 }

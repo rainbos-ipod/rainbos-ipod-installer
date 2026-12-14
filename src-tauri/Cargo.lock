@@ -22,6 +22,7 @@ name = "album-art"
 version = "0.6.4"
 dependencies = [
  "image",
+ "player-volume",
 ]
 
 [[package]]
@@ -497,8 +498,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
+ "js-sys",
  "num-traits",
  "serde",
+ "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -818,6 +821,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "disk-core"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e6587a0c61e0930bc16c0f127b9591e8b304a71635cbbb1bc83d7e3430ca23f"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "serde",
+]
+
+[[package]]
 name = "dispatch2"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1111,6 +1125,30 @@ checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
 ]
+
+[[package]]
+name = "fs-mac"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bce76bb92ba9e00c4b304905a2cd8d32950dc84a4b5a41a6fc4de0b0e0c76b8d"
+dependencies = [
+ "anyhow",
+ "byteorder",
+ "chrono",
+ "disk-core",
+ "filetime",
+ "fs-mac-unicode",
+ "libc",
+ "log",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "fs-mac-unicode"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a08f1ee4e0b0aee39a77821ab66be34997f11debe039f47727b1cc539cb5c74a"
 
 [[package]]
 name = "futures-channel"
@@ -1836,6 +1874,7 @@ dependencies = [
  "album-art",
  "firmware-format",
  "injector",
+ "player-volume",
  "plist",
  "serde",
  "serde_json",
@@ -2802,6 +2841,16 @@ name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
+name = "player-volume"
+version = "0.6.4"
+dependencies = [
+ "disk-core",
+ "fs-mac",
+ "injector",
+ "sha2 0.10.9",
+]
 
 [[package]]
 name = "plist"

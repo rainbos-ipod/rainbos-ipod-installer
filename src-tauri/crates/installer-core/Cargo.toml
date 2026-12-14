@@ -9,6 +9,7 @@ license.workspace = true
 album-art = { path = "../album-art" }
 firmware-format = { path = "../firmware-format" }
 injector = { path = "../injector" }
+player-volume = { path = "../player-volume" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

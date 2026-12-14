@@ -13,6 +13,7 @@ use crate::stock::sha256_hex;
 use crate::{backup, build, checks, intent, ops, store, volume};
 use firmware_format::FormatError;
 use injector::BlockDevice;
+use player_volume::Volume;
 use std::path::{Path, PathBuf};
 
 /// The player's disk, as installing needs it. `platform::HostDisk` is a player in disk mode on this computer.
@@ -24,6 +25,11 @@ pub trait Disk {
     fn open_firmware(&mut self) -> Result<(Box<dyn BlockDevice>, Option<Vec<u8>>), String>;
     /// The data volume's folder, called once the firmware area is closed again.
     fn volume(&mut self) -> Result<PathBuf, String>;
+    /// The data volume to read and write, called once the firmware area is closed again: the folder `volume`
+    /// gives, unless the system can't mount it and the installer opens it itself, as Windows does an HFS+ volume.
+    fn open_volume(&mut self) -> Result<Box<dyn Volume + Send>, String> {
+        self.volume().map(|p| Box::new(p) as Box<dyn Volume + Send>)
+    }
 }
 
 pub struct Request<'a> {
@@ -146,10 +152,10 @@ pub fn run(
     }
     progress(0);
     if !writes_firmware(model, req) {
-        let volume = disk.volume().map_err(|e| format!("Your iPod's music volume isn't there: {e}. {NOTHING}"))?;
+        let volume = disk.open_volume().map_err(|e| format!("Your iPod's music volume isn't there: {e}. {NOTHING}"))?;
         progress(1);
         let osos_sha256 = req.osos_on_player.unwrap_or_default().to_string();
-        let art = add_features(&volume, req, &chosen, 1, on_progress)?;
+        let art = add_features(&*volume, req, &chosen, 1, on_progress)?;
         return Ok(Installed { backup: None, osos_sha256, version: req.release.version.clone(), rockbox: false, art });
     }
 
@@ -196,10 +202,10 @@ pub fn run(
         (path, checks::rockbox_loader(&image)?, osos.unwrap_or_default())
     };
 
-    let volume = disk.volume().map_err(|e| {
+    let volume = disk.open_volume().map_err(|e| {
         format!("RainbOS is on your iPod, but its music volume didn't appear: {e}. Install again to add the features.")
     })?;
-    let art = add_features(&volume, req, &chosen, 4, on_progress)?;
+    let art = add_features(&*volume, req, &chosen, 4, on_progress)?;
     Ok(Installed { backup: Some(backup_path), osos_sha256, version: req.release.version.clone(), rockbox, art })
 }
 
@@ -209,7 +215,7 @@ pub fn run(
 /// Album art that can't be made leaves an earlier `covers.bin` whole, since it is replaced only by a rename. Once
 /// the new one is in place, what a player's Update Album Art left behind is deleted, since it is older.
 fn add_features(
-    volume: &Path,
+    volume: &dyn Volume,
     req: &Request,
     chosen: &[(&str, &Path)],
     done: usize,
