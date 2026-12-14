@@ -146,8 +146,8 @@ model from the device, which firmware format its firmware area uses, where that 
 screen, and a measured memory allowance. It holds no feature addresses. It holds no chip family. Each entry is a
 TOML file in `src-tauri/crates/installer-core/models/`, and `model::all()` is the list of them compiled into the
 app (ticket 0182). An entry also lists `map_block_sizes`, the block sizes of an Apple partition map its firmware
-reads: 512 on the 4G mono, since 3.1.1 mounts nothing from a map of 2048-byte blocks (ticket 0195). A later model
-such as the 5.5G Video may list 2048. The 4G mono, the mini 2G (`ipod-mini-2g.toml`, ticket 0184), the 4G
+reads: 512 on the 4G mono, since 3.1.1 mounts nothing from a map of 2048-byte blocks (ticket 0195). The Videos
+list their disk's own block size, 512 on the 5G and 2048 on the 5.5G (ticket 0190). The 4G mono, the mini 2G (`ipod-mini-2g.toml`, ticket 0184), the 4G
 Color (`ipod-4g-color.toml`, ticket 0186) the 3G (`ipod-3g.toml`, ticket 0187) and the two Videos
 (`ipod-video-5g.toml` and `ipod-video-5-5g.toml`, ticket 0185) have entries. No code outside that list names an entry: the watcher, the app's commands, the command-line tool and the Windows
 helper all work from the list, as *Identifying the player* describes.
@@ -313,7 +313,8 @@ length in blocks, big-endian. `injector::disk::apple_map` reads it, and `recogni
 area from its one `Apple_MDFW` partition and the music volume from its one `Apple_HFS` partition, which must lie
 after the firmware area. It refuses, with the reason, a block size the entry's `map_block_sizes` doesn't list, a map
 with no `Apple_MDFW` or `Apple_HFS` partition or more than one, and a map holding any type but those two,
-`Apple_partition_map` and `Apple_Free`. The watcher then reads the volume's header, 1,024 bytes into it, and
+`Apple_partition_map` and `Apple_Free`. The watcher then reads the volume's header, 1,024 bytes into it, through
+whole blocks of the entry's sector size, since a raw disk of 2048-byte blocks refuses a read that starts mid-block, and
 refuses an HFSX volume, which tells names apart by case, and anything that isn't HFS+. Inside `Apple_MDFW` the
 firmware is the same as under an MBR, so recognition goes on as above. The watcher, the command line and each
 system's `open_firmware` use the same parser (`recognise::firmware_partition` for the opens). A refusal of the map or
@@ -672,6 +673,14 @@ finds its `aupd`.
   The move keeps `rsrc`'s whole entry from Apple's binary apart from its offset, `id` and `load_addr`, and leaves
   `aupd`, `hibe` and their entries as the player has them. It is refused, before anything is written, when `rsrc`
   would land on any image the directory holds, or `osos` would reach one.
+- **Mac-formatted** (ticket 0190). A Video restored on a Mac has an Apple partition map in its disk's own blocks:
+  `map_block_sizes` is `[512]` on the 5G and `[2048]` on the 5.5G, whose map counts each partition's start and
+  length in 2048-byte blocks, as iPod5.5Firm read one on a Mac-formatted 5.5G. `Apple_MDFW` holds the same firmware
+  as MBR entry 0, and its offsets count from the partition's start, so the layout above applies unchanged. A 5.5G's
+  map is refused by the 5G's entry for its block size, and the 5.5G's entry picks it. As for the 4G mono, macOS and
+  Linux install on it and Windows refuses it with the same words. Its `Apple_MDFW` must reach `0x5244a00` (5G) or
+  `0x5245800` (5.5G) for the moved `rsrc`; a smaller one is refused before anything is written. How big a
+  Mac-restored Video's `Apple_MDFW` is needs a player.
 - **Not yet offered.** Both entries are `unreleased` until rainbos-video publishes a release. Removing the line
   from both TOML files offers the Video.
 
@@ -760,7 +769,8 @@ device id names one player, so the check matters only when a backup or intent re
 
 **The partition table is kept for a rescue** (ticket 0196). A backup's sidecar records `sector0`, the first 512
 bytes of the disk, and on a Mac-formatted player also `partition_map`, the Apple partition map from sector 0
-through its last entry: four sectors on a map of 512-byte blocks with the map, `Apple_MDFW` and `Apple_HFS`. Both are
+through its last entry: four blocks on a map with the map, `Apple_MDFW` and `Apple_HFS`, 2,048 bytes on a map of
+512-byte blocks and 8,192 on a 5.5G Video's map of 2048-byte blocks. Both are
 hex. A backup taken before 0196 has no `partition_map` and loads as before; one whose `partition_map` isn't a map
 is refused. No install or restore writes the table, since every write goes through the firmware area's partition.
 When a player's table is lost, so that the disk shows no partitions, a person can write it back by hand, then put
@@ -769,8 +779,11 @@ back a saved copy as above. On a Mac, with the player in disk mode as `diskN`:
 ```sh
 jq -r '.partition_map // .sector0' <backup>.bin.json | xxd -r -p > table.bin
 diskutil unmountDisk diskN
-sudo dd if=table.bin of=/dev/rdiskN
+sudo dd if=table.bin of=/dev/rdiskN bs=512
 ```
+
+On a 5.5G Video, whose disk has 2048-byte blocks, write `bs=2048` instead: its raw disk refuses a write of part of a
+block.
 
 For a Mac-formatted player this writes the driver descriptor and the map's entries; blocks after the last entry
 are not part of the map, since each entry gives the count. `Record::partition_table` gives the same bytes.
@@ -826,8 +839,8 @@ the injector.
   single player, and family routing to different updater files was a packaging decision, so equal layout is
   likely and unverified.
 - Whether a firmware partition is ever found somewhere other than MBR entry 0 or, on a Mac-formatted player, the
-  `Apple_MDFW` partition. A Mac-formatted 4G mono's map, its block size and its `Apple_MDFW` size need a player
-  restored on a Mac.
+  `Apple_MDFW` partition. A Mac-formatted 4G mono's or Video's map, its block size and its `Apple_MDFW` size need
+  a player restored on a Mac.
 - Whether other 4G mono players share the development player's USB identity, `05ac:1203` in disk mode, recorded on
   2026-12-03 in ticket 0032.
 - Whether Finder's "needs to be restored" dialog is what blocks disk reads on a 4G in disk mode. One read failed
