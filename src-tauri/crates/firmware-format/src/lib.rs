@@ -1,12 +1,20 @@
 //! The firmware area format of the PortalPlayer-era disk-mode iPods: a `]ih[` header, a `!ATA` image directory
-//! one block after the header's directory field, and images whose data starts 512 bytes after their directory
-//! offset, behind a block the image owns.
+//! one block after the header's directory field, and images at their directory offsets. The header's format version
+//! at `0x10a` places each image's data: in version 3, as on the 4G mono, 512 bytes after its directory offset,
+//! behind a block the image owns; in version 2, as on the 3G, at the offset itself.
 
 use std::fmt;
 use std::ops::Range;
 
-/// Each image's data starts this far after its directory offset. The bytes before it belong to the image.
+/// In format version 3, each image's data starts this far after its directory offset. The bytes before it belong
+/// to the image.
 pub const IMAGE_BASE: usize = 0x200;
+
+/// How far after its directory offset an image's data starts in an area of this format version: 0 for version 2,
+/// whose images have no leading block, and `IMAGE_BASE` for any other, as ipodpatcher's `fwoffset` decides it.
+pub fn image_base(format_version: u16) -> usize {
+    if format_version == 2 { 0 } else { IMAGE_BASE }
+}
 /// The name a model entry uses for this format.
 pub const NAME: &str = "portalplayer-ata";
 const BLOCK: usize = 512;
@@ -55,6 +63,8 @@ pub struct Entry {
     pub checksum: u32,
     pub version: u32,
     pub load_addr: u32,
+    /// How far after `dev_offset` the data starts, from the area's format version. Not stored in the entry.
+    pub image_base: usize,
 }
 
 impl Entry {
@@ -64,16 +74,16 @@ impl Entry {
 
     /// Where the image's data sits in the area: what its length and byte sum describe.
     pub fn data(&self) -> Range<usize> {
-        let start = self.dev_offset as usize + IMAGE_BASE;
+        let start = self.dev_offset as usize + self.image_base;
         start..start + self.len as usize
     }
 
-    /// Everything the image owns: its leading block and its data.
+    /// Everything the image owns: its leading block, if the format has one, and its data.
     pub fn extent(&self) -> Range<usize> {
         self.dev_offset as usize..self.data().end
     }
 
-    fn read(b: &[u8]) -> Entry {
+    fn read(b: &[u8], image_base: usize) -> Entry {
         let w = |i: usize| u32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
         Entry {
             kind: w(1),
@@ -85,6 +95,7 @@ impl Entry {
             checksum: w(7),
             version: w(8),
             load_addr: w(9),
+            image_base,
         }
     }
 
@@ -131,6 +142,7 @@ pub fn parse(area: &[u8]) -> Result<Directory, FormatError> {
     if area.len() < 0x110 || &area[0x100..0x104] != b"]ih[" {
         return Err(FormatError::NoHeader);
     }
+    let base = image_base(u16::from_le_bytes(area[0x10a..0x10c].try_into().unwrap()));
     let offset = u32::from_le_bytes(area[0x104..0x108].try_into().unwrap()) as usize + BLOCK;
     if area.len() < offset + BLOCK {
         return Err(FormatError::Truncated);
@@ -138,7 +150,7 @@ pub fn parse(area: &[u8]) -> Result<Directory, FormatError> {
     let entries: Vec<Entry> = area[offset..offset + BLOCK]
         .chunks_exact(ENTRY_LEN)
         .take_while(|b| u32::from_le_bytes(b[..4].try_into().unwrap()) == ATA)
-        .map(Entry::read)
+        .map(|b| Entry::read(b, base))
         .collect();
     if entries.iter().any(|e| e.data().end > area.len()) {
         return Err(FormatError::Truncated);
@@ -184,6 +196,12 @@ pub fn assemble(base: &[u8], template: &[u8], osos: &[u8], layout: &Layout) -> R
     let old_dir = parse(base)?;
     let (old_osos, old_aupd) = osos_then_aupd(&old_dir)?;
     let (tmpl_osos, tmpl_aupd) = images(template)?;
+    if old_osos.image_base != tmpl_osos.image_base {
+        return Err(FormatError::UnexpectedLayout(format!(
+            "the base area's images start {:#x} after their offsets and the template's {:#x}",
+            old_osos.image_base, tmpl_osos.image_base
+        )));
+    }
     if old_osos.dev_offset != tmpl_osos.dev_offset {
         return Err(FormatError::UnexpectedLayout(format!(
             "osos is at {:#x} in the base area and {:#x} in the template",
@@ -215,6 +233,7 @@ pub fn assemble(base: &[u8], template: &[u8], osos: &[u8], layout: &Layout) -> R
     for old in [old_osos.extent(), old_aupd.extent()] {
         out[old].fill(0);
     }
+    // osos's leading block, which format 2 doesn't have.
     let block = tmpl_osos.dev_offset as usize..tmpl_osos.data().start;
     out[block.clone()].copy_from_slice(&template[block]);
     out[new_osos.data()].copy_from_slice(osos);
@@ -241,6 +260,58 @@ mod tests {
         assert_eq!((osos.dev_offset, osos.len, osos.version), (0x4400, 0x1000, 0x500b));
         assert_eq!(osos.data(), 0x4600..0x5600);
         assert_eq!(osos.extent(), 0x4400..0x5600);
+    }
+
+    #[test]
+    fn a_format_2_area_s_images_start_at_their_offsets() {
+        let a = synthetic::stock_v2();
+        let (osos, aupd) = images(&a).unwrap();
+        assert_eq!((osos.data(), osos.extent()), (0x4400..0x5400, 0x4400..0x5400));
+        assert_eq!((aupd.data(), aupd.extent()), (0x5800..0x6000, 0x5800..0x6000));
+        assert_eq!(osos.checksum, byte_sum(&a[0x4400..0x5400]));
+        // The same area read as format 3 places aupd 0x200 later.
+        let mut v3 = a.clone();
+        v3[0x10a] = 3;
+        assert_eq!(images(&v3).unwrap().1.data(), 0x5a00..0x6200);
+    }
+
+    #[test]
+    fn refuses_a_format_2_area_whose_aupd_would_run_past_its_end_only_as_format_3() {
+        // As the 3G's stock binary: aupd's data ends exactly at the end of the area.
+        let a = synthetic::stock_v2()[..0x6000].to_vec();
+        assert!(parse(&a).is_ok());
+        let mut v3 = a.clone();
+        v3[0x10a] = 3;
+        assert_eq!(parse(&v3), Err(FormatError::Truncated));
+    }
+
+    #[test]
+    fn assembles_a_format_2_area_with_no_leading_block() {
+        let stock = synthetic::stock_v2();
+        let layout = Layout { moved_aupd_offset: 0x6000, max_osos_len: 0x1c00 };
+
+        let longer: Vec<u8> = stock[0x4400..0x5400].iter().copied().chain([9; 0x100]).collect();
+        let built = assemble(&stock, &stock, &longer, &layout).unwrap();
+        let (osos, aupd) = images(&built).unwrap();
+        assert_eq!((osos.data(), osos.checksum), (0x4400..0x5500, byte_sum(&longer)));
+        assert_eq!(aupd.dev_offset, 0x5800, "aupd stays where it is while osos ends before it");
+        assert_eq!(built[..0x4200], stock[..0x4200]);
+        assert_eq!(built[0x4400..0x5500], longer[..]);
+        assert_eq!(built[0x5800..], stock[0x5800..]);
+
+        let moved = assemble(&stock, &stock, &vec![7; 0x1a00], &layout).unwrap();
+        let (_, aupd) = images(&moved).unwrap();
+        assert_eq!(aupd.data(), 0x6000..0x6800);
+        assert_eq!(moved[0x6000..0x6800], stock[0x5800..0x6000]);
+
+        // Restoring Apple's osos into the built area gives back the stock area byte for byte.
+        assert_eq!(assemble(&built, &stock, &stock[0x4400..0x5400], &layout).unwrap(), stock);
+    }
+
+    #[test]
+    fn refuses_to_assemble_across_format_versions() {
+        let err = assemble(&synthetic::stock_v2(), &synthetic::stock(), &[0; 0x100], &LAYOUT).unwrap_err();
+        assert!(matches!(err, FormatError::UnexpectedLayout(_)), "{err:?}");
     }
 
     #[test]

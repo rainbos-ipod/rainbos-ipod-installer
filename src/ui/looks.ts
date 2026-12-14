@@ -19,6 +19,11 @@ export type IpodLook = {
   };
   /** The click wheel and its centre button, the wheel's distance from the body's bottom, and its printed labels. */
   wheel: { size: number; centre: number; bottom: number; face: string; edge: string; labels: string; button: string };
+  /**
+   * A row of four buttons between the display and the wheel, from the body's top, each `size` across, lit in
+   * `light`; a model with them prints no labels on its wheel.
+   */
+  buttons?: { top: number; size: number; face: string; edge: string; light: string };
 };
 
 /**
@@ -54,10 +59,23 @@ export const FOURTH_GEN_COLOR: IpodLook = {
   wheel: { size: 132, centre: 46, bottom: 30, face: "#f7f7f8", edge: "#d4d4d8", labels: "#a1a1aa", button: "#ffffff" },
 };
 
+/**
+ * The iPod 3rd generation: a white front with the same 2-inch 160 by 128 display, a touch wheel with nothing
+ * printed on it around a centre button, and four round buttons in a row between them, back, MENU, play and pause,
+ * forward, with red-orange backlit labels.
+ */
+export const THIRD_GEN: IpodLook = {
+  body: { from: "#ffffff", to: "#f4f4f5", edge: "#d4d4d8" },
+  screen: { top: 22, width: 130, height: 104, frame: 4, lcd: "#c9d3c1", ink: "#18181b", fontSize: 9 },
+  wheel: { size: 118, centre: 40, bottom: 22, face: "#e4e4e7", edge: "#c4c5c9", labels: "#e4e4e7", button: "#ffffff" },
+  buttons: { top: 150, size: 26, face: "#f4f4f5", edge: "#c4c5c9", light: "#f05a28" },
+};
+
 const LOOKS: Record<string, IpodLook> = {
   "iPod 4th generation (mono)": FOURTH_GEN_MONO,
   "iPod mini 2nd generation": MINI_2G,
   "iPod photo and iPod with color display": FOURTH_GEN_COLOR,
+  "iPod 3rd generation": THIRD_GEN,
 };
 
 /** The look for a model, by the model entry's name, or the 4G mono's. */

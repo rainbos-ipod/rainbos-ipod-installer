@@ -147,12 +147,13 @@ screen, and a measured memory allowance. It holds no feature addresses. It holds
 TOML file in `src-tauri/crates/installer-core/models/`, and `model::all()` is the list of them compiled into the
 app (ticket 0182). An entry also lists `map_block_sizes`, the block sizes of an Apple partition map its firmware
 reads: 512 on the 4G mono, since 3.1.1 mounts nothing from a map of 2048-byte blocks (ticket 0195). A later model
-such as the 5.5G Video may list 2048. The 4G mono, the mini 2G (`ipod-mini-2g.toml`, ticket 0184) and the 4G
-Color (`ipod-4g-color.toml`, ticket 0186) have entries. No code outside that list names an entry: the watcher, the app's commands, the command-line tool and the Windows
+such as the 5.5G Video may list 2048. The 4G mono, the mini 2G (`ipod-mini-2g.toml`, ticket 0184), the 4G
+Color (`ipod-4g-color.toml`, ticket 0186) and the 3G (`ipod-3g.toml`, ticket 0187) have entries. No code outside that list names an entry: the watcher, the app's commands, the command-line tool and the Windows
 helper all work from the list, as *Identifying the player* describes.
 
 An entry whose firmware repository has no release yet sets `unreleased = true`, as the mini 2G's does until
-`rainbos-mini` publishes one and the 4G Color's until `rainbos-color` does. `model::offered()` is the list less
+`rainbos-mini` publishes one, the 4G Color's until `rainbos-color` does, and the 3G's
+until `rainbos-3g` does. `model::offered()` is the list less
 those entries, and the app's commands, its watcher and the command-line tool use it, so a released app neither recognises nor lists such a model: its player
 gets the same "can't run RainbOS yet" refusal as any other iPod. Setting `RAINBOS_UNRELEASED_MODELS` to anything
 puts them back, for a developer trying a model with a local release (`RAINBOS_RELEASE`) or a test build. The Windows
@@ -170,7 +171,9 @@ binary plus features into the intended image, and it knows nothing about feature
 format, a `!ATA` directory at partition offset `0x4200` with 512-byte blocks and a 32-bit byte sum per image, is
 shared by the PortalPlayer-era disk-mode models, which is how Rockbox's `ipodpatcher` serves all of them. Added
 2026-12-01: the earlier three-part split left this code with no owner, because it is not data, it is not
-byte-moving, and it is not a feature.
+byte-moving, and it is not a feature. The header's format version at `0x10a` places each image's data: version 3, the 4G mono's, 512
+bytes after the image's directory offset behind a leading block, and version 2, the 3G's, at the offset itself, the
+rule ipodpatcher's `fwoffset` follows (ticket 0187). The model entry doesn't repeat it.
 
 **The injector** moves bytes: read, verify, write, reread. It knows neither models nor features.
 
@@ -250,6 +253,7 @@ The iPod is drawn in its model's look, from `src/ui/looks.ts` by the model entry
 front, 160 by 128 screen and labelled white click wheel is the default for any model without its own look
 (ticket 0121). The 4G Color's look has a white front, a 220 by 176 colour screen drawn white with black text and
 a blue highlight, and a white click wheel with grey labels (ticket 0186).
+The 3G's look has a plain touch wheel and its four backlit buttons in a row above it (ticket 0187).
 
 **A player we cannot make sense of gets named, not shrugged at.** The screen says what the player reported about
 itself and lists every model with an entry, and offers to save what the installer found. A layout we have not seen on the

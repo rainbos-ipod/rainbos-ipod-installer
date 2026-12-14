@@ -1,0 +1,51 @@
+# The iPod 3rd generation (dock connector) on Apple's iPod Software 2.3. Facts measured from Apple's Firmware-2.2.3
+# with no player attached; see rainbos-4g's docs/research/3g-firmware-layout.md (ticket 0174). Values marked
+# "needs a player" are the image's or Rockbox's word until a 3G confirms them (0194).
+
+id = "ipod-3g"
+name = "iPod 3rd generation"
+# BuildID 0x02308000. The About screen's text needs a player.
+build = "RetailOS 2.3"
+
+# Not offered until rainbos-3g publishes a release; see model::offered.
+unreleased = true
+
+firmware_repository = "rainbos-3g"
+# Format version 2 of the layout (the header's 0x10a reads 2): each image's data starts at its directory offset,
+# with no leading block, which firmware-format reads from the header.
+format = "portalplayer-ata"
+
+# The `vers` of both images on 2.3.
+directory_version = 0x0210
+
+# SHA-256 of Apple's Firmware-2.2.3, the stock binary inside iPod_2.2.3.ipsw.
+stock_sha256 = "73817276159e53cbe3d988a76843c663706a621a19cccc6af4eb957d735f63c3"
+
+# osos's data, and aupd's extent, which in format 2 is its data alone.
+stock_osos_sha256 = "b44e91c02ecb604e57bf1d57edbb8ed9e4508db21fbebe2ff49b0f6abe465c97"
+stock_aupd_sha256 = "5af69012e4cd0e53d5a06485c2540d30d5fedf4c6f755fc655fc6f4708214a4b"
+
+# Needs a player: ipodpatcher expects the firmware in MBR entry 0, type 0.
+firmware_partition = 0
+
+# No Mac-formatted 3G is read in the first round, so no Apple partition map is accepted.
+map_block_sizes = []
+
+# The first sector after an osos of max_osos_len. aupd moved there would end at 0x473ff8, past the stock binary's
+# 0x45a400; whether the player's partition holds that, and who owns its bytes past 0x45a400, needs a player.
+moved_aupd_offset = 0x364400
+
+# Apple's statically addressed data begins at osos offset 0x360000. osos may grow 105,624 bytes; on the disk only
+# the 152 bytes before aupd are free before aupd must move.
+max_osos_len = 0x360000
+
+# Written in code in both images (osos+0xff53c, aupd+0x10013c). Needs a player to confirm on the bus.
+[usb]
+vendor = 0x05ac
+product = 0x1201
+
+# Apple still serves it: HTTP 200 on 2026-12-13.
+[[stock_downloads]]
+label = "iPod 3rd generation (dock connector)"
+url = "https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2687.20060912.IPwdC/iPod_2.2.3.ipsw"
+sha256 = "bec081f2bacd4099dcfc533048a6844c8fafb50197c60d9d7ef95075cf2c6e92"
