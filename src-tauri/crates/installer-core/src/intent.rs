@@ -13,6 +13,16 @@ pub struct Intent {
     pub target: String,
     pub backup: PathBuf,
     pub backup_sha256: String,
+    /// The id of the model entry the write was for. Records from before ticket 0183 have none and are the 4G mono's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+impl Intent {
+    /// The model the write was for: the recorded one, or the 4G mono's for a record from before models were recorded.
+    pub fn model(&self) -> &str {
+        self.model.as_deref().unwrap_or(crate::model::FIRST)
+    }
 }
 
 /// The installer's state directory: `RAINBOW_INSTALLER_STATE` when set, otherwise the system's usual folder for an

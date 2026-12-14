@@ -148,7 +148,7 @@ pub fn repair<V: Volume + ?Sized>(volume: &V, state_dir: &Path, player: &str) ->
         return Ok(Repaired { fixed, backup: None });
     }
     let path = store::new_database_backup(state_dir, player)?;
-    backup::save(&path, &original, &volume.show(DB_PATH), None)?;
+    backup::save(&path, &original, &volume.show(DB_PATH), None, None)?;
     volume::put(volume, DB_PATH, &db)?;
     Ok(Repaired { fixed, backup: Some(path) })
 }

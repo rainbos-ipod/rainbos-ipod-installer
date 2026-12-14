@@ -25,8 +25,15 @@ pub struct StockCheck {
     pub reason: Option<String>,
 }
 
-/// The file in which the accepted file's path is remembered.
-const MEMORY: &str = "stock.json";
+/// The file in which the accepted file's path is remembered for `model`: `stock.json` for the 4G mono, as before
+/// there were other models, and `stock-<model id>.json` for each other model.
+fn memory(model: &Model) -> String {
+    if model.id == installer_core::model::FIRST {
+        "stock.json".into()
+    } else {
+        format!("stock-{}.json", model.id)
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 struct Memory {
@@ -50,7 +57,7 @@ pub fn image_names(model: &Model) -> Vec<String> {
 pub fn check(path: &Path, model: &Model, memory_dir: &Path) -> StockCheck {
     match stock::check(path, model) {
         Ok(_) => {
-            remember(path, memory_dir);
+            remember(path, model, memory_dir);
             StockCheck { ok: true, file: Some(file(path, false)), reason: None }
         }
         Err(e) => StockCheck { ok: false, file: None, reason: Some(refusal(path, &e, model)) },
@@ -61,7 +68,7 @@ pub fn check(path: &Path, model: &Model, memory_dir: &Path) -> StockCheck {
 /// `downloads` that is. A restore image counts when its name is one of the model entry's, allowing for the
 /// " (1)" a browser adds to a second download.
 pub fn find(downloads: &Path, model: &Model, memory_dir: &Path) -> Option<StockFile> {
-    if let Some(path) = recall(memory_dir) {
+    if let Some(path) = recall(model, memory_dir) {
         if stock::check(&path, model).is_ok() {
             return Some(file(&path, true));
         }
@@ -90,15 +97,15 @@ pub fn is_apple_link(url: &str, model: &Model) -> bool {
     model.stock_downloads.iter().any(|d| d.url == url)
 }
 
-fn remember(path: &Path, memory_dir: &Path) {
+fn remember(path: &Path, model: &Model, memory_dir: &Path) {
     let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let json = serde_json::to_vec(&Memory { path }).expect("a path serialises");
     // Remembering is a convenience: a run that can't save it asks for the file again next time.
-    let _ = std::fs::create_dir_all(memory_dir).and_then(|_| std::fs::write(memory_dir.join(MEMORY), json));
+    let _ = std::fs::create_dir_all(memory_dir).and_then(|_| std::fs::write(memory_dir.join(memory(model)), json));
 }
 
-fn recall(memory_dir: &Path) -> Option<PathBuf> {
-    let json = std::fs::read(memory_dir.join(MEMORY)).ok()?;
+fn recall(model: &Model, memory_dir: &Path) -> Option<PathBuf> {
+    let json = std::fs::read(memory_dir.join(memory(model))).ok()?;
     serde_json::from_slice::<Memory>(&json).ok().map(|m| m.path)
 }
 

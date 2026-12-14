@@ -7,7 +7,7 @@
 //! deleted, or, when the person chooses, RainbOS's whole folder there. The music is never touched.
 
 use crate::install::Disk;
-use crate::model::Model;
+use crate::model::{self, Model};
 use crate::recognise::{self, Firmware, Refusal};
 use crate::{backup, intent, ops, store, volume};
 use std::path::{Path, PathBuf};
@@ -89,8 +89,11 @@ pub fn run(
     let Some(record) = intent::read(state_dir).filter(|r| r.target == player) else {
         return Err(format!("No unfinished install is recorded for this iPod. {NOTHING}"));
     };
+    if record.model() != model.id {
+        return Err(other_model(record.model(), model));
+    }
     progress(0);
-    let saved = checked(&record.backup)?;
+    let saved = checked(&record.backup, model)?;
     if saved.1.sha256 != record.backup_sha256 {
         return Err(format!(
             "The saved copy at {} isn't the one the install started from. {NOTHING}",
@@ -112,6 +115,14 @@ pub fn saved(state_dir: &Path, player: &str, model: &Model) -> Vec<Saved> {
         .map(|path| {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             match backup::load(&path) {
+                Ok((_, record)) if record.model() != model.id => {
+                    let problem = format!(
+                        "It is a copy of the {}'s software, not this {}'s, so it can't be written back.",
+                        model::name_of(record.model()),
+                        model.name
+                    );
+                    Saved { name, taken_at_unix: record.taken_at_unix, firmware: None, problem: Some(problem) }
+                }
                 Ok((area, record)) => {
                     let firmware = recognise::firmware(&area, model).ok();
                     let problem = firmware.is_none().then(|| {
@@ -162,13 +173,24 @@ pub fn put_back(
         ));
     }
     progress(0);
-    let (area, _) = checked(&path)?;
+    let (area, _) = checked(&path, model)?;
     write_back(disk, model, state_dir, player, &path, area, remove_rainbos, progress)
 }
 
-/// The backup at `path` and its record, refused when it no longer hashes as recorded.
-fn checked(path: &Path) -> Result<(Vec<u8>, backup::Record), String> {
-    backup::load(path).map_err(|e| format!("The saved copy of your iPod's software doesn't check out: {e}. {NOTHING}"))
+/// The backup at `path` and its record, refused when it no longer hashes as recorded or is another model's than
+/// `model`.
+fn checked(path: &Path, model: &Model) -> Result<(Vec<u8>, backup::Record), String> {
+    let saved = backup::load(path)
+        .map_err(|e| format!("The saved copy of your iPod's software doesn't check out: {e}. {NOTHING}"))?;
+    if saved.1.model() != model.id {
+        return Err(other_model(saved.1.model(), model));
+    }
+    Ok(saved)
+}
+
+/// The refusal of a saved copy of model `id`'s software for a player of `model`.
+fn other_model(id: &str, model: &Model) -> String {
+    format!("The saved copy is of the {}'s software, not this {}'s. {NOTHING}", model::name_of(id), model.name)
 }
 
 /// Writes the checked backup at `path` back with the intent record set, rereads it, then tidies the music volume.
@@ -188,7 +210,7 @@ fn write_back(
     {
         let (mut dev, _) =
             disk.open_firmware().map_err(|e| format!("Your iPod couldn't be opened for writing: {e}. {NOTHING}"))?;
-        ops::restore(state_dir, dev.as_mut(), path, player).map_err(|e| {
+        ops::restore(state_dir, dev.as_mut(), path, player, model).map_err(|e| {
             format!(
                 "Writing the saved copy back stopped: {e}. Your iPod won't start until it is written back. Keep it \
                  connected and choose Start again."

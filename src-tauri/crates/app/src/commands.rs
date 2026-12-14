@@ -236,9 +236,9 @@ enum ReleaseFrom {
     GitHub,
 }
 
-/// `RAINBOS_RELEASE` names a release folder, as `rainbos-4g`'s `tools/release.py` writes it, or `github`. Unset, a
-/// development build uses the folder that tool writes beside this repository when there is one, and every other
-/// build downloads the newest release from GitHub.
+/// `RAINBOS_RELEASE` names a release folder, as rainbos-tools' `release.py` writes it, or `github`. Unset, a
+/// development build uses the folder that tool writes in the model's firmware repository beside this repository when
+/// there is one, and every other build downloads the newest release from GitHub.
 fn release_from(setting: Option<std::ffi::OsString>, development: bool, beside: &Path) -> ReleaseFrom {
     match setting {
         Some(s) if s == "github" => ReleaseFrom::GitHub,
@@ -250,10 +250,13 @@ fn release_from(setting: Option<std::ffi::OsString>, development: bool, beside: 
 
 /// The release for `model`.
 fn load_release(model: &Model) -> Result<Release, String> {
-    // src-tauri/crates/app, up to the folder that holds this repository and rainbos-4g.
-    let beside = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../rainbos-4g/build/release");
+    // src-tauri/crates/app, up to the folder that holds this repository and the model's firmware repository.
+    let beside = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../..")
+        .join(&model.firmware_repository)
+        .join("build/release");
     let result = match release_from(std::env::var_os("RAINBOS_RELEASE"), cfg!(debug_assertions), &beside) {
-        ReleaseFrom::Folder(dir) => release::read(&dir),
+        ReleaseFrom::Folder(dir) => release::read_for(&dir, model),
         ReleaseFrom::GitHub => download::release(
             &download::Source::github(),
             &intent::state_dir().join("downloads"),
@@ -264,18 +267,24 @@ fn load_release(model: &Model) -> Result<Release, String> {
     result.map_err(|e| e.to_string())
 }
 
-/// The release the person was last shown, which an install then uses, so it installs what they chose from.
+/// The release the person was last shown, with the id of the model it is for, which an install on that model then
+/// uses, so it installs what they chose from.
 #[derive(Default)]
-pub struct Releases(Arc<Mutex<Option<Release>>>);
+pub struct Releases(Arc<Mutex<Option<(String, Release)>>>);
 
-/// The release last read, or a fresh one for `model` when none has been.
-fn current_release(releases: &Mutex<Option<Release>>, model: &Model) -> Result<Release, String> {
-    if let Some(r) = releases.lock().expect("the release's lock").clone() {
+/// The release last read for `model`, or a fresh one when none has been, or the last was another model's.
+fn current_release(releases: &Mutex<Option<(String, Release)>>, model: &Model) -> Result<Release, String> {
+    if let Some(r) = shown_release(&releases.lock().expect("the release's lock"), model) {
         return Ok(r);
     }
     let r = load_release(model)?;
-    *releases.lock().expect("the release's lock") = Some(r.clone());
+    *releases.lock().expect("the release's lock") = Some((model.id.clone(), r.clone()));
     Ok(r)
+}
+
+/// The release kept in `kept` when it is `model`'s.
+fn shown_release(kept: &Option<(String, Release)>, model: &Model) -> Option<Release> {
+    kept.as_ref().filter(|(id, _)| *id == model.id).map(|(_, r)| r.clone())
 }
 
 /// The release to install on the attached player: the core's card and the extensions a person can choose,
@@ -286,7 +295,7 @@ pub async fn read_release(releases: State<'_, Releases>, watchers: State<'_, Wat
     let shared = Arc::clone(&releases.0);
     tauri::async_runtime::spawn_blocking(move || {
         let r = load_release(&model);
-        *shared.lock().expect("the release's lock") = r.as_ref().ok().cloned();
+        *shared.lock().expect("the release's lock") = r.as_ref().ok().map(|r| (model.id.clone(), r.clone()));
         r.map(ReleaseView::from)
     })
     .await
@@ -538,7 +547,7 @@ fn install_now(
     request: &InstallRequest,
     on_progress: &Channel<Progress>,
     shared: &Mutex<Subscribers>,
-    releases: &Mutex<Option<Release>>,
+    releases: &Mutex<Option<(String, Release)>>,
 ) -> Result<Option<install::Art>, String> {
     let (report, disk) = attached(shared, &request.player_id)?;
     let model = entry_of(&report)?;
@@ -801,6 +810,22 @@ mod tests {
                 ],
             })
         );
+    }
+
+    #[test]
+    fn a_release_shown_for_one_model_is_never_installed_on_another() {
+        let release = Release {
+            version: "0.1".into(),
+            core: Card { name: "RainbOS".into(), description: "Fixes.".into() },
+            core_patch: Patch { name: "core".into(), description: String::new(), stock_sha256: String::new(), writes: vec![] },
+            extensions: vec![],
+        };
+        let mono = Model::ipod_4g_mono();
+        let made_up = Model { id: "made-up-ipod".into(), firmware_repository: "rainbos-made-up".into(), ..mono.clone() };
+        let kept = Some((mono.id.clone(), release));
+        assert_eq!(shown_release(&kept, &mono).map(|r| r.version), Some("0.1".into()));
+        assert!(shown_release(&kept, &made_up).is_none());
+        assert!(shown_release(&None, &mono).is_none());
     }
 
     #[test]

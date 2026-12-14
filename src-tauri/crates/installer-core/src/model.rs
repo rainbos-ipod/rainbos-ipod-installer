@@ -26,6 +26,8 @@ pub struct Model {
     pub id: String,
     pub name: String,
     pub build: String,
+    /// The repository under the GitHub owner that publishes this model's RainbOS releases, such as `rainbos-4g`.
+    pub firmware_repository: String,
     /// The firmware format of the model's firmware area, by the format's own name.
     pub format: String,
     pub directory_version: u32,
@@ -54,10 +56,25 @@ pub fn all() -> Vec<Model> {
     ENTRIES.iter().map(|e| toml::from_str(e).expect("every compiled-in model entry parses")).collect()
 }
 
+/// The id of the model whose releases, backups and saved state came before model ids were recorded: every one of
+/// those is the 4G mono's.
+pub const FIRST: &str = "ipod-4g-mono";
+
+/// The name of the model with entry `id`, such as "iPod 4th generation (mono)", or the id itself when no entry has
+/// it.
+pub fn name_of(id: &str) -> String {
+    all().into_iter().find(|m| m.id == id).map_or_else(|| id.to_string(), |m| m.name)
+}
+
 impl Model {
     /// The 4G mono's entry, which tests build their fixtures from. The installer itself picks entries from `all`.
     pub fn ipod_4g_mono() -> Model {
         all().into_iter().find(|m| m.name == "iPod 4th generation (mono)").expect("the 4G mono has an entry")
+    }
+
+    /// The release asset the app reads first: `<firmware repository>-manifest.json`, as rainbos-tools names it.
+    pub fn manifest(&self) -> String {
+        format!("{}-manifest.json", self.firmware_repository)
     }
 
     pub fn layout(&self) -> Layout {
@@ -77,6 +94,14 @@ mod tests {
             unique.dedup();
             assert_eq!(unique.len(), names.len(), "{names:?}");
         }
-        assert_eq!(Model::ipod_4g_mono().id, "ipod-4g-mono");
+        assert_eq!(Model::ipod_4g_mono().id, FIRST);
+    }
+
+    #[test]
+    fn the_4g_mono_still_gets_rainbos_4g_s_releases() {
+        let m = Model::ipod_4g_mono();
+        assert_eq!((m.firmware_repository.as_str(), m.manifest().as_str()), ("rainbos-4g", "rainbos-4g-manifest.json"));
+        assert_eq!(name_of(FIRST), m.name);
+        assert_eq!(name_of("ipod-unknown"), "ipod-unknown");
     }
 }

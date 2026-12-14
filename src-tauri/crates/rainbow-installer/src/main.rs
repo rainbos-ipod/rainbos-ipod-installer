@@ -263,19 +263,26 @@ fn run_write(a: &Args, models: &[Model]) -> Result<(), String> {
 
 fn run_restore(a: &Args, models: &[Model]) -> Result<(), String> {
     let backup = need(&a.backup, "--backup")?;
-    let mut t = open_target(a, &entries(a, models)?[0], true)?;
+    // The backup's own model among the target's entries, or else the first, which refuses it naming both.
+    let (_, record) = backup::load(backup)?;
+    let entries = entries(a, models)?;
+    let model = entries.iter().find(|m| m.id == record.model()).unwrap_or(&entries[0]);
+    let mut t = open_target(a, model, true)?;
     let name = t.name.clone();
-    let r = ops::restore(&intent::state_dir(), t.dev(), backup, &name)?;
+    let r = ops::restore(&intent::state_dir(), t.dev(), backup, &name, model)?;
     report("restored", &r);
     Ok(())
 }
 
 fn run_backup(a: &Args, models: &[Model]) -> Result<(), String> {
     let out: &Path = need(&a.out, "--out")?;
-    let mut t = open_target(a, &entries(a, models)?[0], false)?;
+    let entries = entries(a, models)?;
+    let mut t = open_target(a, &entries[0], false)?;
     let name = t.name.clone();
     let head = t.head.clone();
-    let r = ops::take_backup(&intent::state_dir(), t.dev(), out, &name, head.as_deref())?;
+    let area = injector::read_area(t.dev() as &mut dyn BlockDevice).map_err(|e| e.to_string())?;
+    let model = pick(&entries, &area);
+    let r = ops::take_backup(&intent::state_dir(), t.dev(), out, &name, head.as_deref(), model)?;
     println!("backed up {} bytes from {name} to {}, read twice and matched", r.size, out.display());
     println!("sha256 {}", r.sha256);
     Ok(())

@@ -20,9 +20,31 @@ pub struct Record {
     /// before ticket 0196 have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partition_map: Option<String>,
+    /// The id of the model entry whose firmware area this is, such as `ipod-4g-mono`. Backups taken before ticket
+    /// 0183 have none and are the 4G mono's; a music database's backup has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 impl Record {
+    /// The model whose firmware area this is: the recorded one, or the 4G mono's for a backup from before models
+    /// were recorded.
+    pub fn model(&self) -> &str {
+        self.model.as_deref().unwrap_or(crate::model::FIRST)
+    }
+
+    /// Refuses a backup of another model's firmware area than `model`'s, naming both.
+    pub fn check_model(&self, model: &crate::model::Model) -> Result<(), String> {
+        if self.model() == model.id {
+            return Ok(());
+        }
+        Err(format!(
+            "it is a copy of the {}'s software, not the {}'s",
+            crate::model::name_of(self.model()),
+            model.name
+        ))
+    }
+
     /// The bytes a rescue writes back at the start of the disk: the Apple partition map when there is one, or else
     /// sector 0.
     pub fn partition_table(&self) -> Option<Vec<u8>> {
@@ -37,8 +59,9 @@ pub fn sidecar(path: &Path) -> PathBuf {
 }
 
 /// Writes the backup and its sidecar, then reads the backup back and refuses one that does not match. `head` is
-/// the start of the player's disk, when the area was read from one.
-pub fn save(path: &Path, area: &[u8], source: &str, head: Option<&[u8]>) -> Result<Record, String> {
+/// the start of the player's disk, when the area was read from one; `model` is the id of the model entry whose
+/// firmware area it is, when it is one.
+pub fn save(path: &Path, area: &[u8], source: &str, head: Option<&[u8]>, model: Option<&str>) -> Result<Record, String> {
     if path.exists() {
         return Err(format!("{} already exists; a backup is never overwritten", path.display()));
     }
@@ -52,6 +75,7 @@ pub fn save(path: &Path, area: &[u8], source: &str, head: Option<&[u8]>) -> Resu
             Some(Ok(map)) if map.end() <= h.len() => Some(hex::encode(&h[..map.end()])),
             _ => None,
         }),
+        model: model.map(str::to_owned),
     };
     std::fs::write(path, area).map_err(|e| format!("{}: {e}", path.display()))?;
     let back = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -127,7 +151,7 @@ mod tests {
         let p = recognise::firmware_partition(&head, &Model::ipod_4g_mono(), false).unwrap();
         let mut dev = disk::partition_device(open(), &p);
 
-        let record = ops::take_backup(&state, &mut dev, &saved, "disk9", Some(&head)).unwrap();
+        let record = ops::take_backup(&state, &mut dev, &saved, "disk9", Some(&head), &Model::ipod_4g_mono()).unwrap();
         assert_eq!(record.sector0, Some(hex::encode(&map[..512])));
         assert_eq!(record.partition_map, Some(hex::encode(&map)));
         let (area, loaded) = load(&saved).unwrap();
@@ -136,7 +160,7 @@ mod tests {
         // The area round-trips through ops::restore on the device opened here, as a restore on macOS opens it; Linux
         // and Windows refuse to open a Mac-formatted disk for writing.
         dev.write_at(0x4400, &[0xff; SECTOR]).unwrap();
-        ops::restore(&state, &mut dev, &saved, "disk9").unwrap();
+        ops::restore(&state, &mut dev, &saved, "disk9", &Model::ipod_4g_mono()).unwrap();
         assert_eq!(injector::read_area(&mut dev).unwrap(), synthetic::stock());
 
         // With the map wiped, the recorded one written back finds the same partition.
@@ -150,7 +174,7 @@ mod tests {
         let dir = folder("mbr");
         let mut head = vec![0u8; HEAD];
         head[510..512].copy_from_slice(&[0x55, 0xaa]);
-        let record = save(&dir.join("b.bin"), &synthetic::stock(), "disk9", Some(&head)).unwrap();
+        let record = save(&dir.join("b.bin"), &synthetic::stock(), "disk9", Some(&head), None).unwrap();
         assert_eq!((record.sector0.map(|s| s.len()), record.partition_map), (Some(1024), None));
         assert_eq!(load(&dir.join("b.bin")).unwrap().1.partition_table(), Some(head[..512].to_vec()));
     }
@@ -172,8 +196,12 @@ mod tests {
         fs::write(sidecar(&path), old).unwrap();
         let (bytes, record) = load(&path).unwrap();
         assert_eq!((bytes, record.partition_map.clone(), record.partition_table()), (area, None, Some(sector0)));
+        // It is the 4G mono's, the one model there was.
+        assert_eq!(record.model(), "ipod-4g-mono");
+        assert!(record.check_model(&Model::ipod_4g_mono()).is_ok());
         // Saved again, it reads as it was.
-        assert!(!serde_json::to_string(&record).unwrap().contains("partition_map"));
+        let json = serde_json::to_string(&record).unwrap();
+        assert!(!json.contains("partition_map") && !json.contains("model"), "{json}");
     }
 
     #[test]
@@ -181,7 +209,7 @@ mod tests {
         let dir = folder("bad-map");
         let path = dir.join("b.bin");
         let (whole, _) = mac_disk();
-        save(&path, &synthetic::stock(), "disk9", Some(&whole[..HEAD])).unwrap();
+        save(&path, &synthetic::stock(), "disk9", Some(&whole[..HEAD]), None).unwrap();
         let text = fs::read_to_string(sidecar(&path)).unwrap();
         let mut record: Record = serde_json::from_str(&text).unwrap();
         record.partition_map = Some(hex::encode(&[0u8; 1024]));
