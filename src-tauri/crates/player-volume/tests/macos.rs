@@ -138,6 +138,9 @@ fn the_installers_work_survives_a_pulled_cable_on_volumes_macos_made() {
         drop(v);
         let writes = cable.writes();
         fs::write(&img, cable.image()).unwrap();
+        let image = cable.image();
+        let attributes = u32::from_be_bytes(image[1028..1032].try_into().unwrap());
+        assert!(attributes & (1 << 8) != 0, "{kind} after the work isn't marked cleanly unmounted");
         let (clean, text) = fsck(&img, false);
         assert!(clean, "{kind} after the work: {text}");
         assert_eq!(mounted_steps(&img, false), Ok(testing::after().len()), "{kind} after the work");

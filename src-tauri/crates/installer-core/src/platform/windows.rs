@@ -592,22 +592,22 @@ impl Disk for WinDisk {
     }
 
     /// Windows mounts no volume on an Apple-partitioned disk, so the installer writes its HFS+ volume itself,
-    /// through the raw disk, keeping the redo file of a volume with no journal in the state folder. A disk with a
-    /// drive letter, or an MBR, is the folder `volume` gives.
+    /// through the raw disk, keeping the redo file of a volume with no journal in the state folder. It does so only
+    /// for a disk it already knows has an Apple partition map: from the start of the disk `open_firmware` read, or
+    /// else from a read-only open that asks for no permission. Any other disk is the folder `volume` gives, waited
+    /// for as before, so a Windows-formatted player is opened as it always was.
     fn open_volume(&mut self) -> Result<Box<dyn player_volume::Volume + Send>, String> {
-        let folder = |d: &mut WinDisk| d.volume().map(|p| Box::new(p) as Box<dyn player_volume::Volume + Send>);
-        let apple = |head: &[u8]| player_volume::hfs::partition(head).is_some();
-        if self.head.as_deref().is_some_and(|h| !apple(h)) || (self.head.is_none() && mount_point(&self.bsd).is_some()) {
-            return folder(self);
-        }
-        let raw = pnp::disk_path(number(&self.bsd)?);
-        let whole = open_all(std::slice::from_ref(&raw), true)?.remove(0);
-        let head = disk::read_head(&whole).map_err(|e| format!("{raw}: {e}"))?;
-        let Some(p) = player_volume::hfs::partition(&head) else {
-            drop(whole);
-            return folder(self);
+        let raw = number(&self.bsd).map(pnp::disk_path);
+        let head = match (&self.head, &raw) {
+            (Some(h), _) => Some(h.clone()),
+            (None, Ok(raw)) => open_raw(raw, true, false).ok().and_then(|f| disk::read_head(&f).ok()),
+            (None, Err(_)) => None,
         };
-        let p = p.map_err(|e| format!("{raw}: {e}"))?;
+        let Some(Ok(p)) = head.as_deref().and_then(player_volume::hfs::partition) else {
+            return self.volume().map(|p| Box::new(p) as Box<dyn player_volume::Volume + Send>);
+        };
+        let raw = raw?;
+        let whole = open_all(std::slice::from_ref(&raw), true)?.remove(0);
         let redo = crate::intent::state_dir();
         std::fs::create_dir_all(&redo).map_err(|e| format!("{}: {e}", redo.display()))?;
         let (v, _) = player_volume::hfs::Hfs::open(Box::new(disk::partition_device(whole, &p)), &self.bsd, &redo)?;

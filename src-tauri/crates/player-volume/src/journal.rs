@@ -238,7 +238,7 @@ pub(crate) fn commit(state: &mut State, safety: &mut Safety, changed: Vec<(u64, 
             unclean[4..8].copy_from_slice(&(be32(&old, 4) & !UNMOUNTED).to_be_bytes());
             state.write_disk(HEADER_SECTOR, &unclean)?;
             state.dev.sync()?;
-            apply(state, &changed)?;
+            apply(state, &changed, &new)?;
             fs::remove_file(&*path).map_err(|e| other(format!("{}: {e}", path.display())))
         }
         Safety::InPlace => {
@@ -250,18 +250,15 @@ pub(crate) fn commit(state: &mut State, safety: &mut Safety, changed: Vec<(u64, 
     }
 }
 
-/// Writes `changed` in place, the volume header last, and syncs before and after it.
-fn apply(state: &mut State, changed: &[(u64, Sector)]) -> io::Result<()> {
-    let header = changed.iter().find(|(n, _)| *n == HEADER_SECTOR);
+/// Writes `changed` in place, then `header`, the volume header the change leaves, always: the change began by
+/// marking the header on the disk unclean, so even a change whose header is otherwise the same must write it again.
+fn apply(state: &mut State, changed: &[(u64, Sector)], header: &Sector) -> io::Result<()> {
     for (n, s) in changed.iter().filter(|(n, _)| *n != HEADER_SECTOR) {
         state.write_disk(*n, s)?;
     }
     state.dev.sync()?;
-    if let Some((n, s)) = header {
-        state.write_disk(*n, s)?;
-        state.dev.sync()?;
-    }
-    Ok(())
+    state.write_disk(HEADER_SECTOR, header)?;
+    state.dev.sync()
 }
 
 /// The redo file: magic, the volume header before and after, the sector count, each sector's number and bytes,
@@ -325,18 +322,16 @@ pub(crate) fn redo(state: &mut State, path: &Path) -> io::Result<Redone> {
     let mut unclean = old;
     unclean[4..8].copy_from_slice(&(be32(&old, 4) & !UNMOUNTED).to_be_bytes());
     let now = state.on_disk(HEADER_SECTOR)?;
-    if now == new || now == old {
-        // The change finished, or the cable was pulled after the file was written and before the volume was touched.
-    } else if now != unclean {
+    // The header is as the change began, during it, or as it left it. Writing the change again is safe in each, and
+    // needed in the first, which can't tell a change not begun from one that left the header byte for byte as it was.
+    if now != new && now != old && now != unclean {
         return Err(other(format!(
             "{} records a change to this volume, but something else has written the volume since; check it with \
              Disk Utility's First Aid on a Mac",
             path.display()
         )));
     }
-    if now != new {
-        apply(state, &changed)?;
-    }
+    apply(state, &changed, &new)?;
     fs::remove_file(path).map_err(named)?;
     Ok(Redone::Finished)
 }

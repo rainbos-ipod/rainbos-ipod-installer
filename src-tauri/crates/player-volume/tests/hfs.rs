@@ -95,3 +95,26 @@ fn finds_the_music_volume_in_an_apple_partition_map_and_nothing_in_an_mbr() {
     assert!(player_volume::hfs::partition(&no_volume).unwrap().is_err());
     assert!(player_volume::hfs::partition(&[0u8; 512]).is_none());
 }
+
+/// The volume header's unmounted bit, which macOS reads as "cleanly unmounted".
+fn clean(image: &[u8]) -> bool {
+    u32::from_be_bytes(image[1028..1032].try_into().unwrap()) & (1 << 8) != 0
+}
+
+/// A rename changes nothing in the volume header but its modification date, in seconds, so renames within one second
+/// leave it byte for byte as it was; the change still has to mark the volume clean again at its end.
+#[test]
+fn every_change_leaves_the_volume_marked_cleanly_unmounted() {
+    let image = seeded("clean");
+    let (dev, cable) = CutDevice::new(image, None, 1);
+    let redo = scratch("clean");
+    let (v, _) = Hfs::open(Box::new(dev), "clean", &redo).unwrap();
+    testing::work(&v).unwrap();
+    assert!(clean(&cable.image()));
+    for i in 0..20 {
+        let (from, to) = if i % 2 == 0 { ("RainbOS/version.txt", "RainbOS/v.txt") } else { ("RainbOS/v.txt", "RainbOS/version.txt") };
+        v.rename(from, to).unwrap();
+        assert!(clean(&cable.image()), "after rename {i}");
+    }
+    assert_eq!(v.check().unwrap(), Vec::<String>::new());
+}
