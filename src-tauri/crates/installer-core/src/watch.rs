@@ -210,10 +210,13 @@ impl<C: Computer> Watcher<C> {
             if layout.scheme == Scheme::Apple {
                 let mut header = vec![0u8; SECTOR];
                 let volume = layout.data.start_lba as u64 * SECTOR as u64;
-                disk.read_at(volume + recognise::VOLUME_HEADER, &mut header).map_err(|e| unreadable(e.to_string()))?;
+                let block = model.sector() as u64;
+                read_in_blocks(disk.as_mut(), block, volume + recognise::VOLUME_HEADER, &mut header)
+                    .map_err(|e| unreadable(e.to_string()))?;
                 recognise::music_volume(&header)?;
                 let read_write = system == recognise::System::Linux && self.computer.mounted_read_write(d);
-                recognise::volume_on(&header, &mut |at, buf| disk.read_at(volume + at, buf), system, read_write)?;
+                let mut read = |at, buf: &mut [u8]| read_in_blocks(disk.as_mut(), block, volume + at, buf);
+                recognise::volume_on(&header, &mut read, system, read_write)?;
             }
             injector::read_area(&mut Window { dev: disk.as_mut(), base, len }).map_err(|e| unreadable(e.to_string()))
         });
@@ -222,6 +225,21 @@ impl<C: Computer> Watcher<C> {
         recognise::installable_on(&disk_layout(&head, picked.0)?, system)?;
         Ok(picked)
     }
+}
+
+/// Reads `buf` at `offset` through whole `block`-byte blocks, as a raw disk of that block size requires: the HFS+
+/// volume header sits 1,024 bytes into the volume, half way through a 5.5G Video's first 2048-byte sector.
+fn read_in_blocks(dev: &mut dyn BlockDevice, block: u64, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+    let start = offset / block * block;
+    let end = (offset + buf.len() as u64).next_multiple_of(block);
+    if (start, end) == (offset, offset + buf.len() as u64) {
+        return dev.read_at(offset, buf);
+    }
+    let mut whole = vec![0u8; (end - start) as usize];
+    dev.read_at(start, &mut whole)?;
+    let at = (offset - start) as usize;
+    buf.copy_from_slice(&whole[at..at + buf.len()]);
+    Ok(())
 }
 
 /// A read-only window onto one partition of a disk.
@@ -298,11 +316,13 @@ mod tests {
         declined: Rc<RefCell<bool>>,
         /// A volume of the disk is mounted read-write.
         read_write: Rc<RefCell<bool>>,
+        /// The block size of a raw disk, which refuses a read that doesn't start and end on a block; 0 for any read.
+        block: Rc<RefCell<usize>>,
         opens: Rc<RefCell<usize>>,
         log: Rc<RefCell<Vec<Op>>>,
     }
 
-    struct Logged(MemDevice, Rc<RefCell<Vec<Op>>>);
+    struct Logged(MemDevice, Rc<RefCell<Vec<Op>>>, usize);
 
     impl BlockDevice for Logged {
         fn len(&self) -> u64 {
@@ -310,6 +330,9 @@ mod tests {
         }
         fn read_at(&mut self, o: u64, b: &mut [u8]) -> io::Result<()> {
             self.1.borrow_mut().push(Op::Read(o, b.len()));
+            if self.2 > 0 && (o as usize % self.2 != 0 || b.len() % self.2 != 0) {
+                return Err(io::Error::from_raw_os_error(22));
+            }
             self.0.read_at(o, b)
         }
         fn write_at(&mut self, o: u64, d: &[u8]) -> io::Result<()> {
@@ -337,7 +360,7 @@ mod tests {
             if *self.declined.borrow() {
                 return Err("permission declined".into());
             }
-            Ok(Box::new(Logged(MemDevice::new(self.bytes.borrow().clone()), self.log.clone())))
+            Ok(Box::new(Logged(MemDevice::new(self.bytes.borrow().clone()), self.log.clone(), *self.block.borrow())))
         }
         fn mounted_read_write(&self, _: &UsbDisk) -> bool {
             *self.read_write.borrow()
@@ -617,6 +640,64 @@ mod tests {
         mac.attached.borrow_mut().push(ipod(0x1203));
         let r = last(&poll(&mut w));
         assert!(mac_says(&r, "2048-byte blocks"), "{r:?}");
+    }
+
+    /// A Mac-formatted Video's whole disk in `block`-byte blocks, as the map counts them: the map, `area` at block
+    /// 64, then `volume`.
+    fn mac_video_disk(block: usize, area: &[u8], volume: &[u8]) -> Vec<u8> {
+        let (blocks, volume_blocks) = ((area.len() / block) as u32, (volume.len() / block) as u32);
+        let map = [("Apple_partition_map", 1, 63), ("Apple_MDFW", 64, blocks), ("Apple_HFS", 64 + blocks, volume_blocks)];
+        let mut d = injector::disk::synthetic_apple_map(block as u16, &map);
+        d.resize(64 * block, 0);
+        d.extend_from_slice(area);
+        d.extend_from_slice(volume);
+        d
+    }
+
+    #[test]
+    fn reads_a_mac_formatted_video_on_a_raw_disk_of_its_blocks_and_refuses_it_on_windows_as_the_4g_mono() {
+        use crate::hfs_volume::tests::volume;
+        use recognise::System;
+        let (mac, mut w) = setup("mac-mono-windows", synthetic::stock());
+        w.system = System::Windows;
+        *mac.bytes.borrow_mut() = mac_disk(&synthetic::stock(), b"H+");
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        let mono = last(&poll(&mut w)).refusal;
+        assert!(matches!(&mono, Some(Refusal::UnexpectedLayout { detail }) if detail.contains("formatted for a Mac")), "{mono:?}");
+
+        for (id, block) in [("ipod-video-5g", 512), ("ipod-video-5-5g", 2048)] {
+            let area = synthetic::video(block, true);
+            // Both Video entries, the one for this layout taking the synthetic area as Apple's.
+            let models: Vec<Model> = crate::model::all()
+                .into_iter()
+                .filter(|m| m.id.starts_with("ipod-video"))
+                .map(|m| match m.id == id {
+                    true => {
+                        let (osos, aupd) = firmware_format::images_in(&area, block).unwrap();
+                        let (osos, aupd) = (sha256_hex(&area[osos.data()]), sha256_hex(&area[aupd.extent()]));
+                        Model { stock_osos_sha256: osos, stock_aupd_sha256: aupd, ..m }
+                    }
+                    false => m,
+                })
+                .collect();
+            let name = models.iter().find(|m| m.id == id).unwrap().name.clone();
+            for system in [System::MacOs, System::Linux, System::Windows] {
+                let (mac, mut w) = setup_with(&format!("mac-{id}-{system:?}"), area.clone(), models.clone());
+                w.system = system;
+                // A raw disk of the player's blocks, holding a journaled volume with an empty journal, which Linux
+                // forces: the header and the journal are read through whole blocks.
+                *mac.block.borrow_mut() = block;
+                *mac.bytes.borrow_mut() = mac_video_disk(block, &area, &volume(JOURNALED, 1, 4096, 4096, false));
+                mac.attached.borrow_mut().push(ipod(0x1209));
+                let r = last(&poll(&mut w));
+                if system == System::Windows {
+                    assert_eq!(r.refusal, mono, "{id}");
+                } else {
+                    assert_eq!((r.refusal, r.player.model.as_str()), (None, name.as_str()), "{id} on {system:?}");
+                }
+                assert!(mac.log.borrow().contains(&Op::Read(64 * block as u64, area.len())), "{id}: the area is Apple_MDFW");
+            }
+        }
     }
 
     #[test]

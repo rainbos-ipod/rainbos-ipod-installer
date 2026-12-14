@@ -197,7 +197,9 @@ fallback mirror are in [RetailOS build identity](https://github.com/rainbos-ipod
 restore on a copy, and set `RAINBOS_RELEASE` as well to add the test that installs that release on a copy. `RAINBOW_STOCK` alone, set to `Firmware-4.3.1.1` or `iPod_4.3.1.1.ipsw`, adds the app's test
 that finds Apple's file in a Downloads folder and accepts it. `RAINBOW_VIDEO_5G_STOCK`, set to `iPod_13.1.3.ipsw`,
 `iPod_20.1.3.ipsw` or `Firmware-13.6.3`, and `RAINBOW_VIDEO_5_5G_STOCK`, set to `iPod_25.1.3.ipsw` or `Firmware-25.6.3`,
-add the tests that build a Video's disk image from that file and install, update and restore on it. `RAINBOW_MUSIC_VOLUME`, set to a mounted player's
+add the tests that build a Video's disk image from that file, formatted for Windows and for a Mac, and install,
+update and restore on it; on a Mac they also attach the Mac-formatted image in the model's block size with
+`hdiutil` and install, update and restore on it through the Mac's own unmount and mount. `RAINBOW_MUSIC_VOLUME`, set to a mounted player's
 volume such as `/Volumes/PLAYLIST`, adds a test that checks its music database's sizes, reading only. On a Mac,
 `RAINBOW_SCRATCH_MAC_DIR`, set to a folder outside the repository, adds a test that builds a Mac-formatted disk
 image there with `hdiutil`, attaches it, and installs, updates, recovers and restores on it.

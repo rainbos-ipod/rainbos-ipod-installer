@@ -28,8 +28,10 @@ stock_aupd_sha256 = "8a611b3364e65b9a23c8a9a4abdd6dbc8f4971fa170870a24f3a2085142
 # MBR entry 0, counted in 2048-byte sectors. Needs a player.
 firmware_partition = 0
 
-# Whether a Mac-formatted 5.5G uses 2048-byte map blocks is 0190's question.
-map_block_sizes = []
+# A Mac restores the player with an Apple partition map in the disk's own 2048-byte blocks, counting each partition's
+# start and length in them: iPod5.5Firm read one so on a Mac-formatted 5.5G, and Rockbox and Linux count a map's
+# blocks the same way. Needs a player.
+map_block_sizes = [2048]
 
 # The end of the 64 MiB hibernation image on iPod5.5Firm's 5.5G, so rsrc's leading block starts here. The firmware
 # partition must reach 0x5245800. Needs a player.

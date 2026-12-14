@@ -29,8 +29,9 @@ stock_aupd_sha256 = "feb416e2723c8cbf1a3e04fa308759da405410ea2ff43f136f603f6f8c4
 # MBR entry 0, per ipodpatcher and iPod5.5Firm. Needs a player.
 firmware_partition = 0
 
-# A Mac-formatted Video is 0190's work, so no Apple partition map is read yet.
-map_block_sizes = []
+# A Mac restores the player with an Apple partition map in the disk's own 512-byte blocks, and Apple_MDFW holds the
+# same firmware an MBR's entry 0 does. Prior art reads the map this way; a Mac-restored 5G's map needs a player.
+map_block_sizes = [512]
 
 # rsrc follows osos with no gap, so a longer osos moves rsrc here: past a 64 MiB hibernation image, where
 # iPod5.5Firm put it on a 5.5G that boots. The firmware partition must reach 0x5244a00. Needs a player.
