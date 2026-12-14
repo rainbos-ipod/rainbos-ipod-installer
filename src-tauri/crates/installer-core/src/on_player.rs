@@ -4,10 +4,9 @@
 //! README, The load log and The report). Crash reports are the files in `RainbOS/crashes/`.
 
 use crate::volume;
+use player_volume::Volume;
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::Path;
 
 pub const LOAD_PATH: &str = "RainbOS/load.txt";
 pub const HEAP_PATH: &str = "RainbOS/heap.txt";
@@ -57,9 +56,9 @@ pub struct Crash {
 }
 
 /// Reads everything above from `volume`. Only listing `RainbOS/ext` can fail; the logs are optional.
-pub fn read(volume: &Path) -> Result<OnPlayer, String> {
+pub fn read<V: Volume + ?Sized>(volume: &V) -> Result<OnPlayer, String> {
     let extensions = volume::extensions(volume)?;
-    let text = |rel: &str| fs::read_to_string(volume.join(rel)).unwrap_or_default();
+    let text = |rel: &str| volume.read(rel).ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
     let versions = volume::versions(volume)?.into_iter().map(|(id, v)| (id, v.map(|v| v.to_string()))).collect();
     Ok(OnPlayer {
         versions,
@@ -119,22 +118,24 @@ fn which(file: &str, installed: &[String], loaded: &[&str]) -> Option<String> {
 }
 
 /// The newest crash reports, by modification time.
-fn crashes(volume: &Path) -> Vec<Crash> {
-    let Ok(entries) = fs::read_dir(volume.join(CRASHES_DIR)) else { return Vec::new() };
+fn crashes<V: Volume + ?Sized>(volume: &V) -> Vec<Crash> {
+    let Ok(entries) = volume.list(CRASHES_DIR) else { return Vec::new() };
     let mut found: Vec<_> = entries
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .filter(|e| e.file_name().to_str().is_some_and(|n| !n.starts_with('.') && !n.ends_with(volume::TEMP_SUFFIX)))
-        .map(|e| (e.metadata().and_then(|m| m.modified()).ok(), e))
+        .into_iter()
+        .filter(|e| !e.dir && !e.name.starts_with('.') && !e.name.ends_with(volume::TEMP_SUFFIX))
+        .map(|e| {
+            let rel = format!("{CRASHES_DIR}/{}", e.name);
+            (volume.stat(&rel).ok().and_then(|m| m.modified), e.name, rel)
+        })
         .collect();
-    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.file_name().cmp(&a.1.file_name())));
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
     found
         .into_iter()
         .take(CRASHES_SHOWN)
-        .map(|(_, e)| {
-            let text = String::from_utf8_lossy(&fs::read(e.path()).unwrap_or_default()).into_owned();
+        .map(|(_, name, rel)| {
+            let text = String::from_utf8_lossy(&volume.read(&rel).unwrap_or_default()).into_owned();
             let summary = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string();
-            Crash { name: e.file_name().to_string_lossy().into_owned(), summary }
+            Crash { name, summary }
         })
         .collect()
 }
@@ -142,6 +143,8 @@ fn crashes(volume: &Path) -> Vec<Crash> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::path::Path;
 
     fn ids(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()

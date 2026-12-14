@@ -20,9 +20,8 @@
 //! preferred, then the largest.
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use player_volume::Volume;
+use std::io::SeekFrom;
 
 /// The database on the player's data volume.
 pub const PATH: &str = "iPod_Control/Artwork/ArtworkDB";
@@ -194,15 +193,15 @@ fn artwork_path(name: &str) -> Option<String> {
 }
 
 /// Reads a thumbnail's pixels from its file on `volume`.
-pub fn pixels(volume: &Path, t: &Thumbnail) -> Result<image::DynamicImage, String> {
-    let path = volume.join(&t.file);
+pub fn pixels<V: Volume + ?Sized>(volume: &V, t: &Thumbnail) -> Result<image::DynamicImage, String> {
     let mut raw = vec![0u8; t.len];
-    File::open(&path)
+    volume
+        .open(&t.file)
         .and_then(|mut f| {
             f.seek(SeekFrom::Start(t.offset))?;
             f.read_exact(&mut raw)
         })
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+        .map_err(|e| format!("{}: {e}", volume.show(&t.file)))?;
     let row = t.len / t.height as usize;
     let img = image::RgbImage::from_fn(t.width, t.height, |x, y| {
         let at = y as usize * row + 2 * x as usize;

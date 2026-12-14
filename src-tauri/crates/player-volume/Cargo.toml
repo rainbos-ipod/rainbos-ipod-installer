@@ -1,0 +1,12 @@
+[package]
+name = "player-volume"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+injector = { path = "../injector" }
+disk-core = { version = "=0.3.6", default-features = false, features = ["fs"] }
+fs-mac = { version = "=0.2.6", default-features = false, features = ["hfsplus"] }
+sha2 = "0.10"

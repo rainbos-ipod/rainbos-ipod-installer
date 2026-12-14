@@ -36,8 +36,9 @@ pub mod itunesdb;
 mod picture;
 mod tags;
 
+pub use player_volume::Volume;
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::io::ErrorKind;
 
 /// Where the file goes on the player's data volume.
 pub const COVERS_PATH: &str = "RainbOS/art/covers.bin";
@@ -66,8 +67,9 @@ pub struct Summary {
     pub without_art: usize,
     /// Distinct pictures in the file.
     pub pictures: usize,
-    /// Files whose picture could not be read or decoded, and why. Their albums get no picture from them.
-    pub problems: Vec<(PathBuf, String)>,
+    /// Files whose picture could not be read or decoded, as messages name them, and why. Their albums get no picture
+    /// from them.
+    pub problems: Vec<(String, String)>,
 }
 
 /// The key the extension computes from what Now Playing shows.
@@ -81,13 +83,13 @@ pub fn key(album: &[u16], artist: &[u16]) -> u64 {
     h
 }
 
-/// Builds covers.bin's bytes for the library on `volume`, a mounted player or a folder holding `iPod_Control`.
+/// Builds covers.bin's bytes for the library on `volume`, a mounted player, a folder holding `iPod_Control`, or an HFS+
+/// volume the installer opened itself.
 /// `progress` is told how many albums, album and artist pairs, have been read of how many, from none to all. Reading
 /// the music files is most of the time, and an album without art has every one of its files read.
-pub fn build(volume: &Path, progress: &mut dyn FnMut(usize, usize)) -> Result<(Vec<u8>, Summary), String> {
-    let db_path = volume.join(DB_PATH);
-    let db = std::fs::read(&db_path).map_err(|e| format!("{}: {e}", db_path.display()))?;
-    let tracks = itunesdb::tracks(&db).map_err(|e| format!("{}: {e}", db_path.display()))?;
+pub fn build<V: Volume + ?Sized>(volume: &V, progress: &mut dyn FnMut(usize, usize)) -> Result<(Vec<u8>, Summary), String> {
+    let db = volume.read(DB_PATH).map_err(|e| format!("{}: {e}", volume.show(DB_PATH)))?;
+    let tracks = itunesdb::tracks(&db).map_err(|e| format!("{}: {e}", volume.show(DB_PATH)))?;
     let mut summary = Summary { tracks: tracks.len(), ..Summary::default() };
 
     // Each album's tracks, in the database's order, so its first track with a picture gives the picture.
@@ -102,9 +104,9 @@ pub fn build(volume: &Path, progress: &mut dyn FnMut(usize, usize)) -> Result<(V
         albums[at].1.push(t);
     }
 
-    let thumbnails = match std::fs::read(volume.join(artworkdb::PATH)) {
+    let thumbnails = match volume.read(artworkdb::PATH) {
         Ok(db) => artworkdb::Thumbnails::read(&db).unwrap_or_else(|e| {
-            summary.problems.push((volume.join(artworkdb::PATH), e));
+            summary.problems.push((volume.show(artworkdb::PATH), e));
             artworkdb::Thumbnails::default()
         }),
         Err(_) => artworkdb::Thumbnails::default(),
@@ -123,7 +125,7 @@ pub fn build(volume: &Path, progress: &mut dyn FnMut(usize, usize)) -> Result<(V
                     found = Some(px);
                     break;
                 }
-                Err(e) => summary.problems.push((volume.join(&thumbnail.file), e)),
+                Err(e) => summary.problems.push((volume.show(&thumbnail.file), e)),
             }
         }
         // A file's own cover stands in only when no song of the album has a thumbnail that reads.
@@ -131,11 +133,11 @@ pub fn build(volume: &Path, progress: &mut dyn FnMut(usize, usize)) -> Result<(V
             if found.is_some() {
                 break;
             }
-            let file = volume.join(t.path.trim_start_matches(':').replace(':', "/"));
-            match first_decoded(&file) {
+            let file = t.path.trim_start_matches(':').replace(':', "/");
+            match first_decoded(volume, &file) {
                 Ok(Some(px)) => found = Some(px),
                 Ok(None) => {}
-                Err(e) => summary.problems.push((file, e)),
+                Err(e) => summary.problems.push((volume.show(&file), e)),
             }
         }
         if let Some(px) = found {
@@ -176,9 +178,10 @@ pub fn build(volume: &Path, progress: &mut dyn FnMut(usize, usize)) -> Result<(V
 
 /// The first of `file`'s pictures, front covers first, that converts; `None` when it has none, and the first one's
 /// error when it has some and none converts.
-fn first_decoded(file: &Path) -> Result<Option<Vec<u8>>, String> {
+fn first_decoded<V: Volume + ?Sized>(volume: &V, file: &str) -> Result<Option<Vec<u8>>, String> {
     let mut error = None;
-    for bytes in tags::pictures(file)? {
+    let mut f = volume.open(file).map_err(|e| e.to_string())?;
+    for bytes in tags::pictures(&mut *f)? {
         match picture::convert(&bytes) {
             Ok(px) => return Ok(Some(px)),
             Err(e) => {
@@ -193,25 +196,23 @@ fn first_decoded(file: &Path) -> Result<Option<Vec<u8>>, String> {
 /// player never reads half a file. The temporary name is the real one with `.tmp` added, as for every file the
 /// installer writes under `RainbOS/`, so the next install deletes one left behind. Then it deletes what a player's
 /// Update Album Art left behind. `progress` is as for `build`.
-pub fn write(volume: &Path, progress: &mut dyn FnMut(usize, usize)) -> Result<Summary, String> {
+pub fn write<V: Volume + ?Sized>(volume: &V, progress: &mut dyn FnMut(usize, usize)) -> Result<Summary, String> {
     let (bytes, summary) = build(volume, progress)?;
-    let out = volume.join(COVERS_PATH);
-    let dir = out.parent().unwrap();
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let tmp = dir.join("covers.bin.tmp");
-    std::fs::write(&tmp, &bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let (dir, _) = COVERS_PATH.rsplit_once('/').unwrap();
+    volume.create_dir_all(dir).map_err(|e| format!("{}: {e}", volume.show(dir)))?;
+    let tmp = format!("{COVERS_PATH}.tmp");
+    volume.write(&tmp, &bytes).map_err(|e| format!("{}: {e}", volume.show(&tmp)))?;
+    volume.rename(&tmp, COVERS_PATH).map_err(|e| format!("{}: {e}", volume.show(COVERS_PATH)))?;
     remove_player_leftovers(volume)?;
     Ok(summary)
 }
 
 /// Deletes `PLAYER_LEFTOVERS` from `volume`. Call it once a new covers.bin is in place: before then, a covers.new
 /// is still the newest art there is.
-pub fn remove_player_leftovers(volume: &Path) -> Result<(), String> {
+pub fn remove_player_leftovers<V: Volume + ?Sized>(volume: &V) -> Result<(), String> {
     for rel in PLAYER_LEFTOVERS {
-        let path = volume.join(rel);
-        match std::fs::remove_file(&path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{}: {e}", path.display())),
+        match volume.remove_file(rel) {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(format!("{}: {e}", volume.show(rel))),
             _ => {}
         }
     }

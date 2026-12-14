@@ -6,4 +6,5 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+player-volume = { path = "../player-volume" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

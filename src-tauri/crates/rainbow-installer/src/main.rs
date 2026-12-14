@@ -299,7 +299,7 @@ fn run_covers(a: &Args) -> Result<(), String> {
         }
     })?;
     for (file, why) in &s.problems {
-        println!("no art from {}: {why}", file.display());
+        println!("no art from {file}: {why}");
     }
     println!(
         "wrote {}: {} tracks, {} albums with art, {} without, {} pictures",

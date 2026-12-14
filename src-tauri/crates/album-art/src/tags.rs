@@ -1,26 +1,24 @@
 //! Finding the pictures embedded in a music file: the ID3v2 `APIC` (or v2.2 `PIC`) frames in MP3, or the `data`
 //! atoms of the `covr` item of an MP4 file's `moov/udta/meta/ilst`. Returns the image files' bytes, not decoded.
 
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use player_volume::ReadSeek;
+use std::io::SeekFrom;
 
 /// The file's pictures, front covers first and then the rest, each in the file's order, so the caller can take the
 /// first that decodes. A linked picture, which holds a URL, is left out.
-pub fn pictures(path: &Path) -> Result<Vec<Vec<u8>>, String> {
-    let mut f = File::open(path).map_err(|e| e.to_string())?;
+pub fn pictures(f: &mut dyn ReadSeek) -> Result<Vec<Vec<u8>>, String> {
     let mut head = [0u8; 12];
-    let n = read_up_to(&mut f, &mut head)?;
+    let n = read_up_to(f, &mut head)?;
     if n >= 10 && &head[..3] == b"ID3" {
-        return id3(&mut f, &head[..10]);
+        return id3(f, &head[..10]);
     }
     if n >= 8 && &head[4..8] == b"ftyp" {
-        return mp4(&mut f);
+        return mp4(f);
     }
     Ok(Vec::new())
 }
 
-fn read_up_to(f: &mut File, buf: &mut [u8]) -> Result<usize, String> {
+fn read_up_to(f: &mut dyn ReadSeek, buf: &mut [u8]) -> Result<usize, String> {
     let mut n = 0;
     while n < buf.len() {
         match f.read(&mut buf[n..]).map_err(|e| e.to_string())? {
@@ -49,7 +47,7 @@ fn resync(b: &[u8]) -> Vec<u8> {
     out
 }
 
-fn id3(f: &mut File, header: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+fn id3(f: &mut dyn ReadSeek, header: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     let (major, flags) = (header[3], header[5]);
     if !(2..=4).contains(&major) {
         return Ok(Vec::new());
@@ -161,7 +159,7 @@ fn picture_frame(b: &[u8], v22: bool) -> Option<(u8, &[u8], Vec<u8>)> {
 }
 
 /// Walks the atoms from `start` to `end`, returning each child's (type, body start, body end).
-fn atoms(f: &mut File, start: u64, end: u64) -> Result<Vec<([u8; 4], u64, u64)>, String> {
+fn atoms(f: &mut dyn ReadSeek, start: u64, end: u64) -> Result<Vec<([u8; 4], u64, u64)>, String> {
     let mut out = Vec::new();
     let mut at = start;
     while at + 8 <= end {
@@ -190,11 +188,11 @@ fn atoms(f: &mut File, start: u64, end: u64) -> Result<Vec<([u8; 4], u64, u64)>,
     Ok(out)
 }
 
-fn child(f: &mut File, (start, end): (u64, u64), tag: &[u8; 4]) -> Result<Option<(u64, u64)>, String> {
+fn child(f: &mut dyn ReadSeek, (start, end): (u64, u64), tag: &[u8; 4]) -> Result<Option<(u64, u64)>, String> {
     Ok(atoms(f, start, end)?.into_iter().find(|(t, _, _)| t == tag).map(|(_, s, e)| (s, e)))
 }
 
-fn mp4(f: &mut File) -> Result<Vec<Vec<u8>>, String> {
+fn mp4(f: &mut dyn ReadSeek) -> Result<Vec<Vec<u8>>, String> {
     let len = f.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
     let mut at = (0, len);
     for tag in [b"moov", b"udta", b"meta"] {

@@ -198,9 +198,9 @@ fn write_back(
     progress(2);
 
     let (mut version, mut tidy_problem, mut remove_problem) = (None, None, None);
-    match disk.volume() {
-        Ok(v) if remove_rainbos => remove_problem = volume::remove_all(&v).err(),
-        Ok(v) => (version, tidy_problem) = (volume::version(&v), volume::sweep(&v).err()),
+    match disk.open_volume() {
+        Ok(v) if remove_rainbos => remove_problem = volume::remove_all(&*v).err(),
+        Ok(v) => (version, tidy_problem) = (volume::version(&*v), volume::sweep(&*v).err()),
         Err(e) if remove_rainbos => remove_problem = Some(e),
         Err(e) => tidy_problem = Some(e),
     }

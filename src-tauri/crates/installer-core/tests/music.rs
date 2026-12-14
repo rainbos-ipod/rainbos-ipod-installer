@@ -203,3 +203,26 @@ fn checks_the_volume_rainbow_music_volume_names() {
     );
     assert!(check.tracks > 0);
 }
+
+#[test]
+fn checks_and_repairs_an_hfs_plus_volume_the_installer_opens_itself() {
+    use player_volume::{hfs::Hfs, testing, Volume};
+    let root = drifted("hfs", 0x75);
+    let state = root.parent().unwrap().join("state");
+    let redo = root.parent().unwrap().join("redo");
+    fs::create_dir_all(&redo).unwrap();
+    let dev = testing::CutDevice::new(testing::blank(8 << 20), None, 1).0;
+    let (hfs, _) = Hfs::open(Box::new(dev), "disk4s3", &redo).unwrap();
+    testing::copy_in(&root, &hfs).unwrap();
+
+    let check = music::check(&hfs).unwrap();
+    // The database spells the folders in another case than the volume holds them, as FAT and HFS+ both allow.
+    assert_eq!(check, music::check(&root).unwrap());
+    let done = music::repair(&hfs, &state, PLAYER).unwrap();
+    assert_eq!(done.fixed, 2);
+    assert_eq!(backup::load(&done.backup.unwrap()).unwrap().1.source, "iPod_Control/iTunes/iTunesDB on disk4s3");
+    music::repair(&root, &state, PLAYER).unwrap();
+    assert_eq!(hfs.read(DB).unwrap(), fs::read(root.join(DB)).unwrap());
+    assert!(music::check(&hfs).unwrap().wrong.is_empty());
+    assert_eq!(hfs.check().unwrap(), Vec::<String>::new());
+}

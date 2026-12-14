@@ -342,6 +342,25 @@ the volume. The volume stays mounted read-write after the install, so the person
 the firmware area is not judged, so a restore or a recovery writes the firmware back whatever the volume's state and
 reports a volume it couldn't tidy as it does any other. The command line's `identify` doesn't judge the volume.
 
+**The userspace HFS+ writer** (ticket 0199). Everything that reads or writes the music volume, `volume`, `music`,
+`on_player`, `recover`, the album art and the command line's `covers`, takes a `player_volume::Volume`: a mounted
+folder (`Path`) or `player_volume::hfs::Hfs`, an HFS+ partition the installer opens itself over the raw disk.
+`install::Disk::open_volume` gives the one to use; by default it is the folder `volume` gives, and on Windows an
+Apple-partitioned disk gets `Hfs` over its `Apple_HFS` partition (`hfs::partition`). The MIT crate `fs-mac` 0.2.6
+reads and edits the volume. On its own it writes its whole catalog, bitmap and volume header back in place, never
+marks the volume as being written, and keeps the journal empty without using it, so a pulled cable during a write
+leaves a volume `fsck_hfs` finds damaged at about half the cuts and one that has lost or mixed files at about a
+third. `Hfs` makes each step fs-mac takes one commit: a file's data goes to blocks the disk records as free, then
+the metadata fs-mac writes is held in memory, cut down to the sectors that change, and written through the
+volume's own journal as an HFS+ transaction, synced before and after the journal header says it is there, with
+`lastMountedVersion` set to `HFSJ` so macOS replays it. A volume with no journal gets a redo file in the state
+folder instead, named for the volume's creation date and size, synced before anything goes in place; the header is
+marked not cleanly unmounted first and written last. Opening the volume again replays the journal, or the redo file,
+before anything else, and refuses a dirty journal another system has mounted the volume over. A step never both
+frees blocks and takes new ones, so a file's new data never lands on blocks the volume on the disk still gives
+another file, and a write that replaces a file is a delete and a create, two commits, under the `.tmp` name. Windows
+still refuses a Mac-formatted player until the remaining Windows steps in ticket 0199's resolution are done.
+
 Whatever the table, the firmware area is then judged against two hashes in the model entry, `stock_osos_sha256` and `stock_aupd_sha256`, so recognising a player needs
 no stock binary: the directory version and `aupd` decide the build, as above; an `osos` that is Apple's means no
 RainbOS; and Rockbox's loader is found as the command line finds it. The name comes from the iTunesDB's master

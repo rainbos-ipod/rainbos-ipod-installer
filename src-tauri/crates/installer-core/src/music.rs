@@ -7,8 +7,9 @@
 
 use crate::{backup, store, volume};
 use album_art::itunesdb::{self, Track};
+use player_volume::Volume;
 use std::collections::HashSet;
-use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 pub use album_art::DB_PATH;
@@ -45,52 +46,48 @@ pub struct Repaired {
     pub backup: Option<PathBuf>,
 }
 
-fn err(path: &Path, e: impl std::fmt::Display) -> String {
-    format!("{}: {e}", path.display())
+fn err<V: Volume + ?Sized>(volume: &V, rel: &str, e: impl std::fmt::Display) -> String {
+    format!("{}: {e}", volume.show(rel))
 }
 
-/// A track's path as a path under the volume, or `None` for one that could name anything outside it.
-fn relative(db_path: &str) -> Option<PathBuf> {
+/// A track's path as a path under the volume, with `/`, or `None` for one that could name anything outside it.
+fn relative(db_path: &str) -> Option<String> {
     let parts: Vec<&str> = db_path.split(':').filter(|p| !p.is_empty()).collect();
     let safe = !parts.is_empty() && parts.iter().all(|p| *p != "." && *p != ".." && !p.contains('/'));
-    safe.then(|| parts.iter().collect())
+    safe.then(|| parts.join("/"))
 }
 
 /// The real size of each track's file, `None` when it is missing.
-fn sizes(volume: &Path, tracks: &[Track]) -> Vec<Option<u64>> {
+fn sizes<V: Volume + ?Sized>(volume: &V, tracks: &[Track]) -> Vec<Option<u64>> {
     tracks
         .iter()
-        .map(|t| relative(&t.path).and_then(|rel| fs::metadata(volume.join(rel)).ok()).filter(|m| m.is_file()).map(|m| m.len()))
+        .map(|t| relative(&t.path).and_then(|rel| volume.stat(&rel).ok()).filter(|m| !m.dir).map(|m| m.len))
         .collect()
 }
 
-fn read(volume: &Path) -> Result<(Vec<u8>, Vec<Track>), String> {
-    let path = volume.join(DB_PATH);
-    let db = fs::read(&path).map_err(|e| err(&path, e))?;
-    let tracks = itunesdb::tracks(&db).map_err(|e| err(&path, e))?;
+fn read<V: Volume + ?Sized>(volume: &V) -> Result<(Vec<u8>, Vec<Track>), String> {
+    let db = volume.read(DB_PATH).map_err(|e| err(volume, DB_PATH, e))?;
+    let tracks = itunesdb::tracks(&db).map_err(|e| err(volume, DB_PATH, e))?;
     Ok((db, tracks))
 }
 
 /// The files under `iPod_Control/Music`, relative to the volume with `/`, leaving out names starting with a dot,
 /// such as macOS's `._` files.
-fn music_files(volume: &Path) -> Result<Vec<String>, String> {
+fn music_files<V: Volume + ?Sized>(volume: &V) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut dirs = vec![MUSIC_DIR.to_string()];
     while let Some(rel) = dirs.pop() {
-        let dir = volume.join(&rel);
-        let entries = match fs::read_dir(&dir) {
+        let entries = match volume.list(&rel) {
             Ok(e) => e,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(err(&dir, e)),
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(err(volume, &rel, e)),
         };
         for entry in entries {
-            let entry = entry.map_err(|e| err(&dir, e))?;
-            let name = entry.file_name().to_string_lossy().into_owned();
+            let name = entry.name;
             if name.starts_with('.') {
                 continue;
             }
-            let kind = entry.file_type().map_err(|e| err(&entry.path(), e))?;
-            if kind.is_dir() {
+            if entry.dir {
                 dirs.push(format!("{rel}/{name}"));
             } else {
                 out.push(format!("{rel}/{name}"));
@@ -102,14 +99,14 @@ fn music_files(volume: &Path) -> Result<Vec<String>, String> {
 }
 
 /// True when `RainbOS/version.txt` exists and the database is version 0x75 and was written after it.
-fn written_by_apple_sync(volume: &Path, db: &[u8]) -> bool {
-    let modified = |rel: &str| fs::metadata(volume.join(rel)).and_then(|m| m.modified()).ok();
+fn written_by_apple_sync<V: Volume + ?Sized>(volume: &V, db: &[u8]) -> bool {
+    let modified = |rel: &str| volume.stat(rel).ok().and_then(|m| m.modified);
     itunesdb::version(db) == Ok(APPLE_SYNC_VERSION)
         && matches!((modified(DB_PATH), modified(volume::VERSION_PATH)), (Some(db), Some(rainbos)) if db > rainbos)
 }
 
 /// Compares the database on `volume` with the music files there. Only reads.
-pub fn check(volume: &Path) -> Result<Check, String> {
+pub fn check<V: Volume + ?Sized>(volume: &V) -> Result<Check, String> {
     let (db, tracks) = read(volume)?;
     let real = sizes(volume, &tracks);
     let mut check = Check { tracks: tracks.len(), wrong: vec![], missing: vec![], unlisted: vec![], apple_sync: false };
@@ -119,9 +116,8 @@ pub fn check(volume: &Path) -> Result<Check, String> {
             continue;
         }
         if let Some(rel) = relative(&t.path) {
-            // FAT ignores case, so a file is listed whatever case the database spells it in.
-            let parts: Vec<_> = rel.iter().map(|p| p.to_string_lossy()).collect();
-            listed.insert(parts.join("/").to_lowercase());
+            // FAT and HFS+ ignore case, so a file is listed whatever case the database spells it in.
+            listed.insert(rel.to_lowercase());
         }
         match real {
             None => check.missing.push(t.path.clone()),
@@ -137,7 +133,7 @@ pub fn check(volume: &Path) -> Result<Check, String> {
 /// Sets each track's recorded size to its file's, after saving the database as it was under `player`'s backups in
 /// `state_dir`. Writes nothing, and takes no backup, when every size already matches. A file too large for the
 /// field, which FAT32 cannot hold, is left alone.
-pub fn repair(volume: &Path, state_dir: &Path, player: &str) -> Result<Repaired, String> {
+pub fn repair<V: Volume + ?Sized>(volume: &V, state_dir: &Path, player: &str) -> Result<Repaired, String> {
     let (mut db, tracks) = read(volume)?;
     let original = db.clone();
     let mut fixed = 0;
@@ -152,7 +148,7 @@ pub fn repair(volume: &Path, state_dir: &Path, player: &str) -> Result<Repaired,
         return Ok(Repaired { fixed, backup: None });
     }
     let path = store::new_database_backup(state_dir, player)?;
-    backup::save(&path, &original, &volume.join(DB_PATH).to_string_lossy(), None)?;
+    backup::save(&path, &original, &volume.show(DB_PATH), None)?;
     volume::put(volume, DB_PATH, &db)?;
     Ok(Repaired { fixed, backup: Some(path) })
 }

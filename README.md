@@ -198,6 +198,9 @@ that finds Apple's file in a Downloads folder and accepts it. `RAINBOW_MUSIC_VOL
 volume such as `/Volumes/PLAYLIST`, adds a test that checks its music database's sizes, reading only. On a Mac,
 `RAINBOW_SCRATCH_MAC_DIR`, set to a folder outside the repository, adds a test that builds a Mac-formatted disk
 image there with `hdiutil`, attaches it, and installs, updates, recovers and restores on it.
+`RAINBOW_SCRATCH_HFS_DIR`, set the same way, adds the HFS+ writer's test against Apple's tools: journaled and
+non-journaled volumes made with `hdiutil`, the installer's kind of work cut at writes spread through it
+(`RAINBOW_HFS_CUTS`, 24 by default), and `fsck_hfs` and a macOS mount afterwards.
 
 ## Documentation
 
@@ -212,7 +215,7 @@ image there with `hdiutil`, attaches it, and installs, updates, recovers and res
 | Path | What lives there |
 |---|---|
 | `src/` | The app's screens, in React and TypeScript. `backend/seam.ts` is the one seam of named commands they call, `flow/` moves the window from step to step, `ui/` draws it, with each model's iPod drawing in `ui/looks.ts`, and `dev/` holds the mock player and its scenario switch, which only development builds include. `package.json`, `vite.config.ts` and `index.html` at the top level build it. |
-| `src-tauri/` | Rust workspace. `firmware-format` parses and assembles firmware areas, `injector` moves bytes (files, and raw disks through `authopen`), `installer-core` holds model entries, input checks, patch files, release folders and downloading a release from GitHub, the build, backups and the backup store, the intent record, finding and recognising an attached player, installing a release on one, firmware area and data volume, recovering an install that stopped part way and putting back any saved copy, and checking and repairing the music database's file sizes, `album-art` reads a player's `iTunesDB` and converts iOpenPod's thumbnails, or else the pictures embedded in its music, into the album-art extension's `covers.bin`, `rainbow-installer` is the command line, and `app` is the Tauri app, whose commands answer the seam in `src/backend/seam.ts`. Model entries are data files compiled in. |
+| `src-tauri/` | Rust workspace. `firmware-format` parses and assembles firmware areas, `injector` moves bytes (files, and raw disks through `authopen`), `installer-core` holds model entries, input checks, patch files, release folders and downloading a release from GitHub, the build, backups and the backup store, the intent record, finding and recognising an attached player, installing a release on one, firmware area and data volume, recovering an install that stopped part way and putting back any saved copy, and checking and repairing the music database's file sizes, `album-art` reads a player's `iTunesDB` and converts iOpenPod's thumbnails, or else the pictures embedded in its music, into the album-art extension's `covers.bin`, `player-volume` is the music volume as a mounted folder or an HFS+ partition the installer writes itself, crash-safe through the volume's journal or a redo file, `rainbow-installer` is the command line, and `app` is the Tauri app, whose commands answer the seam in `src/backend/seam.ts`. Model entries are data files compiled in. |
 | `docs/` | The installer's architecture and its spec. |
 | `scripts/` | `build-mac.sh`, `build-linux.sh` and `build-windows.sh` build the releases, and `release.mjs` checks an app tag, names the files and fills in the release notes. |
 | `.github/` | The release workflow and the release notes' template. |
