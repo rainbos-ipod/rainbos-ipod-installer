@@ -146,7 +146,8 @@ model from the device, which firmware format its firmware area uses, where that 
 screen, and a measured memory allowance. It holds no feature addresses. It holds no chip family. Each entry is a
 TOML file in `src-tauri/crates/installer-core/models/`, and `model::all()` is the list of them compiled into the
 app (ticket 0182). An entry also lists `map_block_sizes`, the block sizes of an Apple partition map its firmware
-reads: 512 on the 4G mono, since 3.1.1 mounts nothing from a map of 2048-byte blocks (ticket 0195). A later model
+reads: 512 on the 4G mono, since 3.1.1 mounts nothing from a map of 2048-byte blocks (ticket 0195), and 512 on the
+mini 2G, whose 1.4.1 does the same in rainbow-emu (ticket 0189). A later model
 such as the 5.5G Video may list 2048. The 4G mono, the mini 2G (`ipod-mini-2g.toml`, ticket 0184), the 4G
 Color (`ipod-4g-color.toml`, ticket 0186) the 3G (`ipod-3g.toml`, ticket 0187) and the two Videos
 (`ipod-video-5g.toml` and `ipod-video-5-5g.toml`, ticket 0185) have entries. No code outside that list names an entry: the watcher, the app's commands, the command-line tool and the Windows
@@ -330,6 +331,14 @@ disk whose sector 0 starts `ER`, firmware that isn't the supported build or an a
 its reason and gives the same advice (`recognise::on_a_mac`), since the format would stop an install anyway. On
 macOS and Linux such a refusal says only what is wrong, as for any player. Windows waits for a userspace HFS+
 writer (ticket 0199). The research is `rainbos-4g`'s `docs/research/hfs-formatted-players.md`.
+
+None of this names a model: an entry that lists a block size in `map_block_sizes` gets it. The mini 2G does (ticket
+0189), so a Mac-formatted mini installs on macOS and Linux and Windows refuses it in the same words as a 4G mono. Its
+`Apple_MDFW` partition is 32 MiB on a MacPod as Pixo Plus reads one (unchecked), against 41,094,144 bytes on a
+WinPod; `aupd` moved to `0x34F600` ends 4.3 MiB in, so the core's layout fits either. `tests/mini_2g.rs` builds a
+Mac-formatted mini from Apple's restore image and installs, updates and restores on it through the HFS+ writer and,
+on a Mac, through `diskutil` on an attached image; those tests need `RAINBOW_MINI_2G_STOCK` (see the file's
+comment).
 
 **The music volume on Linux** (ticket 0198). The kernel's `hfsplus` driver mounts a volume read-write only when its
 header has the cleanly-unmounted bit and lacks the software-lock and journaled bits; `force` overrides the lock and
@@ -826,8 +835,8 @@ the injector.
   single player, and family routing to different updater files was a packaging decision, so equal layout is
   likely and unverified.
 - Whether a firmware partition is ever found somewhere other than MBR entry 0 or, on a Mac-formatted player, the
-  `Apple_MDFW` partition. A Mac-formatted 4G mono's map, its block size and its `Apple_MDFW` size need a player
-  restored on a Mac.
+  `Apple_MDFW` partition. A Mac-formatted 4G mono's or mini 2G's map, its block size and its `Apple_MDFW` size need
+  a player restored on a Mac.
 - Whether other 4G mono players share the development player's USB identity, `05ac:1203` in disk mode, recorded on
   2026-12-03 in ticket 0032.
 - Whether Finder's "needs to be restored" dialog is what blocks disk reads on a 4G in disk mode. One read failed

@@ -25,7 +25,10 @@ stock_aupd_sha256 = "2d1428b7b0d887263a42d5bb731ce4752272219cd1d005458a9188350a1
 # MBR entry 0, per Rockbox's mini 2G rescue tables for 4 GB and 6 GB. Needs a player to confirm.
 firmware_partition = 0
 
-# A Mac-formatted mini is 0189's work, so no Apple partition map is read yet.
+# A Mac formats the player with an Apple partition map instead, the firmware in its Apple_MDFW partition (ticket
+# 0189). In rainbow-emu 1.4.1 mounts the HFS+ volume of a map with 512-byte blocks and shows no library from the same
+# disk with 2048-byte blocks, as 3.1.1 does on the 4G mono. The map's real block size needs a player.
+map_block_sizes = [512]
 
 # Where Rockbox's ipodpatcher puts aupd with the current mini 2G loader, 0x343400 + 0xC200. Whether a factory mini
 # keeps anything there, and whether 1.4.1 boots aupd from there, needs a player.
