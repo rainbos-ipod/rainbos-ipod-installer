@@ -201,7 +201,12 @@ volume such as `/Volumes/PLAYLIST`, adds a test that checks its music database's
 image there with `hdiutil`, attaches it, and installs, updates, recovers and restores on it.
 `RAINBOW_SCRATCH_HFS_DIR`, set the same way, adds the HFS+ writer's test against Apple's tools: journaled and
 non-journaled volumes made with `hdiutil`, the installer's kind of work cut at writes spread through it
-(`RAINBOW_HFS_CUTS`, 24 by default), and `fsck_hfs` and a macOS mount afterwards.
+(`RAINBOW_HFS_CUTS`, 24 by default), and `fsck_hfs` and a macOS mount afterwards. On Windows, run as
+administrator, `RAINBOW_SCRATCH_DISK` names a scratch virtual disk holding a FAT32 volume and
+`RAINBOW_SCRATCH_MAC_DISK` an empty one, such as `PhysicalDrive2`, as CI makes them with `diskpart`; the tests lay
+them out as a Windows-formatted and a Mac-formatted iPod's and install, update, recover and restore on them.
+`RAINBOW_SCRATCH_MAC_OUT` names a file to save the Mac-formatted disk to afterwards, which CI checks with
+`fsck_hfs` on a Mac.
 
 ## Documentation
 

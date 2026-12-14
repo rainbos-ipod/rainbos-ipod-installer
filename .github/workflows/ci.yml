@@ -83,9 +83,41 @@ jobs:
           Get-Partition -DiskNumber $disk.Number | Format-Table -AutoSize
           "RAINBOW_SCRATCH_DISK=PhysicalDrive$($disk.Number)" >> $env:GITHUB_ENV
 
+      # An empty scratch virtual disk, with no partition table, which the Windows disk tests lay out as a
+      # Mac-formatted iPod's: an Apple partition map, which Windows mounts nothing from, and an HFS+ volume the
+      # installer writes itself. The test saves the disk afterwards for fsck_hfs on a Mac, in the job below.
+      - name: Make a scratch virtual disk for a Mac-formatted iPod
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vhd = Join-Path $env:RUNNER_TEMP 'scratch-mac-ipod.vhd'
+          $script = Join-Path $env:RUNNER_TEMP 'scratch-mac-ipod.txt'
+          @(
+            "create vdisk file=`"$vhd`" maximum=64 type=fixed",
+            "select vdisk file=`"$vhd`"",
+            'attach vdisk'
+          ) | Set-Content -Encoding ascii $script
+          diskpart /s $script
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $disk = Get-DiskImage -ImagePath $vhd | Get-Disk
+          if ($disk.IsOffline) { Set-Disk -Number $disk.Number -IsOffline $false }
+          if ($disk.IsReadOnly) { Set-Disk -Number $disk.Number -IsReadOnly $false }
+          Get-Disk -Number $disk.Number | Format-Table -AutoSize
+          "RAINBOW_SCRATCH_MAC_DISK=PhysicalDrive$($disk.Number)" >> $env:GITHUB_ENV
+          "RAINBOW_SCRATCH_MAC_OUT=$(Join-Path $env:RUNNER_TEMP 'mac-formatted-disk.img')" >> $env:GITHUB_ENV
+
       - name: Rust tests
         working-directory: src-tauri
         run: cargo test --workspace --no-fail-fast
+
+      - name: Keep the Mac-formatted disk Windows wrote
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-mac-formatted-disk
+          path: ${{ runner.temp }}/mac-formatted-disk.img
+          if-no-files-found: error
+          retention-days: 7
 
       # Linux's disk tests: loop devices standing in for an iPod, opened, unmounted and mounted through udisks as
       # root, and refused to an ordinary user. The runner has passwordless sudo, and no real disk is touched. The
@@ -103,3 +135,25 @@ jobs:
           chmod o+x "$HOME"
           trap 'sudo chown -R "$(id -u):$(id -g)" target' EXIT
           sudo RAINBOW_LOOP_TESTS=1 "$bin"
+
+  # Apple's fsck_hfs on the Mac-formatted disk the Windows tests installed on, updated and restored through the
+  # installer's own HFS+ writer. The image is attached without mounting its volumes.
+  fsck-windows-hfs:
+    name: fsck_hfs on the volume Windows wrote
+    needs: test
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-mac-formatted-disk
+
+      - name: Check the volume
+        run: |
+          said=$(hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage mac-formatted-disk.img)
+          echo "$said"
+          disk=$(echo "$said" | awk 'NR == 1 { print $1 }')
+          trap 'hdiutil detach "$disk"' EXIT
+          volume=$(echo "$said" | awk '$2 == "Apple_HFS" { print $1 }')
+          test -n "$volume"
+          /sbin/fsck_hfs -fn "$volume"

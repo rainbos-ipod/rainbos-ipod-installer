@@ -812,6 +812,9 @@ impl Disk for Cut {
     fn volume(&mut self) -> Result<PathBuf, String> {
         self.disk.volume()
     }
+    fn open_volume(&mut self) -> Result<Box<dyn player_volume::Volume + Send>, String> {
+        self.disk.open_volume()
+    }
 }
 
 /// Lays a scratch disk out as an iPod's: `area` as the firmware area at LBA 63 in MBR entry 0, and the FAT32
@@ -876,6 +879,9 @@ fn installs_updates_recovers_and_restores_on_a_scratch_windows_disk() {
     let mut sector0 = vec![0u8; injector::SECTOR];
     whole.read_at(0, &mut sector0).unwrap();
     drop(whole);
+    // The screens read the mounted folder, as before, and no handle to the disk is kept.
+    let shown = platform::music_volume(&bsd, false).expect("the volume is mounted").unwrap().show("RainbOS");
+    assert_eq!(shown, volume.join("RainbOS").display().to_string());
     let layout = recognise::disk_layout(&sector0, &model()).unwrap();
     assert_eq!((layout.firmware.start_lba, layout.data_index), (63, 1));
     assert_eq!(firmware_area_of(&bsd), stock);
@@ -929,6 +935,155 @@ fn installs_updates_recovers_and_restores_on_a_scratch_windows_disk() {
     drop(disk);
     assert_eq!(firmware_area_of(&bsd), stock);
     assert!(!volume.join("RainbOS").exists());
+}
+
+/// Lays a scratch disk out as a Mac-formatted iPod's: an Apple partition map of 512-byte blocks, `area` as the
+/// Apple_MDFW partition at block 64, and `volume`, an HFS+ volume, as the Apple_HFS partition after it, which Windows
+/// doesn't mount. Refuses a disk of 1 GB or more, which is no scratch disk, and one with a partition table, which
+/// may hold something. Returns where the volume ends, in bytes.
+#[cfg(windows)]
+fn lay_out_as_mac_ipod(number: u32, size: u64, area: &[u8], volume: &[u8]) -> u64 {
+    assert!(size > 0 && size < 1 << 30, "PhysicalDrive{number} is {size} bytes, too big for a scratch disk");
+    let disk = fs::OpenOptions::new().read(true).write(true).open(platform::pnp::disk_path(number)).unwrap();
+    let sector0 = injector::disk::read_sector0(&disk).unwrap();
+    assert!(sector0[510..] != [0x55, 0xaa], "PhysicalDrive{number} has a master boot record; the test wants an empty disk");
+    let (sectors, volume_sectors) = ((area.len() / injector::SECTOR) as u32, (volume.len() / injector::SECTOR) as u32);
+    let map = [("Apple_partition_map", 1, 63), ("Apple_MDFW", 64, sectors), ("Apple_HFS", 64 + sectors, volume_sectors)];
+    let mut head = injector::disk::synthetic_apple_map(512, &map);
+    head.resize(64 * injector::SECTOR, 0);
+    let end = (64 + sectors as u64 + volume_sectors as u64) * injector::SECTOR as u64;
+    assert!(end <= size, "the scratch disk is too small");
+    injector::write_all_at(&disk, &head, 0).unwrap();
+    injector::write_all_at(&disk, area, 64 * injector::SECTOR as u64).unwrap();
+    injector::write_all_at(&disk, volume, (64 + sectors as u64) * injector::SECTOR as u64).unwrap();
+    disk.sync_all().unwrap();
+    end
+}
+
+/// What the watcher, the player and music screens, an install, an update, a recovery and a restore do on a
+/// Mac-formatted scratch virtual disk, when `RAINBOW_SCRATCH_MAC_DISK` names an empty one, such as `PhysicalDrive3`.
+/// CI attaches one with `diskpart` and no partition table. The test lays it out as a Mac-formatted iPod's, with an
+/// HFS+ volume with no journal as fs-mac makes it, and the installer writes the volume through its own HFS+ writer.
+/// With `RAINBOW_SCRATCH_MAC_OUT` set it saves the disk there afterwards, for `fsck_hfs` on a Mac. Never point it at
+/// an iPod or any disk that holds something.
+#[cfg(windows)]
+#[test]
+fn installs_updates_recovers_and_restores_on_a_mac_formatted_scratch_windows_disk() {
+    use installer_core::recognise::{self, Scheme};
+    use installer_core::usb::Identity;
+    use installer_core::watch::{Computer, UsbDisk};
+    use installer_core::intent;
+    use player_volume::{testing, Volume};
+    let Ok(name) = std::env::var("RAINBOW_SCRATCH_MAC_DISK") else {
+        eprintln!("skipped: set RAINBOW_SCRATCH_MAC_DISK");
+        return;
+    };
+    let number = platform::pnp::disk_number(&name).expect("RAINBOW_SCRATCH_MAC_DISK names a disk");
+    let bsd = platform::pnp::disk_name(number);
+    let usb = UsbDisk { bsd: bsd.clone(), usb: Identity { vendor: 0x05ac, product: 0x1203, name: "iPod".into() }, serial: None };
+    let stock = synthetic::stock();
+    let size = platform::Host.describe(&usb).size;
+
+    // The volume, with the SysInfo a player writes, made in memory.
+    let (dev, cable) = testing::CutDevice::new(testing::blank(16 << 20), None, 1);
+    let redo = folder("windows-mac-redo");
+    let (made, _) = player_volume::hfs::Hfs::open(Box::new(dev), "made", &redo).unwrap();
+    made.create_dir_all("iPod_Control/Device").unwrap();
+    made.write("iPod_Control/Device/SysInfo", b"buildID: 0x03118000 (3.1.1)\n").unwrap();
+    drop(made);
+    let end = lay_out_as_mac_ipod(number, size, &stock, &cable.image());
+
+    // What the watcher reads: a disk that isn't on USB and has no drive letter, and a Mac-formatted iPod's layout,
+    // which Windows installs on. The read keeps its handle, so the player's software is read from the volume.
+    assert_eq!(platform::identity(&bsd), Ok(None));
+    assert!(platform::Host.ipods().unwrap().iter().all(|d| d.bsd != bsd));
+    assert_eq!(platform::mount_point(&bsd), None);
+    assert_eq!(platform::Host.describe(&usb).software, None, "nothing reads the volume before the watcher's read");
+    let mut whole = platform::Host.open(&usb, size).unwrap();
+    let mut head = vec![0u8; injector::disk::HEAD];
+    whole.read_at(0, &mut head).unwrap();
+    drop(whole);
+    let layout = recognise::disk_layout(&head, &model()).unwrap();
+    assert_eq!((layout.scheme, layout.firmware.start_lba, layout.data_index), (Scheme::Apple, 64, 2));
+    assert_eq!(recognise::installable(&layout, &model()), Ok(()));
+    assert_eq!(firmware_area_of(&bsd), stock);
+    let described = platform::Host.describe(&usb);
+    assert_eq!((described.software.as_deref(), described.rainbos), (Some("3.1.1"), None));
+
+    let dir = folder("windows-mac-disk");
+    let state = dir.join("state");
+    let first = release(&dir, 0x1000, "c0ffee00");
+    let artists = ids(&["album-artists"]);
+    let music = || platform::music_volume(&bsd, false).expect("the Mac-formatted volume is opened").unwrap();
+
+    // An install writes the firmware area, then the volume through the same handle.
+    let mut disk = platform::HostDisk::scratch(&bsd, model());
+    let done = install::run(&mut disk, &model(), &state, &request(&first, &stock, &artists, false), &mut |_| {}).unwrap();
+    drop(disk);
+    let installed = firmware_area_of(&bsd);
+    let osos = parse(&installed).unwrap().find("osos").unwrap().data();
+    assert_eq!(&installed[osos][0x1000..], [0xc0, 0xff, 0xee, 0x00]);
+    assert_eq!(fs::read(done.backup.unwrap()).unwrap(), stock);
+    assert_eq!(platform::mount_point(&bsd), None);
+    assert_eq!(volume::extensions(&music()).unwrap(), artists);
+    assert_eq!(platform::Host.describe(&usb).rainbos.as_deref(), Some("0.2"));
+
+    // An update that changes only the features leaves the firmware area alone and opens the disk only to write the
+    // volume.
+    let both = ids(&["album-artists", "album-art"]);
+    let on_player = osos_sha(&installed);
+    let req = Request { osos_on_player: Some(&on_player), ..request(&first, &stock, &both, false) };
+    let mut disk = platform::HostDisk::scratch(&bsd, model());
+    assert!(install::run(&mut disk, &model(), &state, &req, &mut |_| {}).unwrap().backup.is_none());
+    drop(disk);
+    assert_eq!(firmware_area_of(&bsd), installed);
+    assert_eq!(volume::extensions(&music()).unwrap(), ids(&["album-art", "album-artists"]));
+    assert!(music().stat(volume::ART_DIR).is_ok_and(|s| s.dir));
+
+    // A write cut off part way leaves the volume as it was, and recovery writes the backup taken before it.
+    let second = versioned(&dir, "0.3", 0x1000, "deadbeef0badf00d");
+    let mut cut = Cut { disk: platform::HostDisk::scratch(&bsd, model()), writes: 1 };
+    let err = install::run(&mut cut, &model(), &state, &request(&second, &stock, &artists, false), &mut |_| {}).unwrap_err();
+    assert!(err.starts_with("Writing stopped part way"), "{err}");
+    drop(cut);
+    assert_ne!(firmware_area_of(&bsd), installed);
+    let mut disk = platform::HostDisk::scratch(&bsd, model());
+    recover::run(&mut disk, &model(), &state, PLAYER, &mut |_| {}).unwrap();
+    drop(disk);
+    assert_eq!(firmware_area_of(&bsd), installed);
+    assert_eq!(volume::version(&music()).as_deref(), Some("0.2"));
+
+    // Apple's software goes back from the first copy saved, and RainbOS's folder with it when asked.
+    let saved = recover::saved(&state, PLAYER, &model());
+    let apple = saved.iter().find(|s| s.firmware.as_ref().is_some_and(|f| f.stock_osos)).expect("a copy of Apple's software");
+    let mut disk = platform::HostDisk::scratch(&bsd, model());
+    recover::put_back(&mut disk, &model(), &state, PLAYER, &apple.name, true, &mut |_| {}).unwrap();
+    drop(disk);
+    assert_eq!(firmware_area_of(&bsd), stock);
+    let after = music();
+    assert!(after.stat("RainbOS").is_err());
+    assert_eq!(after.read("iPod_Control/Device/SysInfo").unwrap(), b"buildID: 0x03118000 (3.1.1)\n");
+    drop(after);
+
+    // Every change finished, so no redo file is left, and fs-mac's own check finds the volume whole.
+    let redo_files: Vec<_> = fs::read_dir(intent::state_dir())
+        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".redo")).collect())
+        .unwrap_or_default();
+    assert_eq!(redo_files, Vec::<String>::new());
+    let disk = fs::File::open(platform::pnp::disk_path(number)).unwrap();
+    let mut bytes = vec![0u8; end as usize];
+    for (i, chunk) in bytes.chunks_mut(1 << 20).enumerate() {
+        injector::read_exact_at(&disk, chunk, (i << 20) as u64).unwrap();
+    }
+    drop(disk);
+    let p = player_volume::hfs::partition(&bytes[..injector::disk::HEAD]).unwrap().unwrap();
+    let volume_bytes = bytes[p.start_lba as usize * injector::SECTOR..].to_vec();
+    let (checked, _) =
+        player_volume::hfs::Hfs::open(Box::new(testing::CutDevice::new(volume_bytes, None, 1).0), "checked", &redo).unwrap();
+    assert_eq!(checked.check().unwrap(), Vec::<String>::new());
+    if let Some(out) = std::env::var_os("RAINBOW_SCRATCH_MAC_OUT") {
+        fs::write(out, &bytes).unwrap();
+    }
 }
 
 /// A disk image attached as a disk, detached again when dropped, even after a failed assertion.
