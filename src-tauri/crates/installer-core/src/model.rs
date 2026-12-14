@@ -21,6 +21,9 @@ pub struct StockDownload {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Model {
+    /// The id extensions list in `models` to say they are for this model, such as `ipod-4g-mono`: the entry's file
+    /// name.
+    pub id: String,
     pub name: String,
     pub build: String,
     /// The firmware format of the model's firmware area, by the format's own name.
@@ -67,11 +70,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_entry_has_its_own_name() {
-        let names: Vec<String> = all().into_iter().map(|m| m.name).collect();
-        let mut unique = names.clone();
-        unique.sort();
-        unique.dedup();
-        assert_eq!(unique.len(), names.len(), "{names:?}");
+    fn every_entry_has_its_own_name_and_id() {
+        for names in [all().into_iter().map(|m| m.name).collect::<Vec<_>>(), all().into_iter().map(|m| m.id).collect()] {
+            let mut unique = names.clone();
+            unique.sort();
+            unique.dedup();
+            assert_eq!(unique.len(), names.len(), "{names:?}");
+        }
+        assert_eq!(Model::ipod_4g_mono().id, "ipod-4g-mono");
     }
 }

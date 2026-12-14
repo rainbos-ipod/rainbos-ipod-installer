@@ -130,7 +130,7 @@ fn manifest(core: &[u8], minimum_app: &str) -> String {
     )
 }
 
-/// One catalog entry, its container served at its release download, with `extra` fields added.
+/// One catalog entry for the 4G mono, its container served at its release download, with `extra` fields added.
 fn entry(github: &GitHub, id: &str, version: &str, min_api: &str, sites: &[u32], extra: &str) -> String {
     let (major, minor) = version.split_once('.').unwrap();
     let container = rbx(id, sites, (major.parse().unwrap(), minor.parse().unwrap()));
@@ -138,7 +138,7 @@ fn entry(github: &GitHub, id: &str, version: &str, min_api: &str, sites: &[u32],
     github.put(&path, container.clone());
     format!(
         r#"{{"id": "{id}", "name": "{id} name", "description": "Does {id}.", "where": "Music › {id}", "version": "{version}",
-  "min_api": "{min_api}", "tag": "{id}/v{version}", "url": "{}{path}", "sha256": "{}", "size": {}{extra}}}"#,
+  "models": ["ipod-4g-mono"], "min_api": "{min_api}", "tag": "{id}/v{version}", "url": "{}{path}", "sha256": "{}", "size": {}{extra}}}"#,
         github.base,
         sha(&container),
         container.len()
@@ -186,7 +186,52 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn fetch(github: &GitHub, cache: &Path) -> Result<installer_core::release::Release, String> {
-    download::release(&github.source(), cache, APP, &Model::ipod_4g_mono()).map_err(|e| e.to_string())
+    fetch_for(github, cache, &Model::ipod_4g_mono())
+}
+
+fn fetch_for(github: &GitHub, cache: &Path, model: &Model) -> Result<installer_core::release::Release, String> {
+    download::release(&github.source(), cache, APP, model).map_err(|e| e.to_string())
+}
+
+/// A made-up second model, never shipped. It runs the 4G mono's Apple software, so the same release suits it.
+fn made_up() -> Model {
+    Model { id: "made-up-ipod".into(), name: "Made-up iPod".into(), ..Model::ipod_4g_mono() }
+}
+
+/// The ids of the extensions offered for `model`.
+fn offered(github: &GitHub, name: &str, model: &Model) -> Vec<String> {
+    fetch_for(github, &cache(name), model).unwrap().extensions.into_iter().map(|e| e.id).collect()
+}
+
+#[test]
+fn offers_only_the_extensions_that_list_the_players_model() {
+    let github = GitHub::start();
+    let for_models = |e: String, models: &str| e.replace(r#""models": ["ipod-4g-mono"]"#, &format!(r#""models": {models}"#));
+    let entries = [
+        entry(&github, "both", "1.0", "1.8", &[], "").replace(r#""ipod-4g-mono""#, r#""ipod-4g-mono", "made-up-ipod""#),
+        entry(&github, "mono-only", "1.0", "1.8", &[], ""),
+        for_models(entry(&github, "made-up-only", "1.0", "1.8", &[], ""), r#"["made-up-ipod"]"#),
+        for_models(entry(&github, "no-models", "1.0", "1.8", &[], ""), "[]"),
+    ];
+    published(&github, APP, &entries);
+    assert_eq!(offered(&github, "mono", &Model::ipod_4g_mono()), ["both", "mono-only"]);
+    assert_eq!(offered(&github, "made-up", &made_up()), ["both", "made-up-only"]);
+}
+
+#[test]
+fn refuses_a_catalog_entry_without_models_and_installs_the_rest() {
+    let github = GitHub::start();
+    let without = entry(&github, "up-next", "1.1", "1.8", &[], "").replace(r#""models": ["ipod-4g-mono"], "#, "");
+    let unreadable =
+        entry(&github, "lyrics", "1.0", "1.8", &[], "").replace(r#"["ipod-4g-mono"]"#, r#""ipod-4g-mono""#);
+    published(&github, APP, &[entry(&github, "hold-menu", "1.0", "1.8", &[], ""), without, unreadable]);
+    for (name, model) in [("no-models-mono", Model::ipod_4g_mono()), ("no-models-made-up", made_up())] {
+        let r = fetch_for(&github, &cache(name), &model).unwrap();
+        assert_eq!(r.core_patch.name, "RainbOS core");
+        let ids: Vec<_> = r.extensions.iter().map(|e| e.id.as_str()).collect();
+        let expected: &[&str] = if model.id == "ipod-4g-mono" { &["hold-menu"] } else { &[] };
+        assert_eq!(ids, expected);
+    }
 }
 
 #[test]
