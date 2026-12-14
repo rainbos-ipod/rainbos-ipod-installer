@@ -1,4 +1,5 @@
-// The notice about the iPod's music library, under the header, when its library is out of step with its music files.
+// The notice about the iPod's music library, under the header, when its library is out of step with its music files
+// or the features on it couldn't be read.
 import type { Installer, State } from "../flow/installer";
 import { musicNotice } from "./screen";
 

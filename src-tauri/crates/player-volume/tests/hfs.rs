@@ -1,7 +1,7 @@
 //! The HFS+ writer on volumes fs-mac makes in memory, on every system: the installer's kind of work, and a pulled
 //! cable at each of its writes.
 
-use player_volume::hfs::{Hfs, Opened, Redone};
+use player_volume::hfs::{Hfs, Opened, Redone, Unread};
 use player_volume::testing::{self, CutDevice};
 use player_volume::Volume;
 use std::io;
@@ -84,6 +84,44 @@ fn a_pulled_cable_anywhere_leaves_the_files_before_or_after_each_step() {
     assert!(finished > 0, "no cut came while a change was going in place");
 }
 
+
+/// A volume read only, as through a disk opened read-only, writes nothing: one whose redo file says a change didn't
+/// finish is refused as unfinished, so only an open to write finishes it, and a clean one reads and refuses changes.
+#[test]
+fn a_volume_opened_to_read_writes_nothing_and_leaves_an_unfinished_change_to_an_open_to_write() {
+    let image = seeded("read-only");
+    let (dev, cable) = CutDevice::new(image.clone(), None, 1);
+    let (v, _) = Hfs::open(Box::new(dev), "count", &scratch("read-only-count")).unwrap();
+    testing::work(&v).unwrap();
+    let writes = cable.writes();
+    let redo = scratch("read-only");
+    let left = (0..writes)
+        .find_map(|cut| {
+            let (dev, cable) = CutDevice::new(image.clone(), Some(cut), cut * 7919 + 3);
+            let (v, _) = Hfs::open(Box::new(dev), "cut", &redo).unwrap();
+            assert!(testing::work(&v).is_err());
+            (redo_files(&redo) == 1).then(|| cable.image())
+        })
+        .expect("a cut that leaves a redo file");
+
+    let (dev, cable) = CutDevice::new(left, None, 1);
+    let before = cable.image();
+    match Hfs::open_to_read(Box::new(dev), "read", &redo) {
+        Err(Unread::Unfinished(why)) => assert!(why.contains("didn't finish"), "{why}"),
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+    assert_eq!((cable.writes(), redo_files(&redo)), (0, 1));
+    assert!(cable.image() == before);
+
+    let (v, opened) = Hfs::open(Box::new(CutDevice::new(before, None, 1).0), "write", &redo).unwrap();
+    assert_eq!(opened.redone, Redone::Finished);
+    drop(v);
+    let (dev, cable) = CutDevice::new(cable.image(), None, 1);
+    let v = Hfs::open_to_read(Box::new(dev), "read", &redo).unwrap();
+    testing::steps_done(&v).unwrap();
+    assert_eq!(v.write("RainbOS/x.txt", b"x").unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(cable.writes(), 0);
+}
 
 #[test]
 fn finds_the_music_volume_in_an_apple_partition_map_and_nothing_in_an_mbr() {

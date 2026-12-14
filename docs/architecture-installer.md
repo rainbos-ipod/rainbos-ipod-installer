@@ -213,6 +213,16 @@ sees one prompt. An update that leaves the firmware alone, a music repair, and a
 each open the whole disk for writing once too. While the installer holds a handle to the disk, Windows may refuse
 to eject the player; closing the installer lets it go.
 
+Reading through the kept handle writes nothing (`Hfs::open_to_read`). A volume with a change that didn't finish, a
+redo file on this computer or a transaction in its journal, which a pulled cable during the features step leaves,
+can't be read before the change is finished, and finishing it writes, so the screens say "the last change to it
+didn't finish, and installing, updating or putting back a saved copy finishes it". The app goes on without the
+features on the player: it shows that in the music notice, ticks nothing as installed, and still offers the install
+and Put back a saved copy. An install opens the volume through its write handle right after it opens the firmware
+area and before anything is written (`install::Disk::ready_volume`), which finishes such a change, so a volume the
+writer can't open stops the install with the player's software unchanged. A restore doesn't ask this: it writes the
+firmware back whatever the volume's state, and reports a volume it couldn't tidy.
+
 ## Inputs
 
 The person running the installer supplies the firmware for the supported build, and the installer checks its

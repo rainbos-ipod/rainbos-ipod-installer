@@ -39,6 +39,17 @@ pub struct Hfs {
     inner: Mutex<Inner>,
 }
 
+/// Why `Hfs::open_to_read` didn't open a volume.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unread {
+    /// A change that didn't finish is waiting: a transaction in the volume's journal, or a redo file on this
+    /// computer. Reading the volume before it is finished could read a catalog that is part old and part new, and
+    /// finishing it writes, so only `Hfs::open` finishes it.
+    Unfinished(String),
+    /// Anything else that stops `Hfs::open` too.
+    Failed(String),
+}
+
 struct Inner {
     fs: HfsPlusFilesystem<Sectors>,
     sectors: Sectors,
@@ -51,6 +62,8 @@ struct Inner {
     opened: Option<(String, Arc<Vec<u8>>)>,
     /// Why the volume on the disk may no longer be what `fs` holds: a change that didn't finish.
     broken: Option<String>,
+    /// Opened by `open_to_read`, so every change is refused.
+    read_only: bool,
 }
 
 struct Shared(Arc<Vec<u8>>);
@@ -85,17 +98,30 @@ impl Hfs {
     /// pulled cable stopped. A journaled volume's own journal is replayed instead. Refuses a case-sensitive (HFSX)
     /// volume and one whose journal holds changes that a system that doesn't journal has mounted it over since.
     pub fn open(dev: Box<dyn BlockDevice + Send>, name: &str, redo_dir: &Path) -> Result<(Hfs, Opened), String> {
-        Self::open_with(dev, name, Some(redo_dir))
+        Self::open_with(dev, name, Some(redo_dir), false).map_err(Unread::into_message)
+    }
+
+    /// Opens the volume to read it only, through a device that may refuse writes, such as a disk opened read-only.
+    /// It writes nothing, and every change to it is refused. Where `open` would first finish a change that didn't
+    /// finish, this refuses the volume as `Unread::Unfinished` instead.
+    pub fn open_to_read(dev: Box<dyn BlockDevice + Send>, name: &str, redo_dir: &Path) -> Result<Hfs, Unread> {
+        Self::open_with(dev, name, Some(redo_dir), true).map(|(h, _)| h)
     }
 
     /// Opens it as fs-mac on its own would write it, in place, for measuring that against a pulled cable.
     #[doc(hidden)]
     pub fn open_in_place(dev: Box<dyn BlockDevice + Send>, name: &str) -> Result<Hfs, String> {
-        Self::open_with(dev, name, None).map(|(h, _)| h)
+        Self::open_with(dev, name, None, false).map(|(h, _)| h).map_err(Unread::into_message)
     }
 
-    fn open_with(dev: Box<dyn BlockDevice + Send>, name: &str, redo: Option<&Path>) -> Result<(Hfs, Opened), String> {
-        let fail = |e: String| format!("{name}: {e}");
+    fn open_with(
+        dev: Box<dyn BlockDevice + Send>,
+        name: &str,
+        redo: Option<&Path>,
+        read_only: bool,
+    ) -> Result<(Hfs, Opened), Unread> {
+        let unfinished = |e: &str| Unread::Unfinished(format!("{name}: {e}"));
+        let fail = |e: String| Unread::Failed(format!("{name}: {e}"));
         let len = dev.len();
         if len < 4 * S || len % S != 0 {
             return Err(fail(format!("{len} bytes is no HFS+ volume")));
@@ -124,6 +150,9 @@ impl Hfs {
                                 .into(),
                         ));
                     }
+                    if read_only {
+                        return Err(unfinished("its journal holds a change that isn't written in place yet"));
+                    }
                     opened.replayed = replay(&sectors, &mut j, len).map_err(fail)?;
                 }
                 if redo.is_some() { Safety::Journal(j) } else { Safety::InPlace }
@@ -131,14 +160,20 @@ impl Hfs {
             (None, Some(dir)) => {
                 // Its creation date and size name the volume; neither changes while it lives.
                 let path = dir.join(format!("hfs-{:08x}-{:08x}.redo", be32(&vh, 16), be32(&vh, 44)));
-                opened.redone = journal::redo(&mut sectors.lock(), &path).map_err(|e| fail(e.to_string()))?;
+                if read_only && path.exists() {
+                    return Err(unfinished(&format!("{} holds a change that didn't finish", path.display())));
+                }
+                if !read_only {
+                    opened.redone = journal::redo(&mut sectors.lock(), &path).map_err(|e| fail(e.to_string()))?;
+                }
                 Safety::Redo(path)
             }
             (None, None) => Safety::InPlace,
         };
         let mut fs = HfsPlusFilesystem::open_sized(sectors.clone(), 0, Some(len)).map_err(|e| fail(e.to_string()))?;
         fs.prepare_for_edit().map_err(|e| fail(e.to_string()))?;
-        let inner = Inner { fs, sectors, safety, alternate, listings: HashMap::new(), opened: None, broken: None };
+        let inner =
+            Inner { fs, sectors, safety, alternate, listings: HashMap::new(), opened: None, broken: None, read_only };
         Ok((Hfs { name: name.to_string(), inner: Mutex::new(inner) }, opened))
     }
 
@@ -155,6 +190,14 @@ impl Hfs {
         let mut inner = self.inner()?;
         let result = inner.fs.fsck().expect("HFS+ has a check").map_err(io_err)?;
         Ok(result.errors.iter().map(|e| format!("{e:?}")).collect())
+    }
+}
+
+impl Unread {
+    fn into_message(self) -> String {
+        match self {
+            Unread::Unfinished(m) | Unread::Failed(m) => m,
+        }
     }
 }
 
@@ -238,6 +281,9 @@ impl Inner {
 
     /// Makes one change with fs-mac, then commits the metadata it wrote.
     fn change<T>(&mut self, f: impl FnOnce(&mut HfsPlusFilesystem<Sectors>) -> Result<T, FilesystemError>) -> io::Result<T> {
+        if self.read_only {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the volume was opened to read only"));
+        }
         self.listings.clear();
         self.opened = None;
         let out = f(&mut self.fs).map_err(io_err)?;

@@ -30,6 +30,13 @@ pub trait Disk {
     fn open_volume(&mut self) -> Result<Box<dyn Volume + Send>, String> {
         self.volume().map(|p| Box::new(p) as Box<dyn Volume + Send>)
     }
+    /// Called by an install once the firmware area is open and before anything is written to it. A disk whose
+    /// music volume the installer opens itself, as Windows does an HFS+ volume, opens it now for `open_volume` to
+    /// give, finishing a change to it a pulled cable stopped, so a volume the installer can't write stops the install
+    /// before the player's software changes. By default there is nothing to do: the system mounts the volume.
+    fn ready_volume(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 pub struct Request<'a> {
@@ -163,6 +170,9 @@ pub fn run(
         let (mut dev, head) =
             disk.open_firmware().map_err(|e| format!("Your iPod couldn't be opened for writing: {e}. {NOTHING}"))?;
         let dev = dev.as_mut();
+        disk.ready_volume().map_err(|e| {
+            format!("Your iPod's music volume can't be written: {e}. Your iPod's software wasn't changed.")
+        })?;
 
         let path = store::new_backup(state_dir, req.player)
             .map_err(|e| format!("The copy of your iPod's software couldn't be saved: {e}. {NOTHING}"))?;

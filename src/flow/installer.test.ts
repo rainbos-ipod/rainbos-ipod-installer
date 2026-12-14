@@ -1056,6 +1056,27 @@ describe("the music library's sizes", () => {
     expect(musicNotice(state())).toBeNull();
   });
 
+  it("goes on to the install and offers Put back when the features on the iPod can't be read", async () => {
+    const why =
+      "Your iPod's music volume couldn't be opened: the last change to it didn't finish, and installing, updating or putting back a saved copy finishes it.";
+    const backend = createMockBackend("update");
+    backend.readInstalled = async () => {
+      throw new Error(why);
+    };
+    backend.checkMusic = async () => {
+      throw new Error(why);
+    };
+    await arrive("update", backend);
+    expect(state().phase).toBe("features");
+    expect(state()).toMatchObject({ volumeProblem: why, installed: [], problem: null });
+    expect(canRestore(state())).toBe(true);
+    installer.review();
+    expect(installButton(state()).enabled).toBe(true);
+    expect(musicNotice(state())?.lines[0]).toMatch(/didn't finish.*choose them again/);
+    installer.dismissMusic();
+    expect(musicNotice(state())).toBeNull();
+  });
+
   it("says why when the repair stops, and offers it again", async () => {
     const backend = createMockBackend("music-drift");
     backend.repairMusic = async () => ({ ok: false, message: "the volume is read-only" });

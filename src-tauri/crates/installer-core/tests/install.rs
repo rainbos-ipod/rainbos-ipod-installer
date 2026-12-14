@@ -611,6 +611,39 @@ fn osos_sha(area: &[u8]) -> String {
     sha256_hex(&area[e.data()])
 }
 
+/// A disk whose music volume the installer opens itself and can't, as Windows a Mac-formatted player's.
+struct Unwritable(FakeDisk);
+
+impl Disk for Unwritable {
+    fn name(&self) -> String {
+        self.0.name()
+    }
+    fn open_firmware(&mut self) -> Result<(Box<dyn BlockDevice>, Option<Vec<u8>>), String> {
+        self.0.open_firmware()
+    }
+    fn volume(&mut self) -> Result<PathBuf, String> {
+        self.0.volume()
+    }
+    fn ready_volume(&mut self) -> Result<(), String> {
+        Err("disk4s3: its journal holds changes, but a system that doesn't journal mounted it since".into())
+    }
+}
+
+#[test]
+fn a_music_volume_that_cant_be_written_stops_the_install_before_the_firmware_changes() {
+    let dir = folder("unwritable");
+    let (stock, state) = (synthetic::stock(), dir.join("state"));
+    let mut disk = Unwritable(FakeDisk::new(&dir, &stock));
+    let first = release(&dir, 0x1000, "c0ffee00");
+    let err = install::run(&mut disk, &model(), &state, &request(&first, &stock, &ids(&["album-artists"]), false), &mut |_| {})
+        .unwrap_err();
+    assert!(err.starts_with("Your iPod's music volume can't be written: disk4s3: its journal"), "{err}");
+    assert!(err.ends_with("Your iPod's software wasn't changed."), "{err}");
+    assert_eq!(fs::read(&disk.0.area).unwrap(), stock);
+    assert!(!disk.0.mounted && !state.join("backups").exists());
+    assert!(installer_core::intent::pending(&state).is_none());
+}
+
 #[test]
 fn a_newer_release_replaces_an_older_core() {
     let dir = folder("newer");
@@ -814,6 +847,9 @@ impl Disk for Cut {
     }
     fn open_volume(&mut self) -> Result<Box<dyn player_volume::Volume + Send>, String> {
         self.disk.open_volume()
+    }
+    fn ready_volume(&mut self) -> Result<(), String> {
+        self.disk.ready_volume()
     }
 }
 
@@ -1039,6 +1075,86 @@ fn installs_updates_recovers_and_restores_on_a_mac_formatted_scratch_windows_dis
     assert_eq!(firmware_area_of(&bsd), installed);
     assert_eq!(volume::extensions(&music()).unwrap(), ids(&["album-art", "album-artists"]));
     assert!(music().stat(volume::ART_DIR).is_ok_and(|s| s.dir));
+
+    // A change to the volume cut off part way leaves a redo file on this computer. The first cut that does is found
+    // by pulling the cable after one more write each time.
+    struct PulledVolume {
+        dev: FileDevice,
+        writes: usize,
+    }
+    impl BlockDevice for PulledVolume {
+        fn len(&self) -> u64 {
+            self.dev.len()
+        }
+        fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+            self.dev.read_at(offset, buf)
+        }
+        fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
+            if self.writes == 0 {
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the cable was pulled"));
+            }
+            self.writes -= 1;
+            self.dev.write_at(offset, data)
+        }
+        fn sync(&mut self) -> io::Result<()> {
+            self.dev.sync()
+        }
+    }
+    let state_dir = intent::state_dir();
+    let redo_count = || {
+        fs::read_dir(&state_dir)
+            .map(|d| d.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".redo")).count())
+            .unwrap_or(0)
+    };
+    let p = player_volume::hfs::partition(&head).unwrap().unwrap();
+    let raw = || fs::OpenOptions::new().read(true).write(true).open(platform::pnp::disk_path(number)).unwrap();
+    let left_a_redo = (1..400).any(|writes| {
+        let dev = PulledVolume { dev: injector::disk::partition_device(raw(), &p), writes };
+        let (v, _) = player_volume::hfs::Hfs::open(Box::new(dev), &bsd, &state_dir).unwrap();
+        let _ = v.write("RainbOS/cut.txt", &[7u8; 100_000]);
+        drop(v);
+        redo_count() == 1
+    });
+    assert!(left_a_redo, "no cut left a redo file");
+
+    // The next arrival reads the disk, and reading the volume writes nothing: it says the change needs finishing, and
+    // the player's RainbOS version isn't read.
+    drop(platform::Host.open(&usb, size).unwrap());
+    match platform::music_volume(&bsd, false) {
+        Some(Err(e)) => assert!(e.contains("didn't finish") && e.contains("putting back"), "{e}"),
+        other => panic!("{:?}", other.map(|r| r.map(|_| ()))),
+    }
+    assert_eq!(platform::Host.describe(&usb).rainbos, None);
+    assert_eq!(redo_count(), 1);
+
+    // A volume the writer can't open stops an install before the firmware area changes: here a volume header that
+    // something else has changed since the redo file was written.
+    let header_at = p.start_lba as u64 * injector::SECTOR as u64 + 1024;
+    let flip_checked_date = || {
+        let disk = raw();
+        let mut sector = vec![0u8; injector::SECTOR];
+        injector::read_exact_at(&disk, &mut sector, header_at).unwrap();
+        sector[28] ^= 0xff;
+        injector::write_all_at(&disk, &sector, header_at).unwrap();
+        disk.sync_all().unwrap();
+    };
+    flip_checked_date();
+    let mut disk = platform::HostDisk::scratch(&bsd, model());
+    let err = install::run(&mut disk, &model(), &state, &request(&first, &stock, &both, false), &mut |_| {}).unwrap_err();
+    drop(disk);
+    assert!(err.starts_with("Your iPod's music volume can't be written") && err.contains("something else has written"), "{err}");
+    assert_eq!(firmware_area_of(&bsd), installed);
+    flip_checked_date();
+
+    // An install opens the volume to write before the firmware area, which finishes the change.
+    let mut disk = platform::HostDisk::scratch(&bsd, model());
+    install::run(&mut disk, &model(), &state, &request(&first, &stock, &both, false), &mut |_| {}).unwrap();
+    drop(disk);
+    assert_eq!(redo_count(), 0);
+    let installed = firmware_area_of(&bsd);
+    let osos = parse(&installed).unwrap().find("osos").unwrap().data();
+    assert_eq!(&installed[osos][0x1000..], [0xc0, 0xff, 0xee, 0x00]);
+    assert_eq!(volume::extensions(&music()).unwrap(), ids(&["album-art", "album-artists"]));
 
     // A write cut off part way leaves the volume as it was, and recovery writes the backup taken before it.
     let second = versioned(&dir, "0.3", 0x1000, "deadbeef0badf00d");

@@ -115,6 +115,11 @@ export type State = {
   musicProblem: string | null;
   /** The person closed the music library's notice. */
   musicDismissed: boolean;
+  /**
+   * Why the features on the player couldn't be read, such as a change to its music volume that didn't finish. The
+   * install and Put back a saved copy are still offered, since writing finishes such a change.
+   */
+  volumeProblem: string | null;
 };
 
 /** The attached player's model entry, which the back end reports the player by, or null before it is known. */
@@ -153,6 +158,7 @@ const initial: State = {
   musicFixed: null,
   musicProblem: null,
   musicDismissed: false,
+  volumeProblem: null,
 };
 
 export type Installer = ReturnType<typeof createInstaller>;
@@ -200,18 +206,25 @@ export function createInstaller(backend: Backend) {
     findBackups(player.id, gen);
     // A check the back end can't make leaves no notice; it never holds up the install.
     backend.checkMusic(player.id).then((music) => gen === generation && set({ music }), () => {});
+    // Features that can't be read leave a notice and nothing ticked as installed; they never hold up the install.
+    let volumeProblem: string | null = null;
     const [stock, got, onPlayer] = await Promise.all([
       backend.findStock(),
       backend.readRelease().then(
         (release) => ({ release }),
         (e: unknown) => ({ problem: message(e) }),
       ),
-      player.rainbos ? backend.readInstalled(player.id) : Promise.resolve(null),
+      player.rainbos
+        ? backend.readInstalled(player.id).catch((e: unknown) => {
+            volumeProblem = message(e);
+            return null;
+          })
+        : Promise.resolve(null),
     ]);
     if (gen !== generation) return;
-    if ("problem" in got) return set({ phase: "unavailable", problem: got.problem });
+    if ("problem" in got) return set({ phase: "unavailable", problem: got.problem, volumeProblem });
     const { release } = got;
-    const known = { release, installed: onPlayer?.extensions ?? [], versions: onPlayer?.versions ?? {}, chosen: choose(release, onPlayer), notes: onPlayer?.notes ?? [], crashes: onPlayer?.crashes ?? [] };
+    const known = { volumeProblem, release, installed: onPlayer?.extensions ?? [], versions: onPlayer?.versions ?? {}, chosen: choose(release, onPlayer), notes: onPlayer?.notes ?? [], crashes: onPlayer?.crashes ?? [] };
     // A file the person chose before is still there, so there is nothing to ask for.
     if (stock?.remembered) return set({ phase: "features", stock: { kind: "ok", file: stock }, ...known });
     set({ phase: "firmware", stock: stock ? { kind: "found", file: stock } : { kind: "missing" }, ...known });
