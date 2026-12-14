@@ -140,8 +140,9 @@ The features step shows the newest RainbOS release on GitHub and the extensions 
 downloaded, checked and kept in Application Support (see
 [the architecture](docs/architecture-installer.md#where-patches-come-from-and-what-the-user-is-shown)). The
 repositories live in the `rainbos-ipod` GitHub organisation; set `RAINBOS_GITHUB_OWNER` to try another owner. For development, a
-local release folder still works: `python3 tools/release.py --stock Firmware-4.3.1.1` in
-[rainbos-4g](https://github.com/rainbos-ipod/rainbos-4g) writes `rainbos-4g/build/release`, which a development build finds by itself, and
+local release folder still works: `python3 ../rainbos-tools/release.py --firmware . --tag v0.0.0 --stock Firmware-4.3.1.1`
+in [rainbos-4g](https://github.com/rainbos-ipod/rainbos-4g), with
+[rainbos-tools](https://github.com/rainbos-ipod/rainbos-tools) checked out beside it, writes `rainbos-4g/build/release`, which a development build finds by itself, and
 `RAINBOS_RELEASE` names another folder, or `github` to download in a development build. In the Tauri window, choose "Real commands where built" in the
 scenario switch to see it.
 
