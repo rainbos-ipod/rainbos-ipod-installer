@@ -37,7 +37,9 @@ pub fn by_usb<'a>(usb: &Identity, models: &'a [Model]) -> Vec<&'a Model> {
 /// Picks among the entries a player's USB identity belongs to the first whose build its firmware area holds, as
 /// `firmware` judges it. `area` reads the firmware area where an entry places it. When no entry's build is there,
 /// the first entry's refusal is the answer, unless it only says the area is another model's: then the first refusal
-/// that says more, such as an earlier build of a later candidate's model, is.
+/// that says more, such as an earlier build of a later candidate's model, is. An earlier build also says more than
+/// an unexpected layout, which is what an entry that reads the area in the wrong place finds: a 5.5G Video on an
+/// earlier build is read by the 5G's entry at a quarter of its offset first.
 pub fn by_firmware<'a>(
     candidates: &[&'a Model],
     mut area: impl FnMut(&Model) -> Result<Vec<u8>, Refusal>,
@@ -46,11 +48,16 @@ pub fn by_firmware<'a>(
     for &m in candidates {
         match area(m).and_then(|a| firmware(&a, m)) {
             Ok(f) => return Ok((m, f)),
-            Err(r) if refused.as_ref().is_none_or(|was| *was == Refusal::UnsupportedModel) => refused = Some(r),
+            Err(r) if refused.as_ref().is_none_or(|was| says_more(&r, was)) => refused = Some(r),
             Err(_) => {}
         }
     }
     Err(refused.unwrap_or(Refusal::UnsupportedModel))
+}
+
+fn says_more(r: &Refusal, was: &Refusal) -> bool {
+    *was == Refusal::UnsupportedModel
+        || (*r == Refusal::EarlierBuild && matches!(was, Refusal::UnexpectedLayout { .. }))
 }
 
 /// Whether a USB identity is an iPod in disk mode: Apple's vendor id and a product id in the iPods' range.

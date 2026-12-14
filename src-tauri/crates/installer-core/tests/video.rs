@@ -1,8 +1,19 @@
 //! The Video against disk images built from Apple's own firmware: recognising each layout, checking the stock file,
-//! and installing, updating and restoring RainbOS. Apple's files never enter the repository, so the tests that need
-//! them run only when `RAINBOW_VIDEO_5G_STOCK` (`iPod_13.1.3.ipsw`, `iPod_20.1.3.ipsw` or `Firmware-13.6.3`) or
-//! `RAINBOW_VIDEO_5_5G_STOCK` (`iPod_25.1.3.ipsw` or `Firmware-25.6.3`) names them, and skip otherwise. The
-//! RainbOS core they install is a made-up patch, since rainbos-video has no release yet.
+//! and installing, updating and restoring RainbOS. The RainbOS core they install is a made-up patch, since
+//! rainbos-video has no release yet.
+//!
+//! The tests that need Apple's files, which CI doesn't have, are ignored unless asked for, and fail when asked for
+//! without their file:
+//!
+//! ```sh
+//! RAINBOW_VIDEO_5G_STOCK=~/ipod-research/video/stock/iPod_13.1.3.ipsw \
+//! RAINBOW_VIDEO_5_5G_STOCK=~/ipod-research/video/stock/iPod_25.1.3.ipsw \
+//!     cargo test -p installer-core --test video -- --ignored
+//! ```
+//!
+//! `RAINBOW_VIDEO_5G_STOCK` names `iPod_13.1.3.ipsw`, `iPod_20.1.3.ipsw` or `Firmware-13.6.3`, and
+//! `RAINBOW_VIDEO_5_5G_STOCK` names `iPod_25.1.3.ipsw` or `Firmware-25.6.3`. Each test builds an 83 MiB disk image
+//! under the target folder and deletes it when it passes.
 
 use firmware_format::{parse_in, synthetic};
 use injector::{disk, BlockDevice};
@@ -10,7 +21,8 @@ use installer_core::install::{self, Disk, Request};
 use installer_core::model::{self, Model};
 use installer_core::stock::{self, sha256_hex, StockError};
 use installer_core::usb::Identity;
-use installer_core::{recognise, recover, release};
+use installer_core::recognise::{self, Refusal};
+use installer_core::{recover, release};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -25,12 +37,8 @@ fn entry(id: &str) -> Model {
     model::all().into_iter().find(|m| m.id == id).unwrap_or_else(|| panic!("an entry {id}"))
 }
 
-fn stock_file(var: &str) -> Option<PathBuf> {
-    let path = std::env::var_os(var).map(PathBuf::from);
-    if path.is_none() {
-        eprintln!("skipped: set {var} to Apple's restore image or its firmware binary");
-    }
-    path
+fn stock_file(var: &str) -> PathBuf {
+    std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| panic!("set {var} to Apple's restore image or its firmware binary"))
 }
 
 fn folder(name: &str) -> PathBuf {
@@ -166,9 +174,50 @@ fn a_video_refuses_another_models_stock_file() {
     }
 }
 
+/// What `by_firmware` makes of a whole disk among both Video entries, each reading the area where its layout puts it.
+fn pick(disk: &[u8]) -> Result<String, Refusal> {
+    let (five, late) = (entry("ipod-video-5g"), entry("ipod-video-5-5g"));
+    let read = |m: &Model| {
+        let l = recognise::disk_layout(&disk[..disk::HEAD], m)?;
+        let (start, len) = (l.firmware.start_lba as usize * 512, l.firmware.sectors as usize * 512);
+        disk.get(start..start + len).map(<[u8]>::to_vec).ok_or(Refusal::UnexpectedLayout { detail: "past the end".into() })
+    };
+    recognise::by_firmware(&[&five, &late], read).map(|(m, _)| m.id.clone())
+}
+
+/// A disk of `sector`-byte sectors holding `area` as its firmware partition, a stand-in stock binary.
+fn synthetic_disk(area: &[u8], sector: usize) -> Vec<u8> {
+    let mut d = vec![0u8; disk::HEAD.max(sector) + area.len() + 64 * sector];
+    let start = disk::HEAD.max(sector) / sector;
+    for (n, (kind, lba, len)) in [(0u8, start, area.len() / sector), (0x0b, start + area.len() / sector, 64)].into_iter().enumerate() {
+        let e = 0x1be + n * 16;
+        d[e + 4] = kind;
+        d[e + 8..e + 12].copy_from_slice(&(lba as u32).to_le_bytes());
+        d[e + 12..e + 16].copy_from_slice(&(len as u32).to_le_bytes());
+    }
+    d[510..512].copy_from_slice(&[0x55, 0xaa]);
+    d[start * sector..start * sector + area.len()].copy_from_slice(area);
+    d
+}
+
+#[test]
+fn a_video_on_another_build_is_told_to_update_and_another_model_is_refused_as_one() {
+    // Neither layout's aupd is Apple's here, as on a player with an earlier build: each Video is sent to Apple's
+    // update, the 5.5G too, though the 5G's entry reads its disk in the wrong place first.
+    for sector in [512, 2048] {
+        assert_eq!(pick(&synthetic_disk(&synthetic::video(sector, true), sector)), Err(Refusal::EarlierBuild), "{sector}");
+    }
+    // A directory of another model's version on 05ac:1209 is no Video build at all.
+    let mut other = synthetic::video(512, false);
+    for n in 0..3 {
+        other[0x4200 + n * 40 + 32..0x4200 + n * 40 + 36].copy_from_slice(&0x500bu32.to_le_bytes());
+    }
+    assert_ne!(pick(&synthetic_disk(&other, 512)), Err(Refusal::EarlierBuild));
+}
+
 /// Everything the Video does on its own stock image, for the entry `id` and the file in `var`.
 fn round_trip(id: &str, other: &str, var: &str) {
-    let Some(path) = stock_file(var) else { return };
+    let path = stock_file(var);
     let (model, other) = (entry(id), entry(other));
 
     // The stock-file check takes Apple's file and refuses it for the other Video and the 4G mono.
@@ -242,14 +291,17 @@ fn round_trip(id: &str, other: &str, var: &str) {
     recover::put_back(&mut disk, &model, &state, PLAYER, &oldest.name, false, &mut |_| {}).unwrap();
     assert!(fs::read(&disk.path).unwrap() == original, "restore gives back the stock bytes");
     assert!(recover::saved(&state, PLAYER, &other).iter().all(|s| s.problem.is_some()), "another model's copies are refused");
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
+#[ignore = "needs Apple's 5G firmware in RAINBOW_VIDEO_5G_STOCK"]
 fn the_5g_installs_updates_and_restores_on_its_own_stock_image() {
     round_trip("ipod-video-5g", "ipod-video-5-5g", "RAINBOW_VIDEO_5G_STOCK");
 }
 
 #[test]
+#[ignore = "needs Apple's 5.5G firmware in RAINBOW_VIDEO_5_5G_STOCK"]
 fn the_5_5g_installs_updates_and_restores_on_its_own_stock_image() {
     round_trip("ipod-video-5-5g", "ipod-video-5g", "RAINBOW_VIDEO_5_5G_STOCK");
 }
