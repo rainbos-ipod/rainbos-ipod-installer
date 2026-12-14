@@ -376,6 +376,33 @@ fn gets_the_attached_models_file() {
     assert_eq!(containers("files-made-up", &made_up()), [("up-next".to_string(), made_up_sha)]);
 }
 
+/// The mini 2G's shipped entry, against a made-up release 0.1.0 of rainbos-mini, which has published none yet.
+#[test]
+fn the_mini_2g_gets_rainbos_minis_release_and_its_own_container() {
+    let mini = installer_core::model::all().into_iter().find(|m| m.id == "ipod-mini-2g").unwrap();
+    let github = GitHub::start();
+    let (mono, _) = model_file(&github, "up-next", "1.1", "ipod-4g-mono", "1.8", &[0x100]);
+    let (mini_file, mini_sha) = model_file(&github, "up-next", "1.1", "ipod-mini-2g", "1.8", &[0x200]);
+    let entries = [entry(&github, "up-next", "1.1", "1.8", &[0x100], &listing(&[&mono, &mini_file]))
+        .replace(r#""ipod-4g-mono"]"#, r#""ipod-4g-mono", "ipod-mini-2g"]"#)];
+    published(&github, APP, &entries);
+    let e = fetch_for(&github, &cache("mini-none"), &mini).unwrap_err();
+    assert!(e.contains("no RainbOS release") && e.contains("kim/rainbos-mini"), "{e}");
+
+    let mono_sha = Model::ipod_4g_mono().stock_sha256;
+    let core = core_patch().replace(&mono_sha, &mini.stock_sha256).into_bytes();
+    let manifest = manifest_for(&core, APP, "0.1.0", r#""target": "ipod-mini-2g", "#, "The mini's fixes.")
+        .replace(&mono_sha, &mini.stock_sha256);
+    release_at(&github, "rainbos-mini", "0.1.0", &manifest, &core);
+    github.asked();
+    let r = fetch_for(&github, &cache("mini"), &mini).unwrap();
+    assert_eq!((r.version.as_str(), r.core.description.as_str()), ("0.1", "The mini's fixes."));
+    assert_eq!(r.extensions[0].container.file_stem().unwrap().to_string_lossy(), mini_sha);
+    let asked = github.asked();
+    assert_eq!(asked[..2], ["/api/repos/kim/rainbos-mini/releases/latest", "/dl/rainbos-mini/v0.1.0/rainbos-mini-manifest.json"]);
+    assert!(!asked.iter().any(|p| p.contains("rainbos-4g")), "{asked:?}");
+}
+
 #[test]
 fn refuses_a_model_file_linked_outside_the_catalogs_repository() {
     let github = GitHub::start();

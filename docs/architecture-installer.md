@@ -147,9 +147,16 @@ screen, and a measured memory allowance. It holds no feature addresses. It holds
 TOML file in `src-tauri/crates/installer-core/models/`, and `model::all()` is the list of them compiled into the
 app (ticket 0182). An entry also lists `map_block_sizes`, the block sizes of an Apple partition map its firmware
 reads: 512 on the 4G mono, since 3.1.1 mounts nothing from a map of 2048-byte blocks (ticket 0195). A later model
-such as the 5.5G Video may list 2048. Only the 4G mono has an entry so far. No code outside that list names an entry: the watcher,
-the app's commands, the command-line tool and the Windows helper all work from the list, as *Identifying the
-player* describes.
+such as the 5.5G Video may list 2048. The 4G mono and the mini 2G (`ipod-mini-2g.toml`, ticket 0184) have entries.
+No code outside that list names an entry: the watcher, the app's commands, the command-line tool and the Windows
+helper all work from the list, as *Identifying the player* describes.
+
+An entry whose firmware repository has no release yet sets `unreleased = true`, as the mini 2G's does until
+`rainbos-mini` publishes one. `model::offered()` is the list less those entries, and the app's commands, its
+watcher and the command-line tool use it, so a released app neither recognises nor lists such a model: its player
+gets the same "can't run RainbOS yet" refusal as any other iPod. Setting `RAINBOS_UNRELEASED_MODELS` to anything
+puts them back, for a developer trying a model with a local release (`RAINBOS_RELEASE`) or a test build. The Windows
+helper's USB check and the tests use `model::all()`. Offering the model is then one line: delete `unreleased`.
 
 **A feature** is written for exactly one model and carries its own addresses and its own code. Album Artists on
 the 4G mono is one feature. If another model gets the same behaviour, that is a second feature with its own
@@ -259,7 +266,7 @@ better experience and cannot be honest until somebody measures what a feature co
 
 **The empty start explains itself.** With nothing attached the app says which players it supports, which
 firmware build, and where the patches come from. `supportedModels` gives the name, build and Apple's links of
-every model with an entry. Someone deciding whether to trust this reads it before plugging
+every model the app offers. Someone deciding whether to trust this reads it before plugging
 anything in, and the supported models and their builds are answers worth giving early.
 
 **A player with a backup on this Mac can be restored.** Added 2026-12-01. A recognised player, or one whose

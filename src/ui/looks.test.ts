@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { FOURTH_GEN_MONO, lookFor } from "./looks";
+import { FOURTH_GEN_MONO, MINI_2G, lookFor } from "./looks";
 
 describe("the preview iPod's look", () => {
   it("is the model's own look, and the 4G mono's for a model without one", () => {
     expect(lookFor("iPod 4th generation (mono)")).toBe(FOURTH_GEN_MONO);
     expect(lookFor("iPod photo")).toBe(FOURTH_GEN_MONO);
     expect(lookFor(undefined)).toBe(FOURTH_GEN_MONO);
+  });
+
+  it("draws the mini 2G with its 138 by 110 screen in its coloured body", () => {
+    const mini = lookFor("iPod mini 2nd generation");
+    expect(mini).toBe(MINI_2G);
+    expect(mini.screen.width / mini.screen.height).toBeCloseTo(138 / 110, 1);
+    expect(mini.body.from).not.toBe(FOURTH_GEN_MONO.body.from);
   });
 
 });

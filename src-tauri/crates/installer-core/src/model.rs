@@ -46,14 +46,34 @@ pub struct Model {
     pub moved_aupd_offset: u32,
     pub max_osos_len: u32,
     pub usb: Option<Usb>,
+    /// The model's firmware repository has no release yet, so `offered` leaves the entry out.
+    #[serde(default)]
+    pub unreleased: bool,
 }
 
 /// Every model entry, in the order a lookup tries them.
-const ENTRIES: [&str; 1] = [include_str!("../models/ipod-4g-mono.toml")];
+const ENTRIES: &[&str] = &[
+    include_str!("../models/ipod-4g-mono.toml"),
+    include_str!("../models/ipod-mini-2g.toml"),
+];
 
-/// Every model entry the installer has.
+/// Every model entry the installer has, offered or not.
 pub fn all() -> Vec<Model> {
     ENTRIES.iter().map(|e| toml::from_str(e).expect("every compiled-in model entry parses")).collect()
+}
+
+/// Set to anything, it makes `offered` include entries marked `unreleased`, for developers trying a model whose
+/// firmware repository has no release yet.
+pub const UNRELEASED_FLAG: &str = "RAINBOS_UNRELEASED_MODELS";
+
+/// The entries the app and the command line work with: every entry but those marked `unreleased`, unless
+/// `UNRELEASED_FLAG` is set.
+pub fn offered() -> Vec<Model> {
+    offered_from(all(), std::env::var_os(UNRELEASED_FLAG).is_some())
+}
+
+fn offered_from(models: Vec<Model>, unreleased: bool) -> Vec<Model> {
+    models.into_iter().filter(|m| unreleased || !m.unreleased).collect()
 }
 
 /// The id of the model whose releases, backups and saved state came before model ids were recorded: every one of
@@ -103,5 +123,15 @@ mod tests {
         assert_eq!((m.firmware_repository.as_str(), m.manifest().as_str()), ("rainbos-4g", "rainbos-4g-manifest.json"));
         assert_eq!(name_of(FIRST), m.name);
         assert_eq!(name_of("ipod-unknown"), "ipod-unknown");
+    }
+
+    #[test]
+    fn the_mini_2g_gets_rainbos_minis_releases_but_is_offered_only_behind_the_flag() {
+        let mini = all().into_iter().find(|m| m.id == "ipod-mini-2g").expect("the mini 2G has an entry");
+        assert_eq!((mini.name.as_str(), mini.manifest().as_str()), ("iPod mini 2nd generation", "rainbos-mini-manifest.json"));
+        assert!(mini.unreleased && !Model::ipod_4g_mono().unreleased);
+        let ids = |flag| offered_from(all(), flag).into_iter().map(|m| m.id).collect::<Vec<_>>();
+        assert!(!ids(false).contains(&mini.id) && ids(false).contains(&FIRST.to_string()));
+        assert!(ids(true).contains(&mini.id));
     }
 }
