@@ -148,12 +148,13 @@ TOML file in `src-tauri/crates/installer-core/models/`, and `model::all()` is th
 app (ticket 0182). An entry also lists `map_block_sizes`, the block sizes of an Apple partition map its firmware
 reads: 512 on the 4G mono, since 3.1.1 mounts nothing from a map of 2048-byte blocks (ticket 0195). A later model
 such as the 5.5G Video may list 2048. The 4G mono, the mini 2G (`ipod-mini-2g.toml`, ticket 0184), the 4G
-Color (`ipod-4g-color.toml`, ticket 0186) and the 3G (`ipod-3g.toml`, ticket 0187) have entries. No code outside that list names an entry: the watcher, the app's commands, the command-line tool and the Windows
+Color (`ipod-4g-color.toml`, ticket 0186) the 3G (`ipod-3g.toml`, ticket 0187) and the two Videos
+(`ipod-video-5g.toml` and `ipod-video-5-5g.toml`, ticket 0185) have entries. No code outside that list names an entry: the watcher, the app's commands, the command-line tool and the Windows
 helper all work from the list, as *Identifying the player* describes.
 
 An entry whose firmware repository has no release yet sets `unreleased = true`, as the mini 2G's does until
-`rainbos-mini` publishes one, the 4G Color's until `rainbos-color` does, and the 3G's
-until `rainbos-3g` does. `model::offered()` is the list less
+`rainbos-mini` publishes one, the 4G Color's until `rainbos-color` does, the 3G's
+until `rainbos-3g` does, and the Videos' until `rainbos-video` does. `model::offered()` is the list less
 those entries, and the app's commands, its watcher and the command-line tool use it, so a released app neither recognises nor lists such a model: its player
 gets the same "can't run RainbOS yet" refusal as any other iPod. Setting `RAINBOS_UNRELEASED_MODELS` to anything
 puts them back, for a developer trying a model with a local release (`RAINBOS_RELEASE`) or a test build. The Windows
@@ -649,6 +650,30 @@ Decided for more models in ticket 0181, and built in 0225, 0227 and 0183:
   each model's file in `files` described above.
 - One extension tag builds one container per listed model. The 4G mono's keeps the name `<id>.rbx` and its link, so
   older apps still find it. Other models' containers are `<id>-<model>.rbx`, and the catalog lists each model's file.
+
+## The Video's layout
+
+Ticket 0185, from [the Video's builds and firmware layout](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/video-firmware-layout.md).
+The Video has two entries, `ipod-video-5g` (Apple's families 13 and 20) and `ipod-video-5-5g` (family 25). They
+share the USB identity `05ac:1209` and directory version `0xb012`, so the firmware area decides between them, as
+for any entries sharing a USB identity: each entry reads the area where its own layout places it, and only one
+finds its `aupd`.
+
+- **Sector size.** An entry's `sector_size`, 512 unless it says, is the device's block size: the MBR counts in it,
+  each image's data starts one such sector after its directory offset, the directory's held-back write is the
+  device sector holding it, and every write covers whole device sectors. The 5.5G's is 2048. `recognise` turns
+  the MBR's entries into 512-byte sectors, so `DiskLayout` and every system's `open_firmware` stay in 512-byte
+  units. On macOS and Linux, opening the firmware area refuses a disk whose system-reported block size is not the
+  entry's; Windows does not ask yet.
+- **Images.** A Video's directory holds `osos`, `rsrc`, `aupd`, and on a player that has slept, `hibe`, its
+  hibernation image. The format accepts `rsrc` only between `osos` and `aupd` and `hibe` only after `aupd`.
+- **What moves.** The image that follows `osos` moves when `osos` grows into it: `aupd` on the 4G mono, `rsrc` on
+  the Video. The Video's entries name its new place `moved_offset`, `0x4d44800`, past a 64 MiB hibernation image.
+  The move keeps `rsrc`'s whole entry from Apple's binary apart from its offset, `id` and `load_addr`, and leaves
+  `aupd`, `hibe` and their entries as the player has them. It is refused, before anything is written, when `rsrc`
+  would land on any image the directory holds, or `osos` would reach one.
+- **Not yet offered.** Both entries are `unreleased` until rainbos-video publishes a release. Removing the line
+  from both TOML files offers the Video.
 
 ## What stops a write, with no override
 

@@ -1,0 +1,49 @@
+# The iPod 5th generation (Video), late 2006, the "5.5G", on RetailOS 1.3, as Apple's family 25 restores it: laid
+# out for 2048-byte sectors. Its osos code is the 5G's, padded. Facts measured from Apple's restore image; see
+# rainbos-4g's docs/research/video-firmware-layout.md (0172). Values marked "needs a player" come from prior art.
+
+id = "ipod-video-5-5g"
+name = "iPod 5th generation (Video, late 2006)"
+build = "RetailOS 1.3"
+
+# Not offered until rainbos-video publishes a release; RAINBOS_UNRELEASED_MODELS offers it for development.
+unreleased = true
+
+firmware_repository = "rainbos-video"
+format = "portalplayer-ata"
+
+# The device block size. The layout of Apple's image is measured; Rockbox reports that disk mode presents 2048-byte
+# sectors. Needs a player.
+sector_size = 2048
+
+directory_version = 0xb012
+
+# SHA-256 of Firmware-25.6.3.
+stock_sha256 = "c32abc5ffcd68df22df5c90f13c1df272456baa703648e8ce48c9e856ae0eeb9"
+# osos's data, 0x736000 bytes: the 5G's osos and 1,536 zero bytes.
+stock_osos_sha256 = "784ae3d5540fd2f89e8c947b93629e97f62a06dc311d9745aab143e4db6bb251"
+# aupd's extent, its 2048-byte leading block included.
+stock_aupd_sha256 = "8a611b3364e65b9a23c8a9a4abdd6dbc8f4971fa170870a24f3a208514293af8"
+
+# MBR entry 0, counted in 2048-byte sectors. Needs a player.
+firmware_partition = 0
+
+# Whether a Mac-formatted 5.5G uses 2048-byte map blocks is 0190's question.
+map_block_sizes = []
+
+# The end of the 64 MiB hibernation image on iPod5.5Firm's 5.5G, so rsrc's leading block starts here. The firmware
+# partition must reach 0x5245800. Needs a player.
+moved_offset = 0x4d44800
+
+max_osos_len = 0x800000
+
+# Needs a player.
+[usb]
+vendor = 0x05ac
+product = 0x1209
+
+# Downloaded and hashed 2026-12-13.
+[[stock_downloads]]
+label = "iPod 5th generation (Video, late 2006)"
+url = "https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2967.20080313.Cnvkg/iPod_25.1.3.ipsw"
+sha256 = "840b2480ad5b692c098cb772c3d2bf8f58bf37557788782b596ac01c27ecdc32"

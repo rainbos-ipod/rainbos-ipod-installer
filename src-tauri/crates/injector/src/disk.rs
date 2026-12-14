@@ -208,6 +208,43 @@ pub fn partition_device(disk: File, p: &Partition) -> FileDevice {
     FileDevice::new(disk, p.start_lba as u64 * SECTOR as u64, p.sectors as u64 * SECTOR as u64)
 }
 
+/// The logical block size the system reports for an open disk, or `None` for a plain file or where the installer
+/// doesn't ask (Windows).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub fn block_size(disk: &File) -> io::Result<Option<u32>> {
+    use std::os::fd::AsRawFd;
+    if disk.metadata()?.file_type().is_file() {
+        return Ok(None);
+    }
+    #[cfg(target_os = "macos")]
+    let request: libc::c_ulong = 0x4004_6418; // DKIOCGETBLOCKSIZE, _IOR('d', 24, uint32_t)
+    #[cfg(target_os = "linux")]
+    let request = libc::BLKSSZGET;
+    let mut size: libc::c_int = 0;
+    // SAFETY: both requests write one 32-bit integer through the pointer, which outlives the call.
+    if unsafe { libc::ioctl(disk.as_raw_fd(), request, &mut size) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(Some(size as u32))
+}
+
+/// See the other systems' `block_size`: here the installer doesn't ask.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn block_size(_disk: &File) -> io::Result<Option<u32>> {
+    Ok(None)
+}
+
+/// A device over one partition of an open disk, given the model's device block size, `block`. Refuses a disk
+/// whose system-reported block size is another, since each image's data and every write follow the block size.
+pub fn open_partition(disk: File, p: &Partition, block: u32) -> io::Result<FileDevice> {
+    if let Some(reported) = block_size(&disk)?.filter(|&r| r != block) {
+        return Err(io::Error::other(format!(
+            "the disk reports {reported}-byte blocks, and this model's software is laid out for {block}-byte blocks"
+        )));
+    }
+    Ok(partition_device(disk, p))
+}
+
 /// Unmounts or mounts every volume of a disk such as `disk4`, through `diskutil`.
 #[cfg(target_os = "macos")]
 pub fn diskutil(verb: &str, disk: &str) -> io::Result<()> {

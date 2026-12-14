@@ -1,7 +1,9 @@
 //! The firmware area format of the PortalPlayer-era disk-mode iPods: a `]ih[` header, a `!ATA` image directory
-//! one block after the header's directory field, and images at their directory offsets. The header's format version
-//! at `0x10a` places each image's data: in version 3, as on the 4G mono, 512 bytes after its directory offset,
-//! behind a block the image owns; in version 2, as on the 3G, at the offset itself.
+//! 512 bytes after the header's directory field, and images at their directory offsets. The header's format version
+//! at `0x10a` places each image's data: in version 3, as on the 4G mono and the Video, one device sector after its
+//! directory offset, behind a block the image owns; in version 2, as on the 3G, at the offset itself. The device
+//! sector is 512 bytes on every model but the 5.5G Video, whose disk counts in 2048-byte sectors; the `_in`
+//! functions take it, and the others assume 512.
 
 use std::fmt;
 use std::ops::Range;
@@ -29,6 +31,8 @@ pub enum FormatError {
     UnexpectedLayout(String),
     DoesNotFit { osos_end: usize, limit: usize },
     TooLong { len: usize, max: usize },
+    /// The image that moves out of `osos`'s way would land on another image the player keeps.
+    MovedOnto { moved: String, onto: String },
 }
 
 impl fmt::Display for FormatError {
@@ -40,8 +44,11 @@ impl fmt::Display for FormatError {
             FormatError::UnexpectedLayout(s) => write!(f, "unexpected firmware area layout: {s}"),
             FormatError::DoesNotFit { osos_end, limit } => write!(
                 f,
-                "osos would end at {osos_end:#x}, past {limit:#x}, the furthest `aupd` can be placed"
+                "osos would end at {osos_end:#x}, past {limit:#x}, the furthest the image after it can be placed"
             ),
+            FormatError::MovedOnto { moved, onto } => {
+                write!(f, "moving `{moved}` out of osos's way would overwrite `{onto}`")
+            }
             FormatError::TooLong { len, max } => {
                 write!(f, "osos would be {len:#x} bytes, longer than the layout's {max:#x}")
             }
@@ -122,6 +129,8 @@ impl Entry {
 pub struct Directory {
     /// The directory's offset in the area.
     pub offset: usize,
+    /// The device sector size the area was read with.
+    pub sector_size: usize,
     pub entries: Vec<Entry>,
 }
 
@@ -130,21 +139,32 @@ impl Directory {
         self.entries.iter().find(|e| e.kind_str() == kind)
     }
 
-    /// The directory's sector, which a write puts on the device last.
+    /// The device sector holding the directory, which a write puts on the device last.
     pub fn sector(&self) -> Range<usize> {
-        self.offset..self.offset + BLOCK
+        let start = self.offset / self.sector_size * self.sector_size;
+        start..start + self.sector_size
     }
 }
 
 pub mod synthetic;
 
+/// Reads the header and directory of an area laid out for 512-byte sectors.
 pub fn parse(area: &[u8]) -> Result<Directory, FormatError> {
+    parse_in(area, IMAGE_BASE)
+}
+
+/// Reads the header and directory of an area laid out for `sector`-byte device sectors. The directory sits 512 bytes
+/// after the header's field whatever the sector size; only where image data starts depends on it.
+pub fn parse_in(area: &[u8], sector: usize) -> Result<Directory, FormatError> {
     if area.len() < 0x110 || &area[0x100..0x104] != b"]ih[" {
         return Err(FormatError::NoHeader);
     }
-    let base = image_base(u16::from_le_bytes(area[0x10a..0x10c].try_into().unwrap()));
+    let base = match image_base(u16::from_le_bytes(area[0x10a..0x10c].try_into().unwrap())) {
+        0 => 0,
+        _ => sector,
+    };
     let offset = u32::from_le_bytes(area[0x104..0x108].try_into().unwrap()) as usize + BLOCK;
-    if area.len() < offset + BLOCK {
+    if area.len() < offset + BLOCK || area.len() < (offset / sector + 1) * sector {
         return Err(FormatError::Truncated);
     }
     let entries: Vec<Entry> = area[offset..offset + BLOCK]
@@ -155,7 +175,7 @@ pub fn parse(area: &[u8]) -> Result<Directory, FormatError> {
     if entries.iter().any(|e| e.data().end > area.len()) {
         return Err(FormatError::Truncated);
     }
-    Ok(Directory { offset, entries })
+    Ok(Directory { offset, sector_size: sector, entries })
 }
 
 /// The checksum the boot loader tests: a 32-bit sum of every byte, wrapping.
@@ -166,40 +186,75 @@ pub fn byte_sum(data: &[u8]) -> u32 {
 /// The limits an area is assembled within. A model entry supplies them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {
-    /// Where `aupd` goes, as a directory offset, when `osos` no longer ends before `aupd` in the base area.
+    /// Where the image after `osos` goes, as a directory offset, when `osos` no longer ends before it in the base
+    /// area: `aupd` on the 4G mono, `rsrc` on the Video.
     pub moved_aupd_offset: u32,
     /// The longest `osos` the model can run.
     pub max_osos_len: u32,
 }
 
-/// The `osos` and `aupd` entries of an area that holds exactly those two images, in that order.
+/// The `osos` and `aupd` entries of a 512-byte area. See `images_in`.
 pub fn images(area: &[u8]) -> Result<(Entry, Entry), FormatError> {
-    osos_then_aupd(&parse(area)?)
+    images_in(area, IMAGE_BASE)
+}
+
+/// The `osos` and `aupd` entries of an area laid out for `sector`-byte sectors. The directory must hold `osos`,
+/// then on a Video `rsrc`, then `aupd`, then at most the player's own hibernation image `hibe`, and nothing else.
+pub fn images_in(area: &[u8], sector: usize) -> Result<(Entry, Entry), FormatError> {
+    osos_then_aupd(&parse_in(area, sector)?)
 }
 
 fn osos_then_aupd(dir: &Directory) -> Result<(Entry, Entry), FormatError> {
-    match dir.entries.as_slice() {
-        [o, a] if o.kind_str() == "osos" && a.kind_str() == "aupd" => Ok((*o, *a)),
-        es => Err(FormatError::UnexpectedLayout(format!(
-            "expected the images osos and aupd, found [{}]",
-            es.iter().map(Entry::kind_str).collect::<Vec<_>>().join(", ")
+    let kinds: Vec<String> = dir.entries.iter().map(Entry::kind_str).collect();
+    let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+    match kinds.as_slice() {
+        ["osos", "aupd"] | ["osos", "rsrc", "aupd"] | ["osos", "rsrc", "aupd", "hibe"] => {
+            Ok((dir.entries[0], *dir.find("aupd").expect("matched above")))
+        }
+        _ => Err(FormatError::UnexpectedLayout(format!(
+            "expected the images osos and aupd, with rsrc between them on a Video, found [{}]",
+            kinds.join(", ")
         ))),
     }
 }
 
-/// Assembles an area: `base` with `osos` in place of its `osos`, and `aupd` and both directory entries taken from
-/// `template`, an area holding the images in their original form, apart from each entry's `id` and `load_addr`. `aupd` stays where `base` has it if `osos` ends
-/// before it, and otherwise moves to the layout's offset. Bytes `base`'s directory gave to its images and the new
-/// directory doesn't are zeroed. Every other byte, including the header and whatever follows the images, is kept
-/// as `base` has it.
+/// Assembles a 512-byte area. See `assemble_in`.
 pub fn assemble(base: &[u8], template: &[u8], osos: &[u8], layout: &Layout) -> Result<Vec<u8>, FormatError> {
-    let old_dir = parse(base)?;
-    let (old_osos, old_aupd) = osos_then_aupd(&old_dir)?;
-    let (tmpl_osos, tmpl_aupd) = images(template)?;
-    if old_osos.image_base != tmpl_osos.image_base {
+    assemble_in(base, template, osos, layout, IMAGE_BASE)
+}
+
+/// Assembles an area laid out for `sector`-byte sectors: `base` with `osos` in place of its `osos`, and the image
+/// that follows `osos` in `template` (`aupd` on the 4G mono, `rsrc` on the Video) and both their directory entries
+/// taken from `template`, an area holding the images in their original form, apart from each entry's `id` and
+/// `load_addr`. That following image stays where `base` has it if `osos` ends before it, and otherwise moves to the
+/// layout's offset, which must not land on any other image `base`'s directory holds, such as `aupd` or the
+/// player's hibernation image. Bytes `base`'s directory gave to `osos` and the following image and the new
+/// directory doesn't are zeroed. Every other byte, including the header, the other images and their entries, and
+/// whatever follows the images, is kept as `base` has it.
+pub fn assemble_in(
+    base: &[u8],
+    template: &[u8],
+    osos: &[u8],
+    layout: &Layout,
+    sector: usize,
+) -> Result<Vec<u8>, FormatError> {
+    let old_dir = parse_in(base, sector)?;
+    osos_then_aupd(&old_dir)?;
+    let tmpl_dir = parse_in(template, sector)?;
+    osos_then_aupd(&tmpl_dir)?;
+    let (tmpl_osos, tmpl_next) = (tmpl_dir.entries[0], tmpl_dir.entries[1]);
+    let next_kind = tmpl_next.kind_str();
+    let old_osos = old_dir.entries[0];
+    let next_index = old_dir
+        .entries
+        .iter()
+        .position(|e| e.kind_str() == next_kind)
+        .ok_or_else(|| FormatError::UnexpectedLayout(format!("the base area has no `{next_kind}` image")))?;
+    let old_next = old_dir.entries[next_index];
+    if old_osos.image_base != tmpl_dir.entries[0].image_base {
         return Err(FormatError::UnexpectedLayout(format!(
             "the base area's images start {:#x} after their offsets and the template's {:#x}",
-            old_osos.image_base, tmpl_osos.image_base
+            old_osos.image_base, tmpl_dir.entries[0].image_base
         )));
     }
     if old_osos.dev_offset != tmpl_osos.dev_offset {
@@ -217,29 +272,41 @@ pub fn assemble(base: &[u8], template: &[u8], osos: &[u8], layout: &Layout) -> R
     let player_fields = |e: Entry, old: &Entry| Entry { id: old.id, load_addr: old.load_addr, ..e };
     let new_osos = player_fields(Entry { len: osos.len() as u32, checksum: byte_sum(osos), ..tmpl_osos }, &old_osos);
     let osos_end = new_osos.data().end;
-    let aupd_offset = if osos_end <= old_aupd.dev_offset as usize {
-        old_aupd.dev_offset
+    let next_offset = if osos_end <= old_next.dev_offset as usize {
+        old_next.dev_offset
     } else if osos_end <= layout.moved_aupd_offset as usize {
         layout.moved_aupd_offset
     } else {
         return Err(FormatError::DoesNotFit { osos_end, limit: layout.moved_aupd_offset as usize });
     };
-    let new_aupd = player_fields(Entry { dev_offset: aupd_offset, ..tmpl_aupd }, &old_aupd);
-    if new_aupd.extent().end > base.len() {
+    let new_next = player_fields(Entry { dev_offset: next_offset, ..tmpl_next }, &old_next);
+    if new_next.extent().end > base.len() {
         return Err(FormatError::Truncated);
+    }
+    let overlaps = |a: &Range<usize>, b: &Range<usize>| a.start < b.end && b.start < a.end;
+    for (i, other) in old_dir.entries.iter().enumerate() {
+        if i == 0 || i == next_index {
+            continue;
+        }
+        if overlaps(&new_osos.extent(), &other.extent()) {
+            return Err(FormatError::DoesNotFit { osos_end, limit: other.dev_offset as usize });
+        }
+        if overlaps(&new_next.extent(), &other.extent()) {
+            return Err(FormatError::MovedOnto { moved: next_kind, onto: other.kind_str() });
+        }
     }
 
     let mut out = base.to_vec();
-    for old in [old_osos.extent(), old_aupd.extent()] {
+    for old in [old_osos.extent(), old_next.extent()] {
         out[old].fill(0);
     }
     // osos's leading block, which format 2 doesn't have.
     let block = tmpl_osos.dev_offset as usize..tmpl_osos.data().start;
     out[block.clone()].copy_from_slice(&template[block]);
     out[new_osos.data()].copy_from_slice(osos);
-    out[new_aupd.extent()].copy_from_slice(&template[tmpl_aupd.extent()]);
+    out[new_next.extent()].copy_from_slice(&template[tmpl_next.extent()]);
     new_osos.write(&mut out[old_dir.offset..]);
-    new_aupd.write(&mut out[old_dir.offset + ENTRY_LEN..]);
+    new_next.write(&mut out[old_dir.offset + next_index * ENTRY_LEN..]);
     Ok(out)
 }
 
@@ -402,5 +469,68 @@ mod tests {
         base[0x4200 + 76..0x4200 + 80].copy_from_slice(&0x1000_0000u32.to_le_bytes());
         let built = assemble(&base, &stock, &stock[0x4600..0x5600], &LAYOUT).unwrap();
         assert_eq!(built[0x4200..0x4400], base[0x4200..0x4400]);
+    }
+
+    const VIDEO: Layout = Layout { moved_aupd_offset: 0x10000, max_osos_len: 0x8000 };
+
+    #[test]
+    fn a_2048_byte_layout_puts_data_one_device_sector_after_each_offset() {
+        let a = synthetic::video(2048, true);
+        let dir = parse_in(&a, 2048).unwrap();
+        assert_eq!((dir.offset, dir.sector()), (0x4200, 0x4000..0x4800));
+        let kinds: Vec<_> = dir.entries.iter().map(|e| e.kind_str()).collect();
+        assert_eq!(kinds, ["osos", "rsrc", "aupd", "hibe"]);
+        let osos = dir.find("osos").unwrap();
+        assert_eq!((osos.dev_offset, osos.data()), (0x4800, 0x5000..0x6000));
+        assert_eq!(byte_sum(&a[osos.data()]), osos.checksum);
+        assert_eq!(dir.find("rsrc").unwrap().dev_offset, 0x6000);
+        let (o, u) = images_in(&a, 2048).unwrap();
+        assert_eq!((o.kind_str(), u.kind_str(), u.dev_offset), ("osos".into(), "aupd".into(), 0x7000));
+    }
+
+    #[test]
+    fn accepts_rsrc_and_hibe_only_where_a_video_has_them() {
+        assert!(images(&synthetic::video(512, true)).is_ok());
+        let mut a = synthetic::video(512, false);
+        a[0x4200 + 44..0x4200 + 48].copy_from_slice(&u32::from_be_bytes(*b"hibe").to_le_bytes());
+        assert!(matches!(images(&a), Err(FormatError::UnexpectedLayout(_))));
+    }
+
+    #[test]
+    fn a_video_osos_that_reaches_rsrc_moves_rsrc_and_leaves_aupd_and_hibe_alone() {
+        for sector in [512, 2048] {
+            let stock = synthetic::video(sector, false);
+            let base = synthetic::video(sector, true);
+            let dir = parse_in(&base, sector).unwrap();
+            let osos = vec![0x11; 0x1800];
+            let built = assemble_in(&base, &stock, &osos, &VIDEO, sector).unwrap();
+
+            let new = parse_in(&built, sector).unwrap();
+            let rsrc = new.find("rsrc").unwrap();
+            let stock_rsrc = parse_in(&stock, sector).unwrap().find("rsrc").copied().unwrap();
+            assert_eq!(rsrc.dev_offset, 0x10000);
+            assert_eq!(built[rsrc.extent()], stock[stock_rsrc.extent()]);
+            assert_eq!(byte_sum(&built[rsrc.data()]), rsrc.checksum);
+            assert_eq!(new.find("osos").unwrap().data().end, dir.find("osos").unwrap().data().start + 0x1800);
+            for kind in ["aupd", "hibe"] {
+                let e = dir.find(kind).unwrap();
+                assert_eq!(new.find(kind), Some(e), "{kind}'s entry is kept");
+                assert_eq!(built[e.extent()], base[e.extent()], "{kind}'s bytes are kept");
+            }
+            let hibe_end = dir.find("hibe").unwrap().extent().end;
+            assert_eq!(built[hibe_end..0x10000], base[hibe_end..0x10000]);
+        }
+    }
+
+    #[test]
+    fn refuses_to_move_rsrc_onto_the_hibernation_image() {
+        let stock = synthetic::video(2048, false);
+        let base = synthetic::video(2048, true);
+        let hibe = parse_in(&base, 2048).unwrap().find("hibe").unwrap().dev_offset;
+        let layout = Layout { moved_aupd_offset: hibe, ..VIDEO };
+        let err = assemble_in(&base, &stock, &vec![0; 0x1800], &layout, 2048).unwrap_err();
+        assert_eq!(err, FormatError::MovedOnto { moved: "rsrc".into(), onto: "hibe".into() });
+        let err = assemble_in(&base, &stock, &vec![0; 0x2001], &VIDEO, 2048).unwrap_err();
+        assert_eq!(err, FormatError::DoesNotFit { osos_end: 0x7001, limit: 0x7000 });
     }
 }

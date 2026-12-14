@@ -71,11 +71,23 @@ export const THIRD_GEN: IpodLook = {
   buttons: { top: 150, size: 26, face: "#f4f4f5", edge: "#c4c5c9", light: "#f05a28" },
 };
 
+/**
+ * The iPod 5th generation (Video), 5G and 5.5G alike: a white front, a 2.5-inch 320 by 240 colour display, 4:3 and
+ * wider than the 4G's, with a white menu, dark text and the selected row in blue, and a white click wheel with grey labels close to the bottom.
+ */
+export const FIFTH_GEN_VIDEO: IpodLook = {
+  body: { from: "#ffffff", to: "#f4f4f5", edge: "#d4d4d8" },
+  screen: { top: 18, width: 152, height: 114, frame: 3, lcd: "#fbfcfe", ink: "#1f2a44", fontSize: 9, highlight: "#3b78d8" },
+  wheel: { size: 120, centre: 44, bottom: 24, face: "#f7f7f8", edge: "#d4d4d8", labels: "#a1a1aa", button: "#ffffff" },
+};
+
 const LOOKS: Record<string, IpodLook> = {
   "iPod 4th generation (mono)": FOURTH_GEN_MONO,
   "iPod mini 2nd generation": MINI_2G,
   "iPod photo and iPod with color display": FOURTH_GEN_COLOR,
   "iPod 3rd generation": THIRD_GEN,
+  "iPod 5th generation (Video)": FIFTH_GEN_VIDEO,
+  "iPod 5th generation (Video, late 2006)": FIFTH_GEN_VIDEO,
 };
 
 /** The look for a model, by the model entry's name, or the 4G mono's. */

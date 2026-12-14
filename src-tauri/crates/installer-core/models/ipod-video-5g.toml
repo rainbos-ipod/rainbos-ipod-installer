@@ -1,0 +1,56 @@
+# The iPod 5th generation (Video) on RetailOS 1.3, as Apple's families 13 and 20 restore it: laid out for 512-byte
+# sectors. Facts measured from Apple's restore images; see rainbos-4g's docs/research/video-firmware-layout.md (0172).
+# Values marked "needs a player" come from prior art and no Video has been measured yet.
+
+id = "ipod-video-5g"
+name = "iPod 5th generation (Video)"
+build = "RetailOS 1.3"
+
+# Not offered until rainbos-video publishes a release; RAINBOS_UNRELEASED_MODELS offers it for development.
+unreleased = true
+
+firmware_repository = "rainbos-video"
+format = "portalplayer-ata"
+
+# The device block size: the MBR's unit and each image's leading block. The layout of Apple's image is measured;
+# the block size disk mode reports needs a player.
+sector_size = 512
+
+# Every entry of every 1.3 build, 5G and 5.5G alike.
+directory_version = 0xb012
+
+# SHA-256 of Firmware-13.6.3, the same bytes as Firmware-20.6.3.
+stock_sha256 = "0bcb7219a9a7c05fa1e742ac070b9e2ad5c58745fdd9ed67e58182be07d0ca47"
+# osos's data, 0x735a00 bytes.
+stock_osos_sha256 = "f7b7670bafd1d6ac45effa00b4d314550c030218a953468cfc6057d6d80e6ea7"
+# aupd's extent, its 512-byte leading block included. It tells this layout from the 5.5G's.
+stock_aupd_sha256 = "feb416e2723c8cbf1a3e04fa308759da405410ea2ff43f136f603f6f8c460d41"
+
+# MBR entry 0, per ipodpatcher and iPod5.5Firm. Needs a player.
+firmware_partition = 0
+
+# A Mac-formatted Video is 0190's work, so no Apple partition map is read yet.
+map_block_sizes = []
+
+# rsrc follows osos with no gap, so a longer osos moves rsrc here: past a 64 MiB hibernation image, where
+# iPod5.5Firm put it on a 5.5G that boots. The firmware partition must reach 0x5244a00. Needs a player.
+moved_offset = 0x4d44800
+
+# osos runs at its image offsets, and Apple's statics begin at 0x10800004.
+max_osos_len = 0x800000
+
+# usb.ids and Rockbox give 0x1209 for every Video, 5G and 5.5G alike. Needs a player.
+[usb]
+vendor = 0x05ac
+product = 0x1209
+
+# Downloaded and hashed 2026-12-13. Which capacities each family serves is reported, not measured.
+[[stock_downloads]]
+label = "iPod 5th generation (Video), 30 GB"
+url = "https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2965.20080313.R45jT/iPod_13.1.3.ipsw"
+sha256 = "66aad071f960061dcfbdfe69773a698a59b9635c18ba9cb4478f57fd69306cb7"
+
+[[stock_downloads]]
+label = "iPod 5th generation (Video), 60 GB"
+url = "https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2966.20080313.2WqrT/iPod_20.1.3.ipsw"
+sha256 = "351b19ec7f3eb6e4089a9598334a1f83aef097d88802826e51737f0420978142"

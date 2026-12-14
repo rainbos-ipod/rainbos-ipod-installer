@@ -223,7 +223,8 @@ pub fn open_firmware(name: &str, model: &Model, write: bool) -> Result<(FileDevi
         let file = open_device(name, write)?;
         let head = disk::read_head(&file).map_err(|e| format!("{path}: {e}"))?;
         let p = firmware_partition(&head, model, write).map_err(|e| format!("{path}: {e}"))?;
-        Ok((disk::partition_device(file, &p), head))
+        let dev = disk::open_partition(file, &p, model.sector_size).map_err(|e| format!("{path}: {e}"))?;
+        Ok((dev, head))
     })();
     if opened.is_err() && write {
         let _ = mount_disk(name);

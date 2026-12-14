@@ -37,7 +37,10 @@ pub fn by_usb<'a>(usb: &Identity, models: &'a [Model]) -> Vec<&'a Model> {
 /// Picks among the entries a player's USB identity belongs to the first whose build its firmware area holds, as
 /// `firmware` judges it. `area` reads the firmware area where an entry places it. When no entry's build is there,
 /// the first entry's refusal is the answer, unless it only says the area is another model's: then the first refusal
-/// that says more, such as an earlier build of a later candidate's model, is.
+/// that says more, such as an earlier build of a later candidate's model, is. An earlier build also says more than
+/// an unexpected layout or a failed read, which is what an entry that reads the area in the wrong place finds: a
+/// 5.5G Video's disk is read by the 5G's entry first, at a quarter of its offset, which a raw device of 2048-byte
+/// blocks refuses to read at all.
 pub fn by_firmware<'a>(
     candidates: &[&'a Model],
     mut area: impl FnMut(&Model) -> Result<Vec<u8>, Refusal>,
@@ -46,11 +49,16 @@ pub fn by_firmware<'a>(
     for &m in candidates {
         match area(m).and_then(|a| firmware(&a, m)) {
             Ok(f) => return Ok((m, f)),
-            Err(r) if refused.as_ref().is_none_or(|was| *was == Refusal::UnsupportedModel) => refused = Some(r),
+            Err(r) if refused.as_ref().is_none_or(|was| says_more(&r, was)) => refused = Some(r),
             Err(_) => {}
         }
     }
     Err(refused.unwrap_or(Refusal::UnsupportedModel))
+}
+
+fn says_more(r: &Refusal, was: &Refusal) -> bool {
+    *was == Refusal::UnsupportedModel
+        || (*r == Refusal::EarlierBuild && matches!(was, Refusal::UnexpectedLayout { .. } | Refusal::Unreadable { .. }))
 }
 
 /// Whether a USB identity is an iPod in disk mode: Apple's vendor id and a product id in the iPods' range.
@@ -170,6 +178,7 @@ pub fn disk_layout(head: &[u8], model: &Model) -> Result<DiskLayout, Refusal> {
     let Some(parts) = mbr_partitions(head) else {
         return apple_layout(head, model).map_err(layout);
     };
+    let parts = in_512_byte_sectors(parts, model).map_err(layout)?;
     let firmware = parts[model.firmware_partition];
     if firmware.kind != 0 || firmware.sectors == 0 {
         return Err(layout(format!("no firmware area in partition {}", model.firmware_partition)));
@@ -184,6 +193,20 @@ pub fn disk_layout(head: &[u8], model: &Model) -> Result<DiskLayout, Refusal> {
         return Err(layout("its music volume starts inside the firmware area"));
     }
     Ok(DiskLayout { firmware, data, data_index, scheme: Scheme::Mbr })
+}
+
+/// An MBR's entries counted in 512-byte sectors. The MBR counts in device sectors, which on a model with
+/// 2048-byte sectors, the 5.5G Video, are four of those.
+fn in_512_byte_sectors(parts: [Partition; 4], model: &Model) -> Result<[Partition; 4], String> {
+    let per = model.sector_size / 512;
+    let mut out = parts;
+    for p in &mut out {
+        match (p.start_lba.checked_mul(per), p.sectors.checked_mul(per)) {
+            (Some(start_lba), Some(sectors)) => *p = Partition { start_lba, sectors, ..*p },
+            _ => return Err("its partition table places a partition beyond what the installer can reach".into()),
+        }
+    }
+    Ok(out)
 }
 
 /// The partition types an iPod's Apple partition map holds: the map itself, the firmware, the music volume, and
@@ -299,7 +322,7 @@ pub fn volume_on(
 pub fn firmware_partition(head: &[u8], model: &Model, write: bool) -> Result<Partition, String> {
     if !head.starts_with(b"ER") || mbr_partitions(head).is_some() {
         let parts = mbr_partitions(head).ok_or("it has no master boot record")?;
-        let p = parts[model.firmware_partition];
+        let p = in_512_byte_sectors(parts, model)?[model.firmware_partition];
         if p.kind != 0 || p.sectors == 0 {
             return Err(format!(
                 "it has no firmware partition in MBR entry {}, where the {} keeps it",
@@ -332,7 +355,7 @@ pub struct Firmware {
 /// Judges a firmware area against the model entry, with no stock binary at hand: the directory's version and
 /// `aupd`'s hash decide the build, as `checks::player` decides it against the binary itself.
 pub fn firmware(area: &[u8], model: &Model) -> Result<Firmware, Refusal> {
-    let (osos, aupd) = firmware_format::images(area).map_err(|e| layout(e.to_string()))?;
+    let (osos, aupd) = firmware_format::images_in(area, model.sector()).map_err(|e| layout(e.to_string()))?;
     if osos.data().end > area.len() || aupd.extent().end > area.len() {
         return Err(layout("its directory places an image past the end of the firmware area"));
     }
@@ -347,7 +370,7 @@ pub fn firmware(area: &[u8], model: &Model) -> Result<Firmware, Refusal> {
     }
     let osos_sha256 = sha256_hex(&area[osos.data()]);
     Ok(Firmware {
-        rockbox: checks::rockbox_loader(area).map_err(layout)?,
+        rockbox: checks::rockbox_loader_in(area, model.sector()).map_err(layout)?,
         stock_osos: osos_sha256 == model.stock_osos_sha256,
         osos_sha256,
     })
@@ -495,6 +518,18 @@ mod tests {
         }
         s[510..512].copy_from_slice(&[0x55, 0xaa]);
         s
+    }
+
+    #[test]
+    fn counts_a_2048_byte_models_mbr_in_its_own_sectors() {
+        let video = Model { sector_size: 2048, ..model() };
+        let head = mbr(&[(0, 16, 0x14c00), (0x0b, 0x14c10, 9)]);
+        let l = disk_layout(&head, &video).unwrap();
+        assert_eq!((l.firmware.start_lba, l.firmware.sectors, l.data.start_lba), (64, 0x53000, 0x53040));
+        assert_eq!(firmware_partition(&head, &video, true).map(|p| p.start_lba), Ok(64));
+        assert_eq!(disk_layout(&head, &model()).unwrap().firmware.start_lba, 16);
+        let far = mbr(&[(0, u32::MAX / 2, 1), (0x0b, u32::MAX - 1, 1)]);
+        assert!(matches!(disk_layout(&far, &video), Err(Refusal::UnexpectedLayout { .. })));
     }
 
     #[test]

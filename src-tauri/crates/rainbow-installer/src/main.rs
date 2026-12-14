@@ -138,6 +138,53 @@ fn pick<'a>(entries: &'a [Model], area: &[u8]) -> &'a Model {
     recognise::by_firmware(&entries, |_| Ok(area.to_vec())).map_or(entries[0], |(m, _)| m)
 }
 
+/// Opens the target read-only with the entry whose build it holds, and reads its firmware area. A file holds only
+/// the area, so it is opened once and `pick` decides. A disk is opened with each of `entries` in turn, each placing
+/// the area by its own partition table reading and sector size, as the watcher reads it: the 5G Video's entry
+/// would read a 5.5G's area at a quarter of its offset, or be refused its 2048-byte blocks. When no entry's build is
+/// there, the first entry that opened and read, preferring one that finds an earlier build of its model, is
+/// returned, so its checks refuse the area as before.
+fn open_picked<'a>(a: &Args, entries: &'a [Model]) -> Result<(Target, Vec<u8>, &'a Model), String> {
+    let read = |t: &mut Target| injector::read_area(t.dev() as &mut dyn BlockDevice).map_err(|e| e.to_string());
+    if a.disk.is_none() || entries.len() == 1 {
+        let mut t = open_target(a, &entries[0], false)?;
+        let area = read(&mut t)?;
+        let model = pick(entries, &area);
+        return Ok((t, area, model));
+    }
+    first_holding(entries, |m| open_target(a, m, false).and_then(|mut t| read(&mut t).map(|area| (t, area))))
+}
+
+/// `open_picked`'s choice for a disk, with `open` opening it with an entry and reading its area.
+fn first_holding<'a, T>(
+    entries: &'a [Model],
+    mut open: impl FnMut(&Model) -> Result<(T, Vec<u8>), String>,
+) -> Result<(T, Vec<u8>, &'a Model), String> {
+    let (mut fallback, mut failed) = (None, None);
+    for m in entries {
+        let (t, area) = match open(m) {
+            Ok(o) => o,
+            Err(e) => {
+                failed.get_or_insert(e);
+                continue;
+            }
+        };
+        match recognise::firmware(&area, m) {
+            Ok(_) => return Ok((t, area, m)),
+            Err(recognise::Refusal::EarlierBuild) if !matches!(fallback, Some((_, _, _, true))) => {
+                fallback = Some((t, area, m, true))
+            }
+            Err(_) if fallback.is_none() => fallback = Some((t, area, m, false)),
+            Err(_) => {}
+        }
+    }
+    match (fallback, failed) {
+        (Some((t, area, m, _)), _) => Ok((t, area, m)),
+        (None, Some(e)) => Err(e),
+        (None, None) => Err("no entry to open the disk with".into()),
+    }
+}
+
 fn open_target(a: &Args, model: &Model, write: bool) -> Result<Target, String> {
     match (&a.disk, &a.file) {
         (Some(d), None) => open_disk(d, model, write),
@@ -174,10 +221,8 @@ fn report(what: &str, r: &WriteReport) {
 
 fn identify(a: &Args, models: &[Model]) -> Result<(), String> {
     let entries = entries(a, models)?;
-    let mut t = open_target(a, &entries[0], false)?;
-    let area = injector::read_area(t.dev() as &mut dyn BlockDevice).map_err(|e| e.to_string())?;
-    let model = pick(&entries, &area);
-    let dir = firmware_format::parse(&area).map_err(|e| format!("{}: {e}", t.name))?;
+    let (t, area, model) = open_picked(a, &entries)?;
+    let dir = firmware_format::parse_in(&area, model.sector()).map_err(|e| format!("{}: {e}", t.name))?;
     for e in &dir.entries {
         println!(
             "  {} at {:#x}: {:#x} bytes, version {:#x}, entry {:#x}, checksum {:#010x}",
@@ -231,7 +276,7 @@ fn run_build(a: &Args, models: &[Model]) -> Result<(), String> {
     let out = need(&a.out, "--out")?;
     std::fs::write(out, &image).map_err(|e| format!("{}: {e}", out.display()))?;
 
-    let (osos, aupd) = firmware_format::images(&image).map_err(|e| e.to_string())?;
+    let (osos, aupd) = firmware_format::images_in(&image, model.sector()).map_err(|e| e.to_string())?;
     println!("built {} with {} patch(es)", out.display(), patches.len());
     for p in &patches {
         println!("  {}: {}", p.name, p.description);
@@ -239,9 +284,9 @@ fn run_build(a: &Args, models: &[Model]) -> Result<(), String> {
     println!("osos: {:#x} bytes, checksum {:#010x}", osos.len, osos.checksum);
     let moved = if aupd.dev_offset == player.aupd.dev_offset { "stays" } else { "moves" };
     println!("aupd {moved} at {:#x}", aupd.dev_offset);
-    let changed: usize = injector::differing_runs(&base, &image).iter().map(|r| r.len()).sum();
+    let changed: usize = injector::differing_runs_in(&base, &image, model.sector()).iter().map(|r| r.len()).sum();
     println!("{changed} bytes differ from the backup");
-    if player.rockbox_loader && !checks::rockbox_loader(&image)? {
+    if player.rockbox_loader && !checks::rockbox_loader_in(&image, model.sector())? {
         println!("writing this removes the player's Rockbox boot loader");
     }
     Ok(())
@@ -277,11 +322,9 @@ fn run_restore(a: &Args, models: &[Model]) -> Result<(), String> {
 fn run_backup(a: &Args, models: &[Model]) -> Result<(), String> {
     let out: &Path = need(&a.out, "--out")?;
     let entries = entries(a, models)?;
-    let mut t = open_target(a, &entries[0], false)?;
+    let (mut t, _, model) = open_picked(a, &entries)?;
     let name = t.name.clone();
     let head = t.head.clone();
-    let area = injector::read_area(t.dev() as &mut dyn BlockDevice).map_err(|e| e.to_string())?;
-    let model = pick(&entries, &area);
     let r = ops::take_backup(&intent::state_dir(), t.dev(), out, &name, head.as_deref(), model)?;
     println!("backed up {} bytes from {name} to {}, read twice and matched", r.size, out.display());
     println!("sha256 {}", r.sha256);
@@ -346,5 +389,58 @@ fn main() -> ExitCode {
             }
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use firmware_format::synthetic;
+
+    /// A 2048-byte disk holding a Video area, opened as each system opens it with an entry: refused, as macOS and
+    /// Linux refuse a 512-byte entry on it, or read at the entry's own reading of its MBR, as Windows reads it.
+    fn opener(refuse_other_blocks: bool) -> impl FnMut(&Model) -> Result<((), Vec<u8>), String> {
+        let area = synthetic::video(2048, false);
+        let mut disk = vec![0u8; 0x8000];
+        disk[0x1be + 8..0x1be + 12].copy_from_slice(&16u32.to_le_bytes());
+        disk[0x1be + 12..0x1be + 16].copy_from_slice(&((area.len() / 2048) as u32).to_le_bytes());
+        disk[0x1be + 16 + 4] = 0x0b;
+        disk[0x1be + 16 + 8..0x1be + 16 + 12].copy_from_slice(&(16 + (area.len() / 2048) as u32).to_le_bytes());
+        disk[0x1be + 16 + 12..0x1be + 16 + 16].copy_from_slice(&1u32.to_le_bytes());
+        disk[510..512].copy_from_slice(&[0x55, 0xaa]);
+        disk.extend(&area);
+        disk.resize(disk.len() + 2048, 0);
+        move |m: &Model| {
+            if refuse_other_blocks && m.sector_size != 2048 {
+                return Err("the disk reports 2048-byte blocks".into());
+            }
+            let p = recognise::firmware_partition(&disk[..0x8000], m, false)?;
+            let start = p.start_lba as usize * 512;
+            Ok(((), disk[start..start + p.sectors as usize * 512].to_vec()))
+        }
+    }
+
+    #[test]
+    fn a_5_5g_disk_is_opened_and_read_as_the_5_5g_on_every_system() {
+        let video = |id: &str| Model {
+            // The synthetic area's aupd stands in for Apple's, so its entry finds its build there.
+            stock_aupd_sha256: {
+                let a = synthetic::video(2048, false);
+                let (_, aupd) = firmware_format::images_in(&a, 2048).unwrap();
+                installer_core::stock::sha256_hex(&a[aupd.extent()])
+            },
+            ..model::all().into_iter().find(|m| m.id == id).unwrap()
+        };
+        let entries = [video("ipod-video-5g"), video("ipod-video-5-5g")];
+        for refuse in [true, false] {
+            let (_, area, m) = first_holding(&entries, opener(refuse)).unwrap();
+            assert_eq!(m.id, "ipod-video-5-5g", "refusing other block sizes: {refuse}");
+            assert_eq!(area, synthetic::video(2048, false));
+        }
+        // On an earlier build neither finds its build, and the 5.5G's refusal, an earlier build, is the one kept.
+        let entry = |id: &str| model::all().into_iter().find(|m| m.id == id).unwrap();
+        let real = [entry("ipod-video-5g"), entry("ipod-video-5-5g")];
+        let (_, _, m) = first_holding(&real, opener(false)).unwrap();
+        assert_eq!(m.id, "ipod-video-5-5g");
     }
 }
