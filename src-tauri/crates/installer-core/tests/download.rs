@@ -219,16 +219,19 @@ fn offers_only_the_extensions_that_list_the_players_model() {
 }
 
 #[test]
-fn refuses_a_catalog_entry_without_models() {
+fn refuses_a_catalog_entry_without_models_and_installs_the_rest() {
     let github = GitHub::start();
-    let dir = cache("no-models");
-    let bare = entry(&github, "up-next", "1.1", "1.8", &[], "").replace(r#""models": ["ipod-4g-mono"], "#, "");
-    published(&github, APP, &[entry(&github, "hold-menu", "1.0", "1.8", &[], ""), bare]);
-    for model in [Model::ipod_4g_mono(), made_up()] {
-        let e = fetch_for(&github, &dir, &model).unwrap_err();
-        assert!(e.contains("catalog") && e.contains("models"), "{e}");
+    let without = entry(&github, "up-next", "1.1", "1.8", &[], "").replace(r#""models": ["ipod-4g-mono"], "#, "");
+    let unreadable =
+        entry(&github, "lyrics", "1.0", "1.8", &[], "").replace(r#"["ipod-4g-mono"]"#, r#""ipod-4g-mono""#);
+    published(&github, APP, &[entry(&github, "hold-menu", "1.0", "1.8", &[], ""), without, unreadable]);
+    for (name, model) in [("no-models-mono", Model::ipod_4g_mono()), ("no-models-made-up", made_up())] {
+        let r = fetch_for(&github, &cache(name), &model).unwrap();
+        assert_eq!(r.core_patch.name, "RainbOS core");
+        let ids: Vec<_> = r.extensions.iter().map(|e| e.id.as_str()).collect();
+        let expected: &[&str] = if model.id == "ipod-4g-mono" { &["hold-menu"] } else { &[] };
+        assert_eq!(ids, expected);
     }
-    assert!(files(&dir).is_empty(), "{:?}", files(&dir));
 }
 
 #[test]

@@ -551,10 +551,11 @@ it is trusted. [`download.rs`](../src-tauri/crates/installer-core/src/download.r
 
 The app refuses a manifest schema or catalog format it doesn't know, a release whose `minimum_installer_version` is
 newer than the app (the workspace version, 0.5.0 now), and a release built for other Apple firmware than the model
-entry's, before downloading anything else. It refuses a catalog with an entry that has no `models`, and offers only
-the catalog's extensions whose `models` holds the attached player's model id (the model entry's `id`, such as
-`ipod-4g-mono`) and whose `min_api` the release's API supports, the same major and a minor no newer, and hides
-`developer` ones. Apps from before `models` ignore it, and every entry then was for the 4G mono (ticket 0225). It downloads the core's patch and
+entry's, before downloading anything else. It never offers an entry without a readable `models` list, and logs it;
+the rest of the catalog and the core still install. It offers only the catalog's extensions whose `models` holds the
+attached player's model id (the model entry's `id`, such as `ipod-4g-mono`) and whose `min_api` the release's API
+supports, the same major and a minor no newer, and hides `developer` ones. Apps from before `models` ignore it, and
+every entry then was for the 4G mono (ticket 0225). It downloads the core's patch and
 every offered container, since they are a few kilobytes each and the selection screen needs their hook sites to
 find conflicts; a catalog id must be a plain extension name and every link must be a release download of the
 catalog's own repository. Each file must have the listed size and SHA-256, and each container the catalog's id and

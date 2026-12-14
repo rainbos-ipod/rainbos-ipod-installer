@@ -5,8 +5,8 @@
 //! The release's manifest says which app it needs, the extension API its core provides and each file's size and
 //! SHA-256; the catalog lists each extension with the models it is for, the API it needs and its container's size
 //! and SHA-256. Only the extensions that list the attached player's model and that the core's API supports are
-//! offered; an entry without `models` makes the catalog unusable. Every file is checked before any is kept, so a refusal leaves
-//! nothing behind. Kept files are named by their SHA-256 in the cache folder and checked again when used, so a
+//! offered; an entry without a readable `models` is never offered. Every file is checked before any is kept, so a
+//! refusal leaves nothing behind. Kept files are named by their SHA-256 in the cache folder and checked again when used, so a
 //! second look downloads nothing it already has. The manifest and the catalog are asked for every time, since they
 //! say what is newest.
 
@@ -125,9 +125,10 @@ struct Entry {
     #[serde(rename = "where")]
     place: String,
     version: String,
-    /// The model ids it is for. Required: apps from before the field ignore it, and every entry then was for the
-    /// 4G mono.
-    models: Vec<String>,
+    /// The model ids it is for; None when the entry has none or they can't be read, and then it is never offered.
+    /// Apps from before the field ignore it, and every entry then was for the 4G mono.
+    #[serde(default, deserialize_with = "readable_models")]
+    models: Option<Vec<String>>,
     min_api: String,
     url: String,
     sha256: String,
@@ -137,6 +138,11 @@ struct Entry {
     developer: bool,
     #[serde(default)]
     conflicts: Vec<String>,
+}
+
+/// The entry's model ids, or None when they aren't a list of strings, so one bad entry doesn't spoil the catalog.
+fn readable_models<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
 }
 
 fn problem(what: impl Into<String>) -> ReleaseError {
@@ -349,7 +355,7 @@ pub fn release(source: &Source, cache: &Path, app_version: &str, model: &Model) 
 
     let mut kept = vec![core_kept];
     let mut extensions = Vec::new();
-    for e in catalog.into_iter().filter(|e| !e.developer && e.models.contains(&model.id)) {
+    for e in catalog.into_iter().filter(|e| !e.developer && e.models.as_ref().is_some_and(|m| m.contains(&model.id))) {
         let min_api: Version = e.min_api.parse().map_err(|why| problem(format!("The extensions catalog can't be used: {why}.")))?;
         if min_api.major != api.major || min_api.minor > api.minor {
             continue;
@@ -425,7 +431,13 @@ fn catalog(net: &Net, source: &Source) -> Result<Vec<Entry>, ReleaseError> {
             format.format
         )));
     }
-    let catalog: Catalog = serde_json::from_slice(&body).map_err(|e| bad(e.to_string()))?;
+    let mut catalog: Catalog = serde_json::from_slice(&body).map_err(|e| bad(e.to_string()))?;
+    catalog.extensions.retain(|e| {
+        if e.models.is_none() {
+            eprintln!("the extensions catalog's entry {:?} has no readable models, so it is not offered", e.id);
+        }
+        e.models.is_some()
+    });
     let downloads = format!("{}/releases/download/", catalog.repository);
     for e in &catalog.extensions {
         if !is_id(&e.id) {
