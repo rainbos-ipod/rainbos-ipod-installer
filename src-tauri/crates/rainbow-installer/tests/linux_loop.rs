@@ -430,20 +430,68 @@ fn be32_at(dev: &mut FileDevice, at: u64) -> u32 {
     u32::from_be_bytes(b)
 }
 
-/// Makes the journal of a volume `mkfs.hfsplus -J` made hold a transaction: its end moves 512 bytes past its start,
-/// in the byte order its header is in.
-fn fill_journal(dev: &mut FileDevice) {
+/// The journal info block's need-init flag. `mkfs.hfsplus -J`, like Apple's `newfs_hfs`, sets it and leaves the
+/// journal zeroed for the first journaling mount to write a header, so its journal counts as empty.
+const JOURNAL_NEEDS_INIT: u32 = 4;
+const JOURNAL_MAGIC: u32 = 0x4a4e_4c78;
+
+/// Where a volume's journal info block and journal sit, in bytes from the start of the volume.
+fn journal_places(dev: &mut FileDevice) -> (u64, u64) {
     let block = be32_at(dev, 1024 + 40) as u64;
     let info = be32_at(dev, 1024 + 12) as u64 * block;
     let mut offset = [0u8; 8];
     dev.read_at(info + 36, &mut offset).unwrap();
-    let journal = u64::from_be_bytes(offset);
+    (info, u64::from_be_bytes(offset))
+}
+
+/// Makes the journal of a volume `mkfs.hfsplus -J` made hold a transaction, as a Mac leaves it when pulled out
+/// mid-write.
+fn fill_journal(dev: &mut FileDevice) {
+    write_journal(dev, 1024);
+}
+
+/// Makes it an initialised, empty journal, as a Mac leaves it after a clean eject.
+fn empty_journal(dev: &mut FileDevice) {
+    write_journal(dev, 512);
+}
+
+/// Clears the journal info block's need-init flag and writes a little-endian journal header, as an Intel or Apple
+/// silicon Mac writes it, starting at 512 and ending at `end`.
+fn write_journal(dev: &mut FileDevice, end: u64) {
+    let (info, journal) = journal_places(dev);
+    let flags = be32_at(dev, info) & !JOURNAL_NEEDS_INIT;
+    dev.write_at(info, &flags.to_be_bytes()).unwrap();
+    let mut size = [0u8; 8];
+    dev.read_at(info + 44, &mut size).unwrap();
+    let mut header = Vec::new();
+    header.extend(JOURNAL_MAGIC.to_le_bytes());
+    header.extend(0x1234_5678u32.to_le_bytes());
+    header.extend(512u64.to_le_bytes());
+    header.extend(end.to_le_bytes());
+    header.extend(u64::from_be_bytes(size).to_le_bytes());
+    header.extend(32u32.to_le_bytes());
+    header.extend(0u32.to_le_bytes());
+    header.extend(512u32.to_le_bytes());
+    dev.write_at(journal, &header).unwrap();
+}
+
+/// What the test needs to know when a refusal isn't the expected one: the volume's attributes, its journal info
+/// block's flags, its journal header's magic, start and end as stored, and its line in mountinfo.
+fn volume_state(ipod: &LoopIpod) -> String {
+    let node = format!("/dev/{}{}", ipod.name, ipod.part);
+    let file = fs::File::open(&node).unwrap();
+    let mut dev = FileDevice::new(file, 0, (DISK_BYTES / SECTOR as u64 - VOLUME_LBA) * SECTOR as u64);
+    let attributes = be32_at(&mut dev, ATTRIBUTES);
+    let (info, journal) = journal_places(&mut dev);
+    let flags = be32_at(&mut dev, info);
     let mut header = [0u8; 24];
     dev.read_at(journal, &mut header).unwrap();
-    let big = u32::from_be_bytes(header[..4].try_into().unwrap()) == 0x4a4e_4c78;
-    let start: [u8; 8] = header[8..16].try_into().unwrap();
-    let end = if big { (u64::from_be_bytes(start) + 512).to_be_bytes() } else { (u64::from_le_bytes(start) + 512).to_le_bytes() };
-    dev.write_at(journal + 16, &end).unwrap();
+    let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    let mounted: Vec<&str> = mounts.lines().filter(|l| l.contains(&format!(" {node} "))).collect();
+    format!(
+        "attributes {attributes:#x}, journal info flags {flags:#x}, journal at {journal:#x} magic {:02x?} start {:02x?} end {:02x?}, mountinfo {mounted:?}",
+        &header[..4], &header[8..16], &header[16..24]
+    )
 }
 
 fn report(ipod: &LoopIpod) -> Report {
@@ -510,6 +558,17 @@ fn installs_on_a_journaled_mac_formatted_loop_ipod_by_forcing_its_empty_journal(
 }
 
 #[test]
+fn forces_an_initialised_empty_journal() {
+    let Some(_lock) = start() else { return };
+    let ipod = LoopIpod::attach_as("mac-empty-journal", Format::Mac { journaled: true }, empty_journal);
+    let r = report(&ipod);
+    assert_eq!(r.refusal, None, "{}", volume_state(&ipod));
+    let volume = HostDisk::new(&ipod.name, model()).volume().unwrap_or_else(|e| panic!("{e}; {}", volume_state(&ipod)));
+    fs::write(volume.join("probe"), b"x").expect("the forced mount is read-write");
+    fs::remove_file(volume.join("probe")).unwrap();
+}
+
+#[test]
 fn refuses_a_journaled_volume_it_cant_force_and_writes_nothing() {
     let Some(_lock) = start() else { return };
     let cases: [(&str, fn(&mut FileDevice), &str); 2] = [
@@ -523,9 +582,10 @@ fn refuses_a_journaled_volume_it_cant_force_and_writes_nothing() {
         let ipod = LoopIpod::attach_as(tag, Format::Mac { journaled: true }, change);
         let r = report(&ipod);
         assert!(matches!(&r.refusal, Some(installer_core::recognise::Refusal::UnexpectedLayout { detail })
-            if detail.contains("Linux would mount its music volume read-only") && detail.contains(why)), "{tag}: {r:?}");
+            if detail.contains("Linux would mount its music volume read-only") && detail.contains(why)),
+            "{tag}: {r:?}; {}", volume_state(&ipod));
         let e = HostDisk::new(&ipod.name, model()).volume().unwrap_err();
-        assert!(e.contains("read-only") && e.contains(why), "{tag}: {e}");
+        assert!(e.contains("read-only") && e.contains(why), "{tag}: {e}; {}", volume_state(&ipod));
         assert_eq!(ipod.area(), synthetic::stock());
     }
 }
