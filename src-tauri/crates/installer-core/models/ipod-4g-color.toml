@@ -1,0 +1,55 @@
+# The iPod 4th generation with a colour screen, sold as the iPod photo and the iPod with color display (the U2
+# edition too), on RetailOS 1.2.1. Facts measured from Apple's restore images; see rainbos-4g's
+# docs/research/4g-color-firmware-layout.md (ticket 0173). Values marked "needs a player" are unchecked until 0193.
+
+id = "ipod-4g-color"
+name = "iPod photo and iPod with color display"
+build = "RetailOS 1.2.1"
+
+# Hidden from people until rainbos-color publishes a release: model::offered leaves this entry out unless
+# RAINBOS_UNRELEASED_MODELS is set. Delete this line in the installer release that should offer the Color.
+unreleased = true
+
+firmware_repository = "rainbos-color"
+format = "portalplayer-ata"
+
+# The directory version field of both images on 1.2.1.
+directory_version = 0x6013
+
+# SHA-256 of Apple's Firmware-11.4.2.1, the stock binary inside iPod_11.1.2.1.ipsw; Firmware-5.4.2.1 inside
+# iPod_5.1.2.1.ipsw is the same bytes.
+stock_sha256 = "98d3933b125e0fa911d79c21e28dad930c426fdccdd7f4006b398eb083395606"
+
+# osos's data, and aupd's extent with its leading block.
+stock_osos_sha256 = "9321189b846a7317f4f575075696056e9a18c79644886a00055a402259c6fadc"
+stock_aupd_sha256 = "fd4c2abffa190f3c442dfec67aa411a865c2760b6a2dbbe9efbbe9fe17717729"
+
+# The firmware area is this MBR entry of the player's disk. Needs a player; ipodpatcher uses entry 0 on every
+# PortalPlayer iPod.
+firmware_partition = 0
+
+# No Mac-formatted Color is supported in the first round, so no Apple partition map is read.
+map_block_sizes = []
+
+# Where aupd goes when osos no longer ends before it: where osos ends at its ceiling. aupd then ends at 0x6436d4,
+# past the stock image; whether a factory Color keeps anything there, and the partition's size, need a player.
+moved_aupd_offset = 0x534600
+
+# osos runs at image offsets, and Apple's statically addressed data begins at 0x530000.
+max_osos_len = 0x530000
+
+# The USB identity in disk mode, from Rockbox's ipodcolor.h and the Linux USB id list. Needs a player.
+[usb]
+vendor = 0x05ac
+product = 0x1204
+
+# Apple still serves both restore images; each holds that same binary. Checked 2026-12-13.
+[[stock_downloads]]
+label = "iPod with color display"
+url = "https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2694.20060912.ipDcD/iPod_11.1.2.1.ipsw"
+sha256 = "d8d566b7038b59cbcb07b41875eb3fe2ddb2f53cc6bff18dd18584a39c706349"
+
+[[stock_downloads]]
+label = "iPod photo"
+url = "https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2693.20060912.PdwCD/iPod_5.1.2.1.ipsw"
+sha256 = "03643928fd4b5d180f92396382680c48e745826b8b170bf2e298bef2bbe26464"

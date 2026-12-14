@@ -55,6 +55,7 @@ pub struct Model {
 const ENTRIES: &[&str] = &[
     include_str!("../models/ipod-4g-mono.toml"),
     include_str!("../models/ipod-mini-2g.toml"),
+    include_str!("../models/ipod-4g-color.toml"),
 ];
 
 /// Every model entry the installer has, offered or not.
@@ -133,5 +134,14 @@ mod tests {
         let ids = |flag| offered_from(all(), flag).into_iter().map(|m| m.id).collect::<Vec<_>>();
         assert!(!ids(false).contains(&mini.id) && ids(false).contains(&FIRST.to_string()));
         assert!(ids(true).contains(&mini.id));
+    }
+
+    #[test]
+    fn the_4g_color_gets_rainbos_colors_releases_but_is_offered_only_behind_the_flag() {
+        let color = all().into_iter().find(|m| m.id == "ipod-4g-color").expect("the 4G Color has an entry");
+        assert_eq!((color.manifest().as_str(), color.unreleased), ("rainbos-color-manifest.json", true));
+        assert_eq!(color.layout(), Layout { moved_aupd_offset: 0x534600, max_osos_len: 0x530000 });
+        let ids = |flag| offered_from(all(), flag).into_iter().map(|m| m.id).collect::<Vec<_>>();
+        assert!(!ids(false).contains(&color.id) && ids(true).contains(&color.id));
     }
 }

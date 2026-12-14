@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FOURTH_GEN_MONO, MINI_2G, lookFor } from "./looks";
+import { FOURTH_GEN_COLOR, FOURTH_GEN_MONO, MINI_2G, lookFor } from "./looks";
 
 describe("the preview iPod's look", () => {
   it("is the model's own look, and the 4G mono's for a model without one", () => {
@@ -13,6 +13,12 @@ describe("the preview iPod's look", () => {
     expect(mini).toBe(MINI_2G);
     expect(mini.screen.width / mini.screen.height).toBeCloseTo(138 / 110, 1);
     expect(mini.body.from).not.toBe(FOURTH_GEN_MONO.body.from);
+  });
+
+  it("draws the 4G Color with its colour screen, by its model entry's name", () => {
+    const color = lookFor("iPod photo and iPod with color display");
+    expect(color).toBe(FOURTH_GEN_COLOR);
+    expect(color.screen.width / color.screen.height).toBe(220 / 176);
   });
 
 });
