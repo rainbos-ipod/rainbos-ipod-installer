@@ -3,8 +3,9 @@
 //! `rainbos-extensions`' `catalog/README.md` describe both.
 //!
 //! The release's manifest says which app it needs, the extension API its core provides and each file's size and
-//! SHA-256; the catalog lists each extension with the API it needs and its container's size and SHA-256. Only the
-//! extensions the core's API supports are offered. Every file is checked before any is kept, so a refusal leaves
+//! SHA-256; the catalog lists each extension with the models it is for, the API it needs and its container's size
+//! and SHA-256. Only the extensions that list the attached player's model and that the core's API supports are
+//! offered; an entry without `models` makes the catalog unusable. Every file is checked before any is kept, so a refusal leaves
 //! nothing behind. Kept files are named by their SHA-256 in the cache folder and checked again when used, so a
 //! second look downloads nothing it already has. The manifest and the catalog are asked for every time, since they
 //! say what is newest.
@@ -124,6 +125,9 @@ struct Entry {
     #[serde(rename = "where")]
     place: String,
     version: String,
+    /// The model ids it is for. Required: apps from before the field ignore it, and every entry then was for the
+    /// 4G mono.
+    models: Vec<String>,
     min_api: String,
     url: String,
     sha256: String,
@@ -271,7 +275,8 @@ fn checked(net: &Net, cache: &Path, w: &Wanted) -> Result<(Vec<u8>, Kept), Relea
     Ok((b.clone(), Kept { path, fresh: Some(b) }))
 }
 
-/// The newest release on `source` and the extensions its core supports, every file checked and kept in `cache`.
+/// The newest release on `source` and the extensions for `model` that its core supports, every file checked and kept
+/// in `cache`.
 /// Refuses a release that needs an app newer than `app_version` or that was built for other Apple software than
 /// `model`'s, without downloading its files.
 pub fn release(source: &Source, cache: &Path, app_version: &str, model: &Model) -> Result<Release, ReleaseError> {
@@ -344,7 +349,7 @@ pub fn release(source: &Source, cache: &Path, app_version: &str, model: &Model) 
 
     let mut kept = vec![core_kept];
     let mut extensions = Vec::new();
-    for e in catalog.into_iter().filter(|e| !e.developer) {
+    for e in catalog.into_iter().filter(|e| !e.developer && e.models.contains(&model.id)) {
         let min_api: Version = e.min_api.parse().map_err(|why| problem(format!("The extensions catalog can't be used: {why}.")))?;
         if min_api.major != api.major || min_api.minor > api.minor {
             continue;

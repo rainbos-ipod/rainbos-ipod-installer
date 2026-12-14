@@ -546,13 +546,15 @@ it is trusted. [`download.rs`](../src-tauri/crates/installer-core/src/download.r
   `rainbos-core.json` with its size and SHA-256. A release carries no extensions.
 - The extensions catalog, format 1, from
   `raw.githubusercontent.com/<owner>/rainbos-extensions/catalog/catalog.json`, described in `rainbos-extensions`'
-  `catalog/README.md`: each extension's card, version, the API it needs (`min_api`), and its container's link, size
-  and SHA-256.
+  `catalog/README.md`: each extension's card, version, the model ids it is for (`models`), the API it needs
+  (`min_api`), and its container's link, size and SHA-256.
 
 The app refuses a manifest schema or catalog format it doesn't know, a release whose `minimum_installer_version` is
 newer than the app (the workspace version, 0.5.0 now), and a release built for other Apple firmware than the model
-entry's, before downloading anything else. It offers only the catalog's extensions whose `min_api` the release's
-API supports, the same major and a minor no newer, and hides `developer` ones. It downloads the core's patch and
+entry's, before downloading anything else. It refuses a catalog with an entry that has no `models`, and offers only
+the catalog's extensions whose `models` holds the attached player's model id (the model entry's `id`, such as
+`ipod-4g-mono`) and whose `min_api` the release's API supports, the same major and a minor no newer, and hides
+`developer` ones. Apps from before `models` ignore it, and every entry then was for the 4G mono (ticket 0225). It downloads the core's patch and
 every offered container, since they are a few kilobytes each and the selection screen needs their hook sites to
 find conflicts; a catalog id must be a plain extension name and every link must be a release download of the
 catalog's own repository. Each file must have the listed size and SHA-256, and each container the catalog's id and
@@ -568,12 +570,11 @@ folder; `RAINBOS_RELEASE=github` downloads in a development build, which otherwi
 `../rainbos-4g/build/release` when it is there. Versions of extensions are compared with what is on the player as
 before (ticket 0122). Old downloads are never deleted yet.
 
-Decided for more models in ticket 0181 and not built yet (0183, 0224 to 0227):
+Decided for more models in ticket 0181 and not built yet (0183, 0224, 0226, 0227):
 - Each model's firmware has its own repository, with its own versions and tags: `rainbos-mini`, `rainbos-color`,
   `rainbos-video` and `rainbos-3g`. `rainbos-4g` is unchanged, and the model entry names its repository.
-- Each `extension.json` lists the models it is for in `models`. The app offers an extension only for a model the
-  list names and only when that model's release provides the API it needs. All existing extensions list
-  `ipod-4g-mono`, and the app requires the field. The firmware never reads it.
+- The app offers an extension only when that model's release provides the API it needs. Ticket 0225 built the
+  `models` list described above.
 - One extension tag builds one container per listed model. The 4G mono's keeps the name `<id>.rbx` and its link, so
   older apps still find it. Other models' containers are `<id>-<model>.rbx`, and the catalog lists each model's file.
 
