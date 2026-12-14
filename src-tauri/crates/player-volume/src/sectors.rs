@@ -11,6 +11,33 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub(crate) const S: u64 = SECTOR as u64;
 pub(crate) type Sector = [u8; SECTOR];
 
+/// 4096 bytes on a 4096-byte boundary.
+#[repr(C, align(4096))]
+#[derive(Clone, Copy)]
+struct Page([u8; 4096]);
+
+/// Memory for the disk to read into or write from, starting on a 4096-byte boundary. A raw disk on Windows does
+/// its I/O straight from the caller's memory and refuses, with `ERROR_INVALID_PARAMETER`, a buffer that isn't on
+/// the boundary the disk asks for, which can be as much as a sector; a buffer on the stack or inside a vector of
+/// sectors may not be.
+struct Aligned {
+    pages: Vec<Page>,
+    len: usize,
+}
+
+impl Aligned {
+    fn new(len: usize) -> Aligned {
+        Aligned { pages: vec![Page([0; 4096]); len.div_ceil(4096)], len }
+    }
+
+    fn bytes(&mut self, len: usize) -> &mut [u8] {
+        assert!(len <= self.len);
+        // SAFETY: the pages are `len.div_ceil(4096) * 4096` contiguous bytes, at least `self.len`, owned by `self`
+        // and borrowed mutably for as long as the slice lives.
+        unsafe { std::slice::from_raw_parts_mut(self.pages.as_mut_ptr().cast::<u8>(), len) }
+    }
+}
+
 pub(crate) struct State {
     pub dev: Box<dyn BlockDevice + Send>,
     /// What the disk holds, by sector number, for the sectors read or written while `remember` was on.
@@ -20,12 +47,20 @@ pub(crate) struct State {
     pub remember: bool,
 }
 
+/// `e` with where on the volume it happened, keeping its kind.
+fn placed(e: io::Error, doing: &str, len: usize, at: u64) -> io::Error {
+    io::Error::new(e.kind(), format!("{doing} {len} bytes at byte {at} of the volume: {e}"))
+}
+
 impl State {
     /// The disk's sectors `first..first + count`, in chunks the disk takes.
     fn read_disk(&mut self, first: u64, count: u64) -> io::Result<Vec<u8>> {
         let mut out = vec![0u8; (count * S) as usize];
+        let mut bounce = Aligned::new(out.len().min(CHUNK));
         for (i, chunk) in out.chunks_mut(CHUNK).enumerate() {
-            self.dev.read_at(first * S + (i * CHUNK) as u64, chunk)?;
+            let (at, b) = (first * S + (i * CHUNK) as u64, bounce.bytes(chunk.len()));
+            self.dev.read_at(at, b).map_err(|e| placed(e, "reading", b.len(), at))?;
+            chunk.copy_from_slice(b);
         }
         if self.remember {
             for (i, s) in out.chunks(SECTOR).enumerate() {
@@ -55,8 +90,12 @@ impl State {
 
     /// Writes whole sectors from `first` to the disk.
     pub fn write_disk(&mut self, first: u64, bytes: &[u8]) -> io::Result<()> {
+        let mut bounce = Aligned::new(bytes.len().min(CHUNK));
         for (i, chunk) in bytes.chunks(CHUNK).enumerate() {
-            self.dev.write_at(first * S + (i * CHUNK) as u64, chunk)?;
+            let b = bounce.bytes(chunk.len());
+            b.copy_from_slice(chunk);
+            let at = first * S + (i * CHUNK) as u64;
+            self.dev.write_at(at, b).map_err(|e| placed(e, "writing", b.len(), at))?;
         }
         for (i, s) in bytes.chunks(SECTOR).enumerate() {
             if let Some(k) = self.known.get_mut(&(first + i as u64)) {

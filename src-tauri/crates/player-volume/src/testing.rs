@@ -1,4 +1,5 @@
-//! A disk held in memory that a test can pull the cable on, for this crate's tests and the installer's.
+//! A disk held in memory that a test can pull the cable on, for this crate's tests and the installer's. Like a raw
+//! disk on Windows, it refuses a read or write that isn't whole sectors.
 //!
 //! Writes since the last sync sit in the disk's cache. The write that pulls the cable, and every one after it,
 //! fails; of the sectors still in the cache then, a pseudo-random half reach the disk, in no order, as a drive's
@@ -69,6 +70,26 @@ fn gone() -> io::Error {
     io::Error::new(io::ErrorKind::NotConnected, "the cable was pulled")
 }
 
+/// Refuses what a raw disk on Windows refuses with `ERROR_INVALID_PARAMETER`: a read or write that doesn't start
+/// and end on a sector, that runs past the end of the disk, or whose buffer in memory doesn't start on a sector's
+/// worth of bytes, as unbuffered I/O demands. A disk's own demand on the buffer may be smaller; this is the most any
+/// asks.
+fn as_a_raw_disk(disk_len: usize, offset: u64, len: usize, buffer: *const u8) -> io::Result<()> {
+    if offset % S as u64 != 0 || len % S != 0 || offset + len as u64 > disk_len as u64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{len} bytes at {offset} of {disk_len}: not whole sectors on the disk, which a raw disk refuses"),
+        ));
+    }
+    if buffer as usize % S != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("a buffer at {buffer:p}, not on a {S}-byte boundary, which a raw disk refuses"),
+        ));
+    }
+    Ok(())
+}
+
 impl BlockDevice for CutDevice {
     fn len(&self) -> u64 {
         self.0.disk().bytes.len() as u64
@@ -79,6 +100,7 @@ impl BlockDevice for CutDevice {
         if d.pulled {
             return Err(gone());
         }
+        as_a_raw_disk(d.bytes.len(), offset, buf.len(), buf.as_ptr())?;
         let start = offset as usize;
         buf.copy_from_slice(&d.bytes[start..start + buf.len()]);
         let first = offset / S as u64;
@@ -94,6 +116,7 @@ impl BlockDevice for CutDevice {
         if d.pulled {
             return Err(gone());
         }
+        as_a_raw_disk(d.bytes.len(), offset, data.len(), data.as_ptr())?;
         d.writes += 1;
         let first = offset / S as u64;
         for (i, s) in data.chunks(S).enumerate() {
