@@ -80,6 +80,10 @@ pub trait Computer {
     fn describe(&self, disk: &UsbDisk) -> Described;
     /// Opens the whole disk read-only. On a Mac this asks the person for permission.
     fn open(&self, disk: &UsbDisk, size: u64) -> Result<Box<dyn BlockDevice>, String>;
+    /// Whether one of the disk's volumes is mounted read-write now. Only Linux asks, and only Linux answers.
+    fn mounted_read_write(&self, _disk: &UsbDisk) -> bool {
+        false
+    }
 }
 
 pub struct Watcher<C: Computer> {
@@ -87,12 +91,14 @@ pub struct Watcher<C: Computer> {
     models: Vec<Model>,
     state_dir: PathBuf,
     seen: Option<(UsbDisk, Report)>,
+    /// The system whose rules for a Mac-formatted player apply: the one the installer was built for, but in tests.
+    system: recognise::System,
 }
 
 impl<C: Computer> Watcher<C> {
     /// `models` are the entries a player may be; `state_dir` keeps the device ids given to players.
     pub fn new(computer: C, models: Vec<Model>, state_dir: PathBuf) -> Self {
-        Watcher { computer, models, state_dir, seen: None }
+        Watcher { computer, models, state_dir, seen: None, system: recognise::HOST }
     }
 
     /// The disk of the player attached now, which an install opens.
@@ -172,7 +178,10 @@ impl<C: Computer> Watcher<C> {
 
     /// Opens the disk once and picks among `candidates` the entry whose build its firmware area holds. The
     /// partition table, an MBR or an Apple partition map, places the area; a Mac-formatted player is read and then,
-    /// on a system that can't install on one, refused as `recognise::installable` refuses it.
+    /// on a system that can't install on one, refused as `recognise::installable` refuses it. On Linux its music
+    /// volume's header, and a journaled volume's journal, must show that Linux can write it (`recognise::volume_on`),
+    /// unless Linux has it mounted read-write already. That is asked after the header is read: a header read before a
+    /// read-write mount is the volume's true state, and one read after it is judged by the mount.
     fn read<'a>(
         &self,
         d: &UsbDisk,
@@ -180,6 +189,7 @@ impl<C: Computer> Watcher<C> {
         candidates: &[&'a Model],
     ) -> Result<(&'a Model, recognise::Firmware), Refusal> {
         let unreadable = |e: String| Refusal::Unreadable { detail: e };
+        let system = self.system;
         let mut disk = self.computer.open(d, size).map_err(unreadable)?;
         let mut head = vec![0u8; (HEAD as u64).min(disk.len()) as usize / SECTOR * SECTOR];
         disk.read_at(0, &mut head).map_err(|e| unreadable(e.to_string()))?;
@@ -193,15 +203,17 @@ impl<C: Computer> Watcher<C> {
             }
             if layout.scheme == Scheme::Apple {
                 let mut header = vec![0u8; SECTOR];
-                let at = layout.data.start_lba as u64 * SECTOR as u64 + recognise::VOLUME_HEADER;
-                disk.read_at(at, &mut header).map_err(|e| unreadable(e.to_string()))?;
+                let volume = layout.data.start_lba as u64 * SECTOR as u64;
+                disk.read_at(volume + recognise::VOLUME_HEADER, &mut header).map_err(|e| unreadable(e.to_string()))?;
                 recognise::music_volume(&header)?;
+                let read_write = system == recognise::System::Linux && self.computer.mounted_read_write(d);
+                recognise::volume_on(&header, &mut |at, buf| disk.read_at(volume + at, buf), system, read_write)?;
             }
             injector::read_area(&mut Window { dev: disk.as_mut(), base, len }).map_err(|e| unreadable(e.to_string()))
         });
         // Where a Mac-formatted player can't be installed on, every refusal of one says so, whatever else was wrong.
-        let picked = if recognise::is_apple(&head) { picked.map_err(recognise::on_a_mac)? } else { picked? };
-        recognise::installable(&disk_layout(&head, picked.0)?)?;
+        let picked = if recognise::is_apple(&head) { picked.map_err(|r| recognise::on_a_mac_on(r, system))? } else { picked? };
+        recognise::installable_on(&disk_layout(&head, picked.0)?, system)?;
         Ok(picked)
     }
 }
@@ -278,6 +290,8 @@ mod tests {
         later: Rc<RefCell<Option<Described>>>,
         describes: Rc<RefCell<usize>>,
         declined: Rc<RefCell<bool>>,
+        /// A volume of the disk is mounted read-write.
+        read_write: Rc<RefCell<bool>>,
         opens: Rc<RefCell<usize>>,
         log: Rc<RefCell<Vec<Op>>>,
     }
@@ -318,6 +332,9 @@ mod tests {
                 return Err("permission declined".into());
             }
             Ok(Box::new(Logged(MemDevice::new(self.bytes.borrow().clone()), self.log.clone())))
+        }
+        fn mounted_read_write(&self, _: &UsbDisk) -> bool {
+            *self.read_write.borrow()
         }
     }
 
@@ -509,38 +526,52 @@ mod tests {
         assert!(matches!(last(&poll(&mut w)).refusal, Some(Refusal::UnexpectedLayout { .. })));
     }
 
-    /// A whole disk as a Mac formats it: an Apple partition map, the firmware area at block 64, then an HFS+
-    /// volume, its header's signature `sig`.
-    fn mac_disk(area: &[u8], sig: &[u8; 2]) -> Vec<u8> {
+    /// A whole disk as a Mac formats it: an Apple partition map, the firmware area at block 64, then the HFS+
+    /// `volume`.
+    fn mac_disk_holding(area: &[u8], volume: &[u8]) -> Vec<u8> {
         let sectors = (area.len() / SECTOR) as u32;
-        let map = [("Apple_partition_map", 1, 63), ("Apple_MDFW", 64, sectors), ("Apple_HFS", 64 + sectors, 8)];
+        let volume_sectors = (volume.len() / SECTOR) as u32;
+        let map = [("Apple_partition_map", 1, 63), ("Apple_MDFW", 64, sectors), ("Apple_HFS", 64 + sectors, volume_sectors)];
         let mut d = injector::disk::synthetic_apple_map(512, &map);
         d.resize(64 * SECTOR, 0);
         d.extend_from_slice(area);
-        let volume = d.len();
-        d.extend(vec![0u8; 8 * SECTOR]);
-        d[volume + 1024..volume + 1026].copy_from_slice(sig);
+        d.extend_from_slice(volume);
         d
     }
 
+    /// The same with a volume that was ejected cleanly and isn't journaled, its header's signature `sig`.
+    fn mac_disk(area: &[u8], sig: &[u8; 2]) -> Vec<u8> {
+        let mut volume = crate::hfs_volume::tests::volume(CLEAN, 0, 0, 0, false);
+        volume[1024..1026].copy_from_slice(sig);
+        mac_disk_holding(area, &volume)
+    }
+
+    /// The volume header's cleanly-unmounted bit, and with it the journaled bit.
+    const CLEAN: u32 = 1 << 8;
+    const JOURNALED: u32 = CLEAN | 1 << 13;
+
     #[test]
-    fn reads_a_mac_formatted_player_and_accepts_it_only_on_a_mac() {
-        let on_a_mac = recognise::HOST == recognise::System::MacOs;
-        let (mac, mut w) = setup("mac-formatted", synthetic::stock());
-        *mac.bytes.borrow_mut() = mac_disk(&synthetic::stock(), b"H+");
-        mac.attached.borrow_mut().push(ipod(0x1203));
-        let r = last(&poll(&mut w));
-        assert_eq!(r.player.model, "iPod 4th generation (mono)");
-        if on_a_mac {
-            assert_eq!(r.refusal, None);
-            assert_eq!(r.player.osos_sha256.as_deref(), Some(model().stock_osos_sha256.as_str()));
-        } else {
-            assert!(matches!(&r.refusal, Some(Refusal::UnexpectedLayout { detail })
-                if detail.contains("formatted for a Mac") && detail.contains("install from a Mac")), "{r:?}");
+    fn reads_a_mac_formatted_player_and_accepts_it_on_a_mac_and_on_linux() {
+        use recognise::System;
+        for system in [System::MacOs, System::Linux, System::Windows] {
+            let (mac, mut w) = setup(&format!("mac-formatted-{system:?}"), synthetic::stock());
+            w.system = system;
+            *mac.bytes.borrow_mut() = mac_disk(&synthetic::stock(), b"H+");
+            mac.attached.borrow_mut().push(ipod(0x1203));
+            let r = last(&poll(&mut w));
+            assert_eq!(r.player.model, "iPod 4th generation (mono)");
+            if system == System::Windows {
+                assert!(matches!(&r.refusal, Some(Refusal::UnexpectedLayout { detail })
+                    if detail.contains("formatted for a Mac") && detail.contains("install from a Mac")), "{r:?}");
+            } else {
+                assert_eq!(r.refusal, None, "{system:?}");
+                assert_eq!(r.player.osos_sha256.as_deref(), Some(model().stock_osos_sha256.as_str()));
+            }
+            assert!(mac.log.borrow().iter().all(|op| matches!(op, Op::Read(..))));
+            // The firmware area was read from the Apple_MDFW partition.
+            assert!(mac.log.borrow().contains(&Op::Read(64 * SECTOR as u64, synthetic::stock().len())));
         }
-        assert!(mac.log.borrow().iter().all(|op| matches!(op, Op::Read(..))));
-        // The firmware area was read from the Apple_MDFW partition.
-        assert!(mac.log.borrow().contains(&Op::Read(64 * SECTOR as u64, synthetic::stock().len())));
+        let installs_on_one = recognise::HOST != System::Windows;
 
         let (mac, mut w) = setup("hfsx", synthetic::stock());
         *mac.bytes.borrow_mut() = mac_disk(&synthetic::stock(), b"HX");
@@ -553,13 +584,13 @@ mod tests {
         };
         assert!(mac_says(&r, "HFSX"), "{r:?}");
 
-        // Firmware that isn't the supported build is refused as on any player on a Mac, and elsewhere says what to
-        // do about the format too.
+        // Firmware that isn't the supported build is refused as on any player on a Mac and on Linux, and on Windows
+        // says what to do about the format too.
         let (mac, mut w) = setup("mac-earlier", synthetic::stock());
         *mac.bytes.borrow_mut() = mac_disk(&stock_at(0x500a), b"H+");
         mac.attached.borrow_mut().push(ipod(0x1203));
         let r = last(&poll(&mut w));
-        if on_a_mac {
+        if installs_on_one {
             assert_eq!(r.refusal, Some(Refusal::EarlierBuild));
         } else {
             assert!(mac_says(&r, "not the supported build"), "{r:?}");
@@ -578,6 +609,42 @@ mod tests {
         mac.attached.borrow_mut().push(ipod(0x1203));
         let r = last(&poll(&mut w));
         assert!(mac_says(&r, "2048-byte blocks"), "{r:?}");
+    }
+
+    #[test]
+    fn on_linux_reads_a_journaled_volumes_journal_and_says_why_it_would_mount_read_only() {
+        use crate::hfs_volume::tests::volume;
+        use recognise::System;
+        let judged = |system: System, volume: Vec<u8>| {
+            let (mac, mut w) = setup(&format!("mac-journal-{system:?}"), synthetic::stock());
+            w.system = system;
+            *mac.bytes.borrow_mut() = mac_disk_holding(&synthetic::stock(), &volume);
+            mac.attached.borrow_mut().push(ipod(0x1203));
+            let r = last(&poll(&mut w));
+            assert!(mac.log.borrow().iter().all(|op| matches!(op, Op::Read(..))));
+            r.refusal
+        };
+        // An empty journal, which the installer mounts with force.
+        assert_eq!(judged(System::Linux, volume(JOURNALED, 1, 4096, 4096, false)), None);
+        let refused = |r: Option<Refusal>, why: &str| {
+            matches!(&r, Some(Refusal::UnexpectedLayout { detail })
+                if detail.contains("Linux would mount its music volume read-only") && detail.contains(why))
+        };
+        let dirty = judged(System::Linux, volume(JOURNALED, 1, 4096, 8192, false));
+        assert!(refused(dirty, "journal holds changes"));
+        let unclean = judged(System::Linux, volume(JOURNALED & !CLEAN, 1, 4096, 4096, false));
+        assert!(refused(unclean, "wasn't ejected cleanly"));
+        // macOS replays its own journal, so it writes either.
+        assert_eq!(judged(System::MacOs, volume(JOURNALED, 1, 4096, 8192, false)), None);
+
+        // Mounted read-write, as Linux mounts a clean volume or as a forced install leaves a journaled one, its
+        // header lacks the cleanly-unmounted bit, and it is accepted without reading the journal.
+        let (mac, mut w) = setup("mac-journal-mounted", synthetic::stock());
+        w.system = System::Linux;
+        *mac.read_write.borrow_mut() = true;
+        *mac.bytes.borrow_mut() = mac_disk_holding(&synthetic::stock(), &volume(JOURNALED & !CLEAN, 1, 4096, 8192, false));
+        mac.attached.borrow_mut().push(ipod(0x1203));
+        assert_eq!(last(&poll(&mut w)).refusal, None);
     }
 
     #[test]

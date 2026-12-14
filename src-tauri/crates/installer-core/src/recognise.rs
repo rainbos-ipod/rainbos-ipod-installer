@@ -5,7 +5,7 @@
 
 use crate::model::Model;
 use crate::stock::sha256_hex;
-use crate::{checks, usb::Identity};
+use crate::{checks, hfs_volume, usb::Identity};
 use injector::disk::{apple_map, mbr_partitions, Partition};
 use serde::Serialize;
 
@@ -94,7 +94,8 @@ pub struct DiskLayout {
 
 const FAT32: [u8; 2] = [0x0b, 0x0c];
 
-/// A system the installer runs on, as far as Mac-formatted players go: only macOS writes their HFS+ music volume.
+/// A system the installer runs on, as far as Mac-formatted players go: macOS writes their HFS+ music volume, Linux
+/// writes it when it can mount it read-write (see `volume_on`), and Windows can't.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum System {
     MacOs,
@@ -140,16 +141,16 @@ pub fn is_apple(head: &[u8]) -> bool {
 }
 
 /// A refusal of a Mac-formatted player, given the advice `mac_formatted` gives if it lacks it, on a system that
-/// can't install on one, so that every refusal says what stands in the way. On macOS, which can, a refusal is left as
-/// it is: the format isn't the problem there. A read that failed is left as it is everywhere, since its remedy is to
-/// read again.
+/// can't install on one, so that every refusal says what stands in the way. On macOS and Linux, which can, a refusal
+/// is left as it is: the format isn't the problem there. A read that failed is left as it is everywhere, since its
+/// remedy is to read again.
 pub fn on_a_mac(r: Refusal) -> Refusal {
     on_a_mac_on(r, HOST)
 }
 
 /// `on_a_mac` as it is on `system`.
 pub fn on_a_mac_on(r: Refusal, system: System) -> Refusal {
-    if system == System::MacOs {
+    if system != System::Windows {
         return r;
     }
     let advice = mac_advice(system);
@@ -259,20 +260,42 @@ pub fn installable(l: &DiskLayout) -> Result<(), Refusal> {
     installable_on(l, HOST)
 }
 
-/// Whether the installer writes to a player with this layout on `system`. A Mac-formatted player is installed on only
-/// on macOS, which writes its HFS+ music volume; Linux and Windows refuse it with the reason and what to do.
+/// Whether the installer writes to a player with this layout on `system`. A Mac-formatted player is installed on
+/// on macOS and on Linux, as far as its layout goes; on Linux its music volume must also pass `volume_on`. Windows
+/// refuses it with the reason and what to do.
 pub fn installable_on(l: &DiskLayout, system: System) -> Result<(), Refusal> {
-    let why = match (l.scheme, system) {
-        (Scheme::Mbr, _) | (Scheme::Apple, System::MacOs) => return Ok(()),
-        (Scheme::Apple, System::Linux) => "and the installer writes its HFS+ music volume only on a Mac",
-        (Scheme::Apple, System::Windows) => "and Windows can't write its HFS+ music volume",
-    };
-    Err(layout(format!("it is formatted for a Mac, {why}; install from a Mac, or {}", mac_advice(system))))
+    match (l.scheme, system) {
+        (Scheme::Apple, System::Windows) => Err(layout(format!(
+            "it is formatted for a Mac, and Windows can't write its HFS+ music volume; install from a Mac, or {}",
+            mac_advice(system)
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Whether the installer can write a Mac-formatted player's HFS+ music volume on `system`, from its volume header,
+/// `header`, and `read`, which reads bytes at an offset from the start of the volume. Only Linux asks: it writes a
+/// volume it mounts read-write, and one that is journaled with an empty journal, which the installer mounts with
+/// `force` (see `hfs_volume`). Any other volume Linux would mount read-only, and the refusal says why and what to do.
+/// A volume `mounted_read_write` already needs no judging, and its header can't be trusted for it: `hfsplus` clears
+/// the cleanly-unmounted bit on the disk for as long as it has the volume mounted read-write.
+pub fn volume_on(
+    header: &[u8],
+    read: &mut dyn FnMut(u64, &mut [u8]) -> std::io::Result<()>,
+    system: System,
+    mounted_read_write: bool,
+) -> Result<(), Refusal> {
+    if system != System::Linux || mounted_read_write {
+        return Ok(());
+    }
+    hfs_volume::linux_mount(header, read)
+        .map(drop)
+        .map_err(|why| layout(format!("it is formatted for a Mac, and Linux would mount its music volume read-only: {why}")))
 }
 
 /// The firmware area's partition in `head`, the start of the disk, which each system opens through this. Under an
 /// MBR it is the model's entry, whatever else the table holds; under an Apple partition map the whole map must be
-/// as `disk_layout` expects, and `write` is refused where `installable` refuses it, on every system but macOS.
+/// as `disk_layout` expects, and `write` is refused where `installable` refuses it, on Windows.
 pub fn firmware_partition(head: &[u8], model: &Model, write: bool) -> Result<Partition, String> {
     if !head.starts_with(b"ER") || mbr_partitions(head).is_some() {
         let parts = mbr_partitions(head).ok_or("it has no master boot record")?;
@@ -575,31 +598,63 @@ mod tests {
     }
 
     #[test]
-    fn installs_on_a_mac_formatted_player_only_on_a_mac() {
+    fn installs_on_a_mac_formatted_player_on_a_mac_and_on_linux() {
         let mbr = disk_layout(&mbr(&[(0, 63, 80_262), (0x0b, 80_325, 9)]), &model()).unwrap();
         let apple = disk_layout(&apm(512, &[("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)]), &mac_model()).unwrap();
         for system in [System::MacOs, System::Linux, System::Windows] {
             assert_eq!(installable_on(&mbr, system), Ok(()));
         }
         assert_eq!(installable_on(&apple, System::MacOs), Ok(()));
-        let refused = |system| match installable_on(&apple, system) {
+        assert_eq!(installable_on(&apple, System::Linux), Ok(()));
+        match installable_on(&apple, System::Windows) {
             Err(Refusal::UnexpectedLayout { detail }) => {
-                assert!(detail.starts_with("it is formatted for a Mac, and "), "{detail}");
-                assert!(detail.contains("HFS+ music volume") && detail.contains("install from a Mac"), "{detail}");
-                assert!(detail.ends_with(mac_advice(system)), "{detail}");
-                detail
+                assert!(detail.starts_with("it is formatted for a Mac, and Windows can't write"), "{detail}");
+                assert!(detail.contains("install from a Mac"), "{detail}");
+                assert!(detail.ends_with(mac_advice(System::Windows)), "{detail}");
             }
             other => panic!("{other:?}"),
+        }
+        assert_eq!(installable(&apple).is_ok(), HOST != System::Windows);
+    }
+
+    #[test]
+    fn only_linux_judges_whether_it_can_write_the_music_volume() {
+        use crate::hfs_volume::tests::volume;
+        let judged_as = |v: &[u8], system, mounted_read_write| {
+            let mut reads = 0;
+            let r = volume_on(&v[1024..1536], &mut |at, buf| {
+                reads += 1;
+                buf.copy_from_slice(&v[at as usize..at as usize + buf.len()]);
+                Ok(())
+            }, system, mounted_read_write);
+            (r, reads)
         };
-        assert!(refused(System::Linux).contains("only on a Mac"));
-        assert!(refused(System::Windows).contains("Windows can't write"));
-        assert!(refused(System::Windows).contains("Apple Devices on this computer"));
-        assert_eq!(installable(&apple).is_ok(), HOST == System::MacOs);
+        let judged = |v: &[u8], system| judged_as(v, system, false);
+        let (clean, journaled, dirty) = (0x100, 0x100 | 0x2000, (4096, 8192));
+        assert_eq!(judged(&volume(clean, 0, 0, 0, false), System::Linux), (Ok(()), 0));
+        assert_eq!(judged(&volume(journaled, 1, 4096, 4096, false), System::Linux), (Ok(()), 2));
+        let refused = judged(&volume(journaled, 1, dirty.0, dirty.1, false), System::Linux).0.unwrap_err();
+        let Refusal::UnexpectedLayout { detail } = refused else { panic!("{refused:?}") };
+        assert!(detail.starts_with("it is formatted for a Mac, and Linux would mount its music volume read-only: "));
+        assert!(detail.contains("journal holds changes"), "{detail}");
+        for system in [System::MacOs, System::Windows] {
+            assert_eq!(judged(&volume(journaled, 1, dirty.0, dirty.1, false), system), (Ok(()), 0));
+        }
+
+        // Mounted read-write, Linux writes it already, and its header says it wasn't unmounted cleanly because
+        // hfsplus has it mounted, so nothing is read or judged. Unmounted or read-only, the same header is refused.
+        let in_use = volume(0, 0, 0, 0, false);
+        assert_eq!(judged_as(&in_use, System::Linux, true), (Ok(()), 0));
+        assert!(judged(&in_use, System::Linux).0.is_err_and(|r| format!("{r:?}").contains("wasn't ejected cleanly")));
+        let forced = volume(journaled & !clean, 1, dirty.0, dirty.1, false);
+        assert_eq!(judged_as(&forced, System::Linux, true), (Ok(()), 0));
+        assert!(judged(&forced, System::Linux).0.is_err());
     }
 
     #[test]
     fn a_mac_formatted_players_other_refusals_carry_the_advice_once_where_it_cant_be_installed() {
-        for system in [System::Linux, System::Windows] {
+        {
+            let system = System::Windows;
             let advice = mac_advice(system);
             let advised = |r: Refusal| match on_a_mac_on(r, system) {
                 Refusal::UnexpectedLayout { detail } => {
@@ -616,23 +671,25 @@ mod tests {
             let unread = Refusal::Unreadable { detail: "declined".into() };
             assert_eq!(on_a_mac_on(unread.clone(), system), unread);
         }
-        // On a Mac the format stands in nobody's way, so a refusal says only what does.
-        assert_eq!(on_a_mac_on(Refusal::EarlierBuild, System::MacOs), Refusal::EarlierBuild);
-        let past = layout("its firmware area runs past the end of the disk");
-        assert_eq!(on_a_mac_on(past.clone(), System::MacOs), past);
+        // On a Mac and on Linux the format stands in nobody's way, so a refusal says only what does.
+        for system in [System::MacOs, System::Linux] {
+            assert_eq!(on_a_mac_on(Refusal::EarlierBuild, system), Refusal::EarlierBuild);
+            let past = layout("its firmware area runs past the end of the disk");
+            assert_eq!(on_a_mac_on(past.clone(), system), past);
+        }
         let apple = apm(512, &[("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)]);
         assert!(is_apple(&apple) && !is_apple(&mbr(&[(0, 63, 80_262)])));
     }
 
     #[test]
-    fn opens_the_firmware_partition_from_either_table_and_writes_through_a_map_only_on_a_mac() {
+    fn opens_the_firmware_partition_from_either_table_and_writes_through_a_map_but_on_windows() {
         let m = mac_model();
         let mbr_disk = mbr(&[(0, 63, 80_262), (0x0b, 80_325, 9)]);
         assert_eq!(firmware_partition(&mbr_disk, &m, true).map(|p| p.start_lba), Ok(63));
         let apple = apm(512, &[("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)]);
         assert_eq!(firmware_partition(&apple, &m, false).map(|p| (p.start_lba, p.sectors)), Ok((64, 80_262)));
         let written = firmware_partition(&apple, &m, true);
-        if HOST == System::MacOs {
+        if HOST != System::Windows {
             assert_eq!(written.map(|p| p.start_lba), Ok(64));
         } else {
             let e = written.unwrap_err();

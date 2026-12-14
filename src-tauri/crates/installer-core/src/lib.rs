@@ -9,6 +9,7 @@ pub mod checks;
 pub mod devices;
 pub mod download;
 pub mod hex;
+pub mod hfs_volume;
 pub mod install;
 pub mod intent;
 pub mod model;
