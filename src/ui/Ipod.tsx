@@ -1,5 +1,5 @@
 // A drawing of the player, in its model's look: the body, its screen in the mono LCD's green-grey with a title bar
-// and menu rows, and the click wheel with its printed labels.
+// and menu rows, and the click wheel with its printed labels, or a model's row of buttons above a plain wheel.
 import { FOURTH_GEN_MONO, type IpodLook } from "./looks";
 import type { Row } from "./screen";
 
@@ -58,13 +58,39 @@ export default function Ipod({ title, rows, dim, scale = 1, bar, look = FOURTH_G
           )}
         </div>
       </div>
-      <Wheel look={wheel} px={px} />
+      {look.buttons && <Buttons look={look.buttons} px={px} />}
+      <Wheel look={wheel} px={px} printed={!look.buttons} />
     </div>
   );
 }
 
-/** The click wheel: MENU at the top, back and forward skip at the sides, play and pause at the bottom. */
-function Wheel({ look, px }: { look: IpodLook["wheel"]; px: (n: number) => number }) {
+/** The 3G's four buttons in a row: back, MENU, play and pause, forward. */
+function Buttons({ look, px }: { look: NonNullable<IpodLook["buttons"]>; px: (n: number) => number }) {
+  return (
+    <div className="absolute left-1/2 flex -translate-x-1/2" style={{ top: px(look.top), gap: px(look.size * 0.3) }} aria-hidden>
+      {["◀◀", "MENU", "▶❙❙", "▶▶"].map((label) => (
+        <span
+          key={label}
+          className="flex items-center justify-center rounded-full font-sans font-semibold leading-none"
+          style={{
+            width: px(look.size),
+            height: px(look.size),
+            background: look.face,
+            boxShadow: `inset 0 0 0 1px ${look.edge}`,
+            color: look.light,
+            fontSize: px(label === "MENU" ? 6 : 7),
+          }}
+        >
+          {label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** The click wheel: MENU at the top, back and forward skip at the sides, play and pause at the bottom, when
+ * `printed`, and otherwise a plain wheel. */
+function Wheel({ look, px, printed }: { look: IpodLook["wheel"]; px: (n: number) => number; printed: boolean }) {
   const label = "absolute font-sans font-semibold leading-none";
   const inset = px(look.size * 0.07);
   return (
@@ -80,18 +106,22 @@ function Wheel({ look, px }: { look: IpodLook["wheel"]; px: (n: number) => numbe
       }}
       aria-hidden
     >
-      <span className={`${label} left-1/2 -translate-x-1/2`} style={{ top: inset, fontSize: px(9), letterSpacing: px(0.6) }}>
-        MENU
-      </span>
-      <span className={`${label} top-1/2 -translate-y-1/2`} style={{ left: inset, fontSize: px(9) }}>
-        ◀◀
-      </span>
-      <span className={`${label} top-1/2 -translate-y-1/2`} style={{ right: inset, fontSize: px(9) }}>
-        ▶▶
-      </span>
-      <span className={`${label} left-1/2 -translate-x-1/2`} style={{ bottom: inset, fontSize: px(9) }}>
-        ▶❙❙
-      </span>
+      {printed && (
+        <>
+          <span className={`${label} left-1/2 -translate-x-1/2`} style={{ top: inset, fontSize: px(9), letterSpacing: px(0.6) }}>
+            MENU
+          </span>
+          <span className={`${label} top-1/2 -translate-y-1/2`} style={{ left: inset, fontSize: px(9) }}>
+            ◀◀
+          </span>
+          <span className={`${label} top-1/2 -translate-y-1/2`} style={{ right: inset, fontSize: px(9) }}>
+            ▶▶
+          </span>
+          <span className={`${label} left-1/2 -translate-x-1/2`} style={{ bottom: inset, fontSize: px(9) }}>
+            ▶❙❙
+          </span>
+        </>
+      )}
       <div
         className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full"
         style={{ width: px(look.centre), height: px(look.centre), background: look.button, boxShadow: `inset 0 0 0 1px ${look.edge}, 0 1px 2px rgba(0,0,0,0.08)` }}

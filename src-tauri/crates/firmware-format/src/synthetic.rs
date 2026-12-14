@@ -1,28 +1,46 @@
-//! Firmware areas made of made-up bytes, laid out as a stock 4G mono area is, for tests and for interfaces built
-//! with no device attached. They hold nothing of Apple's.
+//! Firmware areas made of made-up bytes, laid out as a stock 4G mono area is, or as a 3G's in format version 2,
+//! for tests and for interfaces built with no device attached. They hold nothing of Apple's.
 
-use crate::byte_sum;
+use crate::{byte_sum, image_base};
 
 /// A firmware area of made-up bytes: `osos` at `0x4400`, `aupd` at `aupd_dev` with
 /// 0x800 bytes of data, and a tail of `0x5a` after it. Image bytes depend only on the image, so two areas share
 /// an `aupd` wherever it sits.
 pub fn area(osos_len: usize, aupd_dev: usize) -> Vec<u8> {
+    area_in(3, osos_len, aupd_dev)
+}
+
+/// As `area`, in format version `format`: in version 2 each image's data starts at its directory offset.
+pub fn area_in(format: u16, osos_len: usize, aupd_dev: usize) -> Vec<u8> {
+    let base = image_base(format);
     let mut a = vec![0u8; 0x8000];
     a[0x100..0x104].copy_from_slice(b"]ih[");
     a[0x104..0x108].copy_from_slice(&0x4000u32.to_le_bytes());
-    a[0x10a..0x10c].copy_from_slice(&3u16.to_le_bytes());
-    for (i, b) in a[0x4400..0x4600 + osos_len].iter_mut().enumerate() {
+    a[0x10a..0x10c].copy_from_slice(&format.to_le_bytes());
+    for (i, b) in a[0x4400..0x4400 + base + osos_len].iter_mut().enumerate() {
         *b = (i * 7 + 3) as u8;
     }
-    for (i, b) in a[aupd_dev..aupd_dev + 0xa00].iter_mut().enumerate() {
+    let aupd_end = aupd_dev + base + 0x800;
+    for (i, b) in a[aupd_dev..aupd_end].iter_mut().enumerate() {
         *b = (i * 13 + 1) as u8;
     }
-    for b in &mut a[aupd_dev + 0xa00..] {
+    for b in &mut a[aupd_end..] {
         *b = 0x5a;
     }
-    let osos_sum = byte_sum(&a[0x4600..0x4600 + osos_len]);
+    let osos_sum = byte_sum(&a[0x4400 + base..0x4400 + base + osos_len]);
     put_entry(&mut a, 0, b"osos", 0, 0x4400, osos_len as u32, 0, osos_sum);
     put_entry(&mut a, 1, b"aupd", 0, aupd_dev as u32, 0x800, 0, 0x0bb890b3);
+    a
+}
+
+/// A 3G's stock layout in format version 2, with the 3G's directory version `0x0210`: `osos` of 0x1000 bytes at
+/// `0x4400` and `aupd` at `0x5800`.
+pub fn stock_v2() -> Vec<u8> {
+    let mut a = area_in(2, 0x1000, 0x5800);
+    for n in 0..2 {
+        let e = 0x4200 + n * 40;
+        a[e + 32..e + 36].copy_from_slice(&0x0210u32.to_le_bytes());
+    }
     a
 }
 

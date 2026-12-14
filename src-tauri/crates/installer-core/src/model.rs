@@ -56,6 +56,7 @@ const ENTRIES: &[&str] = &[
     include_str!("../models/ipod-4g-mono.toml"),
     include_str!("../models/ipod-mini-2g.toml"),
     include_str!("../models/ipod-4g-color.toml"),
+    include_str!("../models/ipod-3g.toml"),
 ];
 
 /// Every model entry the installer has, offered or not.
@@ -143,5 +144,13 @@ mod tests {
         assert_eq!(color.layout(), Layout { moved_aupd_offset: 0x534600, max_osos_len: 0x530000 });
         let ids = |flag| offered_from(all(), flag).into_iter().map(|m| m.id).collect::<Vec<_>>();
         assert!(!ids(false).contains(&color.id) && ids(true).contains(&color.id));
+    }
+
+    #[test]
+    fn the_3g_gets_rainbos_3gs_releases_but_is_offered_only_behind_the_flag() {
+        let g3 = all().into_iter().find(|m| m.id == "ipod-3g").expect("the 3G has an entry");
+        assert_eq!((g3.name.as_str(), g3.manifest().as_str()), ("iPod 3rd generation", "rainbos-3g-manifest.json"));
+        assert!(g3.unreleased);
+        assert!(!offered_from(all(), false).iter().any(|m| m.id == g3.id));
     }
 }

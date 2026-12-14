@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FOURTH_GEN_COLOR, FOURTH_GEN_MONO, MINI_2G, lookFor } from "./looks";
+import { FOURTH_GEN_COLOR, FOURTH_GEN_MONO, MINI_2G, THIRD_GEN, lookFor } from "./looks";
 
 describe("the preview iPod's look", () => {
   it("is the model's own look, and the 4G mono's for a model without one", () => {
@@ -21,4 +21,7 @@ describe("the preview iPod's look", () => {
     expect(color.screen.width / color.screen.height).toBe(220 / 176);
   });
 
+  it("draws the 3G in its own look", () => {
+    expect(lookFor("iPod 3rd generation")).toBe(THIRD_GEN);
+  });
 });

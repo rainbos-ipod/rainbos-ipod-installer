@@ -19,7 +19,7 @@ pub enum Expect {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Write {
     pub image: String,
-    /// An image offset, which is the runtime address less `0x10000000`.
+    /// An offset into the image's data: on the 4G mono, the runtime address less `0x10000000`.
     pub offset: u32,
     pub data: Vec<u8>,
     pub expect: Expect,
