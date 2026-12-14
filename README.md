@@ -26,8 +26,9 @@ software before it changes anything, so you can put it back at any time.
 3. Put the iPod in disk mode and plug it in. Hold Menu and the centre button until the Apple logo shows, then hold
    the centre button and Play until the disk mode screen shows. The app asks for permission before it reads or writes
    the iPod: macOS and Linux ask for your password, and Windows asks for administrator permission. An iPod last
-   restored on a Mac installs from a Mac as it is. On Linux and Windows it needs restoring formatted for Windows
-   first, in iTunes or Apple Devices on Windows, which erases it.
+   restored on a Mac installs from a Mac or Linux as it is. On Linux, if the app says its music volume would mount
+   read-only, eject it from a Mac first, as it says. On Windows it needs restoring formatted for Windows first, in
+   iTunes or Apple Devices, which erases it.
 4. The app asks for Apple's iPod software, `iPod_4.3.1.1.ipsw`. Click Get it from Apple, then come back to the app.
    It finds the file in Downloads.
 5. Tick the features you want, check the summary and click Install. The app saves a copy of your iPod's software,

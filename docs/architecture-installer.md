@@ -307,17 +307,37 @@ the volume keeps its reason and says it is formatted for a Mac, with what to do 
 Finder or iTunes on a Mac, restore it formatted for Windows on Linux, and restore it in iTunes or Apple Devices on
 Windows.
 
-**Only macOS installs on a Mac-formatted player** (ticket 0197). macOS mounts its HFS+ music volume read-write, and
-every file the installer writes there goes through the same code as on FAT. Linux and Windows refuse it in
-`recognise::installable`, with the reason and what to do: "it is formatted for a Mac, and the installer writes its
-HFS+ music volume only on a Mac; install from a Mac, or restore it formatted for Windows" on Linux, and "Windows
-can't write its HFS+ music volume" with the Windows advice on Windows. Their `open_firmware` refuses to open one for
-writing, so no install, restore or recovery reaches it there. On those systems every other refusal of a disk whose
-sector 0 starts `ER`, firmware that isn't the supported build or an area past the end of the disk, keeps its reason
-and gives the same advice (`recognise::on_a_mac`), since the format would stop an install anyway. On macOS such a
-refusal says only what is wrong, as for any player. Linux's kernel writes a non-journaled HFS+ volume and Windows
-writes none, so those wait for later tickets: a read-write mount on Linux and a userspace HFS+ writer for both. The
-research is `rainbos-4g`'s `docs/research/hfs-formatted-players.md`.
+**macOS and Linux install on a Mac-formatted player; Windows doesn't** (tickets 0197 and 0198). macOS mounts its
+HFS+ music volume read-write, and every file the installer writes there goes through the same code as on FAT.
+Windows refuses it in `recognise::installable`, with the reason and what to do: "it is formatted for a Mac, and
+Windows can't write its HFS+ music volume; install from a Mac, or" the Windows advice. Its `open_firmware` refuses
+to open one for writing, so no install, restore or recovery reaches it there. On Windows every other refusal of a
+disk whose sector 0 starts `ER`, firmware that isn't the supported build or an area past the end of the disk, keeps
+its reason and gives the same advice (`recognise::on_a_mac`), since the format would stop an install anyway. On
+macOS and Linux such a refusal says only what is wrong, as for any player. Windows waits for a userspace HFS+
+writer (ticket 0199). The research is `rainbos-4g`'s `docs/research/hfs-formatted-players.md`.
+
+**The music volume on Linux** (ticket 0198). The kernel's `hfsplus` driver mounts a volume read-write only when its
+header has the cleanly-unmounted bit and lacks the software-lock and journaled bits; `force` overrides the lock and
+the journal, never an unclean volume. It never reads or writes the journal: with `force` it writes in place and
+sets `lastMountedVersion` to `H+Lx`. macOS, mounting a journaled volume whose `lastMountedVersion` isn't `HFSJ`,
+resets the journal instead of replaying it (`hfs_late_journal_init` in Apple's `hfs` sources), so a stale journal
+can't undo what Linux wrote, but the transactions in a journal that wasn't empty would be lost. Forcing is therefore
+safe exactly when the journal is empty, and the installer forces only then, without asking: the person asked to
+install, and the player's own software writes its journaled volume in place in the same way every time it runs
+(the research above). `hfs_volume::linux_mount` judges the volume from its header and, for a journaled one, the
+journal info block and the journal header's `start` and `end`, in either byte order: as it is, with `force`, or
+refused. The watcher runs it on Linux (`recognise::volume_on`) after the HFSX check and refuses, with the reason and
+what to do, a volume that wasn't ejected cleanly ("eject it from a Mac, or check it with fsck.hfsplus"), one marked
+locked, one whose journal holds changes ("eject it from a Mac and plug it in again"), one whose journal is on
+another disk, and one whose journal it can't read or doesn't recognise. `LinuxDisk::volume` reads the mount's
+options from `/proc/self/mountinfo`, where a mount `hfsplus` made read-only by itself says `ro` only in the
+filesystem's options. When the music volume is mounted read-only it judges the volume again, through a read-only
+open of the disk, and for an empty journal unmounts it and mounts it again through udisks with `force`, which
+udisks allows for `hfsplus`; any other read-only mount is refused with the reason before anything is written to
+the volume. The volume stays mounted read-write after the install, so the person ejects it as usual. Opening
+the firmware area is not judged, so a restore or a recovery writes the firmware back whatever the volume's state and
+reports a volume it couldn't tidy as it does any other. The command line's `identify` doesn't judge the volume.
 
 Whatever the table, the firmware area is then judged against two hashes in the model entry, `stock_osos_sha256` and `stock_aupd_sha256`, so recognising a player needs
 no stock binary: the directory version and `aupd` decide the build, as above; an `osos` that is Apple's means no
@@ -587,7 +607,9 @@ Decided for more models in ticket 0181 and not built yet (0183, 0224, 0226, 0227
 - The supplied binary's hash is not the supported build.
 - The selected features write overlapping bytes, or do not fit.
 - The firmware area cannot be read cleanly, or the device cannot be opened for writing.
-- The player is formatted for a Mac, and the installer runs on Linux or Windows.
+- The player is formatted for a Mac, and the installer runs on Windows.
+- On Linux, the player's HFS+ music volume would mount read-only: it wasn't ejected cleanly, it is marked locked, or
+  it is journaled and its journal isn't empty, isn't on the volume or can't be read.
 - On a Mac, a program such as Spotlight still holds the music volume after unmounting has been tried for 18 seconds.
 - The backup just taken does not read back as written. A backup that can't be trusted is worse than no
   backup, and this is the cheapest guarantee available.
@@ -668,10 +690,10 @@ sudo dd if=table.bin of=/dev/rdiskN
 For a Mac-formatted player this writes the driver descriptor and the map's entries; blocks after the last entry
 are not part of the map, since each entry gives the count. `Record::partition_table` gives the same bytes.
 
-A backup of a Mac-formatted player goes back on a Mac (ticket 0197): the command line's `restore --disk`, the app's
-recovery of an unfinished write and its Put back a saved copy open the firmware area through the map's `Apple_MDFW`
-partition, as an install does. On Linux and Windows `open_firmware` refuses to open a Mac-formatted disk for
-writing, so they say to put it back from a Mac.
+A backup of a Mac-formatted player goes back on a Mac or on Linux (tickets 0197 and 0198): the command line's
+`restore --disk`, the app's recovery of an unfinished write and its Put back a saved copy open the firmware area
+through the map's `Apple_MDFW` partition, as an install does. On Windows `open_firmware` refuses to open a
+Mac-formatted disk for writing, so it says to put it back from a Mac.
 
 Apple's restore through iTunes or Finder is the last resort. It wipes the disk and the music with it, and
 [write and recovery](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/write-and-recovery-path.md) records that it may need a period Mac or legacy iTunes.

@@ -88,12 +88,15 @@ jobs:
         run: cargo test --workspace --no-fail-fast
 
       # Linux's disk tests: loop devices standing in for an iPod, opened, unmounted and mounted through udisks as
-      # root, and refused to an ordinary user. The runner has passwordless sudo, and no real disk is touched.
+      # root, and refused to an ordinary user. The runner has passwordless sudo, and no real disk is touched. The
+      # Mac-formatted ones need hfsprogs and the kernel's hfsplus driver, which on the runner's kernel may be in the
+      # extra modules package.
       - name: Linux loop-device tests
         if: runner.os == 'Linux'
         working-directory: src-tauri
         run: |
-          sudo apt-get install -y udisks2 dosfstools
+          sudo apt-get install -y udisks2 dosfstools hfsprogs
+          sudo modprobe hfsplus || { sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe hfsplus; }
           sudo systemctl start udisks2
           bin=$(cargo test -p rainbow-installer --test linux_loop --no-run --message-format=json | jq -r 'select(.profile.test and .executable != null) | .executable')
           # The user who declines runs the command line from the build folder.

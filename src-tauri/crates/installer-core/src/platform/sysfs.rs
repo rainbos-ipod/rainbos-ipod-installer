@@ -86,22 +86,36 @@ fn attribute(dir: &Path, name: &str) -> Option<String> {
     Some(v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
-/// One mounted filesystem from `/proc/self/mountinfo`: the device it was mounted from and where.
+/// One mounted filesystem from `/proc/self/mountinfo`: the device it was mounted from, where, its type, and whether
+/// it is read-only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mount {
     pub source: String,
     pub point: PathBuf,
+    pub kind: String,
+    pub read_only: bool,
 }
 
 /// The mounts in `/proc/self/mountinfo` text. A line reads `id parent major:minor root point options [tags] - type
-/// source options`, with spaces and other awkward bytes in the point and source written as octal escapes.
+/// source options`, with spaces and other awkward bytes in the point and source written as octal escapes. A mount
+/// is read-only when either list of options says `ro`: the first is the mount's, the second the filesystem's, which
+/// is where a driver that mounted read-only on its own, as `hfsplus` does with a journaled volume, says so.
 pub fn mounts_in(text: &str) -> Vec<Mount> {
+    let ro = |options: &str| options.split(',').any(|o| o == "ro");
     text.lines()
         .filter_map(|line| {
             let (before, after) = line.split_once(" - ")?;
-            let point = before.split(' ').nth(4)?;
-            let source = after.split(' ').nth(1)?;
-            Some(Mount { source: unescape_octal(source), point: PathBuf::from(unescape_octal(point)) })
+            let mut before = before.split(' ');
+            let point = before.nth(4)?;
+            let options = before.next()?;
+            let mut after = after.split(' ');
+            let (kind, source, fs_options) = (after.next()?, after.next()?, after.next().unwrap_or(""));
+            Some(Mount {
+                source: unescape_octal(source),
+                point: PathBuf::from(unescape_octal(point)),
+                kind: kind.to_string(),
+                read_only: ro(options) || ro(fs_options),
+            })
         })
         .collect()
 }
@@ -128,8 +142,13 @@ fn unescape_octal(s: &str) -> String {
 
 /// Where the device `/dev/<name>` is mounted among `mounts`, if it is.
 pub fn mount_of(mounts: &[Mount], name: &str) -> Option<PathBuf> {
+    mount_entry(mounts, name).map(|m| m.point.clone())
+}
+
+/// The mount of the device `/dev/<name>` among `mounts`, if it is mounted.
+pub fn mount_entry<'a>(mounts: &'a [Mount], name: &str) -> Option<&'a Mount> {
     let dev = format!("/dev/{name}");
-    mounts.iter().find(|m| m.source == dev).map(|m| m.point.clone())
+    mounts.iter().find(|m| m.source == dev)
 }
 
 /// A volume label as udev names its link in `/dev/disk/by-label`, where `\x20` stands for a space.
@@ -177,12 +196,20 @@ mod tests {
 22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw
 180 263 8:18 / /media/kim/KIM\\040S\\134IPOD rw,nosuid,nodev,relatime shared:90 - vfat /dev/sdb2 rw,fmask=0022
 181 22 0:45 / /proc rw - proc proc rw
+182 263 8:35 / /media/kim/Mac\\040iPod rw,nosuid,nodev,relatime shared:91 - hfsplus /dev/sdc3 ro,umask=22,uid=1000,nls=utf8
+183 263 8:51 / /media/kim/Locked ro,relatime shared:92 - vfat /dev/sdd1 rw
 ";
         let mounts = mounts_in(text);
         assert_eq!(mount_of(&mounts, "sdb2"), Some(PathBuf::from("/media/kim/KIM S\\IPOD")));
         assert_eq!(mount_of(&mounts, "sda1"), Some(PathBuf::from("/")));
         assert_eq!(mount_of(&mounts, "sdb1"), None);
-        assert_eq!(mounts.len(), 3);
+        assert_eq!(mounts.len(), 5);
+        let fat = mount_entry(&mounts, "sdb2").unwrap();
+        assert_eq!((fat.kind.as_str(), fat.read_only), ("vfat", false));
+        // hfsplus mounted a journaled volume read-only by itself, which only the filesystem's options say.
+        let hfs = mount_entry(&mounts, "sdc3").unwrap();
+        assert_eq!((hfs.kind.as_str(), hfs.read_only, hfs.point.as_path()), ("hfsplus", true, Path::new("/media/kim/Mac iPod")));
+        assert!(mount_entry(&mounts, "sdd1").unwrap().read_only);
     }
 
     #[test]

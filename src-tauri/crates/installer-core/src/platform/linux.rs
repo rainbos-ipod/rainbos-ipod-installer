@@ -4,19 +4,26 @@
 //! permission through polkit. Opening tries the disk directly first, so root, or someone in the `disk` group, is
 //! never asked. The reading is in `sysfs`, apart from the system, so it is tested on every system.
 //!
+//! A Mac-formatted player's HFS+ music volume is written where Linux mounts it read-write. `hfsplus` mounts a
+//! journaled volume read-only; the installer mounts it again with udisks' `force` option when its journal is empty,
+//! and otherwise says why it can't write it. `hfs_volume` judges the volume, and explains why forcing is safe then.
+//!
 //! `RAINBOW_INSTALLER_SYSFS` names a tree to read in place of `/sys`, so a test can stand a loop device in for an
 //! iPod on a USB port. It is believed only about loop devices, as the real `/sys` names them, so it can't make a
 //! real disk pass for an iPod.
 
-use super::sysfs::{self, identity_under, ipods_under, label_from_link, mount_of, mounts_in, partitions_under, size_under, Mount};
+use super::sysfs::{
+    self, identity_under, ipods_under, label_from_link, mount_entry, mount_of, mounts_in, partitions_under, size_under, Mount,
+};
+use crate::hfs_volume::{self, LinuxMount};
 use crate::install::Disk;
 use crate::model::Model;
-use crate::recognise::{firmware_partition, ipod_name, software_version, supported};
+use crate::recognise::{disk_layout, firmware_partition, ipod_name, software_version, supported, Refusal, Scheme, VOLUME_HEADER};
 use crate::usb::Identity;
 use crate::volume;
 use crate::watch::{Computer, Described, UsbDisk};
 use injector::disk;
-use injector::{BlockDevice, FileDevice};
+use injector::{BlockDevice, FileDevice, SECTOR};
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -253,7 +260,54 @@ impl Disk for LinuxDisk {
     fn volume(&mut self) -> Result<PathBuf, String> {
         mount_disk(&self.name)?;
         self.unmounted = false;
-        mount_point(&self.name).ok_or_else(|| format!("{} mounted no volume", self.name))
+        writable(&self.name, &self.model)
+    }
+}
+
+/// Where the disk `name`'s music volume is mounted read-write. A read-only HFS+ mount that `hfs_volume` says may be
+/// forced, a journaled volume with an empty journal, is unmounted and mounted again with `force`; any other read-only
+/// mount is refused with the reason, before anything is written to it.
+fn writable(name: &str, model: &Model) -> Result<PathBuf, String> {
+    let m = mounts();
+    let Some((device, mount)) = volumes(name).into_iter().find_map(|v| Some((v.clone(), mount_entry(&m, &v)?.clone()))) else {
+        return Err(format!("{name} mounted no volume"));
+    };
+    if !mount.read_only {
+        return Ok(mount.point);
+    }
+    let read_only = "Linux mounted your iPod's music volume read-only";
+    if mount.kind != "hfsplus" {
+        return Err(format!("{read_only}; unplug it and plug it in again"));
+    }
+    let path = format!("/dev/{name}");
+    let file = open_device(name, false)?;
+    let head = disk::read_head(&file).map_err(|e| format!("{path}: {e}"))?;
+    let layout = disk_layout(&head, model).map_err(|r| match r {
+        Refusal::UnexpectedLayout { detail } | Refusal::Unreadable { detail } => format!("{path}: {detail}"),
+        other => format!("{path}: {other:?}"),
+    })?;
+    if layout.scheme != Scheme::Apple {
+        return Err(format!("{read_only}; unplug it and plug it in again"));
+    }
+    let start = layout.data.start_lba as u64 * SECTOR as u64;
+    let mut read = |at: u64, buf: &mut [u8]| injector::read_exact_at(&file, buf, start + at);
+    let mut header = vec![0u8; SECTOR];
+    read(VOLUME_HEADER, &mut header).map_err(|e| format!("{path}: {e}"))?;
+    match hfs_volume::linux_mount(&header, &mut read) {
+        Err(why) => Err(format!("{read_only}: {why}")),
+        Ok(LinuxMount::AsItIs) => Err(format!("{read_only}, though it is neither journaled nor locked; unplug it and plug it in again")),
+        Ok(LinuxMount::Force) => {
+            udisks::unmount(&device).map_err(|e| e.say(&device, "unmount"))?;
+            if let Err(e) = udisks::mount_with(&device, "force") {
+                let _ = mount_disk(name);
+                return Err(e.say(&device, "mount"));
+            }
+            match mount_entry(&mounts(), &device) {
+                Some(m) if !m.read_only => Ok(m.point.clone()),
+                Some(_) => Err(format!("{read_only}, even when asked to write its journaled volume")),
+                None => Err(format!("{name} mounted no volume")),
+            }
+        }
     }
 }
 
@@ -344,6 +398,14 @@ mod udisks {
             Err(Failure::AsAsked) => Ok(()),
             r => r.map(drop),
         }
+    }
+
+    /// Mounts `/dev/<device>` with mount `options` beside udisks' defaults, such as `force`, which udisks allows
+    /// for `hfsplus`.
+    pub fn mount_with(device: &str, options: &str) -> Result<(), Failure> {
+        let mut asked: HashMap<&str, Value> = HashMap::new();
+        asked.insert("options", Value::from(options));
+        call(device, FILESYSTEM, "Mount", &(asked,)).map(drop)
     }
 
     pub fn unmount(device: &str) -> Result<(), Failure> {

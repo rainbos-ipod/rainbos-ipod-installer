@@ -2,7 +2,9 @@
 //! firmware area and a FAT32 music volume, attached with `losetup`, and a tree standing in for sysfs that puts it
 //! on a USB port as the 4G mono. It needs root, `losetup`, `mkfs.vfat`, `setpriv`, a running udisks and device
 //! nodes for the partitions, as udev or devtmpfs makes them, and runs only when `RAINBOW_LOOP_TESTS` is set, since
-//! it attaches loop devices. It opens no disk but its own.
+//! it attaches loop devices. It opens no disk but its own. The Mac-formatted tests also need a kernel that reads
+//! Apple partition maps (`CONFIG_MAC_PARTITION`), its `hfsplus` driver, and `mkfs.hfsplus` and `fsck.hfsplus` from
+//! hfsprogs.
 #![cfg(target_os = "linux")]
 
 use firmware_format::synthetic;
@@ -24,6 +26,8 @@ use std::sync::{Mutex, MutexGuard};
 const PLAYER: &str = "ipod-0a1b2c3d4e5f";
 /// Where the firmware area starts, and where the music volume starts, in sectors.
 const AREA_LBA: u64 = 63;
+/// Where the firmware area starts under an Apple partition map: block 64, after the map's 63 blocks.
+const MAC_AREA_LBA: u64 = 64;
 const VOLUME_LBA: u64 = 2048;
 const DISK_BYTES: u64 = 80 << 20;
 
@@ -99,49 +103,90 @@ fn release(dir: &Path) -> Release {
     release::read(&dir).unwrap()
 }
 
-/// A loop device holding a stock firmware area and a FAT32 volume labelled `KIMS IPOD`, placed on a USB port as
+/// How a `LoopIpod`'s disk is formatted: for Windows, an MBR and FAT32; for a Mac, an Apple partition map and HFS+,
+/// journaled or not, as `mkfs.hfsplus` makes it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Windows,
+    Mac { journaled: bool },
+}
+
+/// A loop device holding a stock firmware area and a music volume labelled `KIMS IPOD`, placed on a USB port as
 /// the 4G mono in the stand-in sysfs. Dropping it unmounts and detaches it.
 struct LoopIpod {
     name: String,
     dir: PathBuf,
+    /// Where the firmware area starts, in sectors.
+    area_lba: u64,
+    /// The music volume's partition, such as `p2`.
+    part: &'static str,
 }
 
 impl LoopIpod {
     fn attach(tag: &str) -> LoopIpod {
+        LoopIpod::attach_as(tag, Format::Windows, |_| {})
+    }
+
+    /// A loop iPod formatted as `format`. `change` may alter the music volume's partition, opened for writing,
+    /// after it is formatted and before it is first mounted.
+    fn attach_as(tag: &str, format: Format, change: impl FnOnce(&mut FileDevice)) -> LoopIpod {
         let dir = tmp().join(tag);
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let area = synthetic::stock();
         let area_sectors = (area.len() / SECTOR) as u32;
-        let mut sector0 = vec![0u8; SECTOR];
         let volume_sectors = (DISK_BYTES / SECTOR as u64 - VOLUME_LBA) as u32;
-        for (n, (kind, start, len)) in [(0u8, AREA_LBA as u32, area_sectors), (0x0b, VOLUME_LBA as u32, volume_sectors)].into_iter().enumerate() {
-            let e = 0x1be + n * 16;
-            sector0[e + 4] = kind;
-            sector0[e + 8..e + 12].copy_from_slice(&start.to_le_bytes());
-            sector0[e + 12..e + 16].copy_from_slice(&len.to_le_bytes());
-        }
-        sector0[510..512].copy_from_slice(&[0x55, 0xaa]);
+        let (head, area_lba, part) = match format {
+            Format::Windows => {
+                let mut sector0 = vec![0u8; SECTOR];
+                for (n, (kind, start, len)) in [(0u8, AREA_LBA as u32, area_sectors), (0x0b, VOLUME_LBA as u32, volume_sectors)].into_iter().enumerate() {
+                    let e = 0x1be + n * 16;
+                    sector0[e + 4] = kind;
+                    sector0[e + 8..e + 12].copy_from_slice(&start.to_le_bytes());
+                    sector0[e + 12..e + 16].copy_from_slice(&len.to_le_bytes());
+                }
+                sector0[510..512].copy_from_slice(&[0x55, 0xaa]);
+                (sector0, AREA_LBA, "p2")
+            }
+            Format::Mac { .. } => {
+                let map = [
+                    ("Apple_partition_map", 1, 63),
+                    ("Apple_MDFW", MAC_AREA_LBA as u32, area_sectors),
+                    ("Apple_HFS", VOLUME_LBA as u32, volume_sectors),
+                ];
+                (injector::disk::synthetic_apple_map(512, &map), MAC_AREA_LBA, "p3")
+            }
+        };
         let image = dir.join("ipod.img");
         let f = fs::File::create(&image).unwrap();
         f.set_len(DISK_BYTES).unwrap();
         let mut dev = FileDevice::whole(f).unwrap();
-        dev.write_at(0, &sector0).unwrap();
-        dev.write_at(AREA_LBA * SECTOR as u64, &area).unwrap();
+        dev.write_at(0, &head).unwrap();
+        dev.write_at(area_lba * SECTOR as u64, &area).unwrap();
         drop(dev);
 
         let node = run("losetup", &["--find", "--partscan", "--show", image.to_str().unwrap()]);
         let name = node.trim_start_matches("/dev/").to_string();
         let _ = Command::new("udevadm").arg("settle").status();
-        let volume_node = PathBuf::from(format!("/dev/{name}p2"));
+        let volume_node = PathBuf::from(format!("/dev/{name}{part}"));
         for _ in 0..100 {
             if volume_node.exists() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        run("mkfs.vfat", &["-F", "32", "-n", "KIMS IPOD", &format!("/dev/{name}p2")]);
-        let _ = Command::new("udevadm").args(["trigger", "--action=change", &format!("/sys/block/{name}/{name}p2")]).status();
+        let volume_node = volume_node.to_str().unwrap().to_string();
+        match format {
+            Format::Windows => run("mkfs.vfat", &["-F", "32", "-n", "KIMS IPOD", &volume_node]),
+            Format::Mac { journaled: false } => run("mkfs.hfsplus", &["-v", "KIMS IPOD", &volume_node]),
+            Format::Mac { journaled: true } => run("mkfs.hfsplus", &["-J", "-v", "KIMS IPOD", &volume_node]),
+        };
+        let volume_file = fs::OpenOptions::new().read(true).write(true).open(&volume_node).unwrap();
+        let mut volume_dev = FileDevice::new(volume_file, 0, volume_sectors as u64 * SECTOR as u64);
+        change(&mut volume_dev);
+        volume_dev.sync().unwrap();
+        drop(volume_dev);
+        let _ = Command::new("udevadm").args(["trigger", "--action=change", &format!("/sys/block/{name}/{name}{part}")]).status();
         let _ = Command::new("udevadm").arg("settle").status();
 
         let port = sysfs().join(format!("devices/usb9/9-{name}"));
@@ -155,11 +200,14 @@ impl LoopIpod {
         let _ = fs::remove_file(sysfs().join("block").join(&name));
         symlink(format!("../devices/usb9/9-{name}/9-{name}:1.0/host0/block/{name}"), sysfs().join("block").join(&name)).unwrap();
 
-        let ipod = LoopIpod { name, dir };
+        let ipod = LoopIpod { name, dir, area_lba, part };
         platform::mount_disk(&ipod.name).unwrap();
         let volume = ipod.volume().expect("the volume mounted");
-        fs::create_dir_all(volume.join("iPod_Control/Device")).unwrap();
-        fs::write(volume.join("iPod_Control/Device/SysInfo"), "visibleBuildID: 0x03118000 (3.1.1)\n").unwrap();
+        // Linux mounts a journaled volume read-only, so it gets no SysInfo.
+        if format != (Format::Mac { journaled: true }) {
+            fs::create_dir_all(volume.join("iPod_Control/Device")).unwrap();
+            fs::write(volume.join("iPod_Control/Device/SysInfo"), "visibleBuildID: 0x03118000 (3.1.1)\n").unwrap();
+        }
         ipod
     }
 
@@ -170,10 +218,16 @@ impl LoopIpod {
     /// The firmware area as the disk holds it.
     fn area(&self) -> Vec<u8> {
         let file = fs::File::open(format!("/dev/{}", self.name)).unwrap();
-        let mut dev = FileDevice::new(file, AREA_LBA * SECTOR as u64, synthetic::stock().len() as u64);
+        let mut dev = FileDevice::new(file, self.area_lba * SECTOR as u64, synthetic::stock().len() as u64);
         let mut area = vec![0u8; synthetic::stock().len()];
         dev.read_at(0, &mut area).unwrap();
         area
+    }
+
+    /// Unmounts the music volume and checks it with `fsck.hfsplus`, which must find nothing to repair.
+    fn check_hfs(&self) {
+        run("umount", &[&format!("/dev/{}{}", self.name, self.part)]);
+        run("fsck.hfsplus", &["-f", "-n", &format!("/dev/{}{}", self.name, self.part)]);
     }
 
     /// Unplugs it, as far as the stand-in sysfs goes.
@@ -184,7 +238,7 @@ impl LoopIpod {
 
 impl Drop for LoopIpod {
     fn drop(&mut self) {
-        let _ = Command::new("umount").arg(format!("/dev/{}p2", self.name)).output();
+        let _ = Command::new("umount").arg(format!("/dev/{}{}", self.name, self.part)).output();
         let _ = Command::new("losetup").args(["-d", &format!("/dev/{}", self.name)]).status();
         self.unplug();
     }
@@ -364,4 +418,114 @@ fn the_command_line_writes_and_restores_the_loop_ipod_and_stops_when_access_is_d
     assert!(ok, "{out}");
     assert_eq!(ipod.area(), stock);
     assert!(ipod.volume().is_some(), "the volume is mounted again after the restore");
+}
+
+/// The volume header's attributes, and its cleanly-unmounted bit.
+const ATTRIBUTES: u64 = 1024 + 4;
+const UNMOUNTED: u32 = 1 << 8;
+
+fn be32_at(dev: &mut FileDevice, at: u64) -> u32 {
+    let mut b = [0u8; 4];
+    dev.read_at(at, &mut b).unwrap();
+    u32::from_be_bytes(b)
+}
+
+/// Makes the journal of a volume `mkfs.hfsplus -J` made hold a transaction: its end moves 512 bytes past its start,
+/// in the byte order its header is in.
+fn fill_journal(dev: &mut FileDevice) {
+    let block = be32_at(dev, 1024 + 40) as u64;
+    let info = be32_at(dev, 1024 + 12) as u64 * block;
+    let mut offset = [0u8; 8];
+    dev.read_at(info + 36, &mut offset).unwrap();
+    let journal = u64::from_be_bytes(offset);
+    let mut header = [0u8; 24];
+    dev.read_at(journal, &mut header).unwrap();
+    let big = u32::from_be_bytes(header[..4].try_into().unwrap()) == 0x4a4e_4c78;
+    let start: [u8; 8] = header[8..16].try_into().unwrap();
+    let end = if big { (u64::from_be_bytes(start) + 512).to_be_bytes() } else { (u64::from_le_bytes(start) + 512).to_le_bytes() };
+    dev.write_at(journal + 16, &end).unwrap();
+}
+
+fn report(ipod: &LoopIpod) -> Report {
+    let mut watcher = Watcher::new(Host, vec![model()], ipod.dir.join("state"));
+    let mut reports: Vec<Option<Report>> = Vec::new();
+    watcher.poll(&mut |r| reports.push(r));
+    reports.last().cloned().flatten().expect("a report")
+}
+
+#[test]
+fn installs_updates_and_restores_on_a_mac_formatted_loop_ipod() {
+    let Some(_lock) = start() else { return };
+    let ipod = LoopIpod::attach_as("mac", Format::Mac { journaled: false }, |_| {});
+    let r = report(&ipod);
+    assert_eq!((r.refusal, r.player.name.as_str(), r.player.software.as_str()), (None, "KIMS IPOD", "3.1.1"));
+    let (stock, state, rel) = (synthetic::stock(), ipod.dir.join("state"), release(&ipod.dir));
+    let chosen = vec!["album-artists".to_string()];
+
+    let done = install::run(&mut watched(&ipod), &model(), &state, &request(&rel, &stock, &chosen, None), &mut |_| {}).unwrap();
+    let installed = ipod.area();
+    assert_ne!(installed, stock);
+    let volume = ipod.volume().expect("the volume is mounted again after the write");
+    assert_eq!(volume::version(&volume).as_deref(), Some("0.2"));
+    assert!(volume.join("RainbOS/ext/album-artists.rbx").is_file());
+    assert!(volume.join("RainbOS/art").is_dir());
+
+    let mut update = watched(&ipod);
+    update.pulled_after = Some(0);
+    let again = install::run(&mut update, &model(), &state, &request(&rel, &stock, &[], Some(&done.osos_sha256)), &mut |_| {}).unwrap();
+    assert_eq!(again.backup, None);
+    assert_eq!(ipod.area(), installed);
+    assert!(!ipod.volume().unwrap().join("RainbOS/ext/album-artists.rbx").exists());
+
+    let backup = done.backup.unwrap();
+    let name = backup.file_name().unwrap().to_str().unwrap();
+    let restored = recover::put_back(&mut watched(&ipod), &model(), &state, PLAYER, name, true, &mut |_| {}).unwrap();
+    assert_eq!(restored.remove_problem, None);
+    assert_eq!(ipod.area(), stock);
+    assert!(!ipod.volume().expect("the volume is mounted again after the restore").join("RainbOS").exists());
+    ipod.check_hfs();
+}
+
+#[test]
+fn installs_on_a_journaled_mac_formatted_loop_ipod_by_forcing_its_empty_journal() {
+    let Some(_lock) = start() else { return };
+    let ipod = LoopIpod::attach_as("mac-journaled", Format::Mac { journaled: true }, |_| {});
+    let mounted = ipod.volume().expect("the volume mounted");
+    assert!(fs::write(mounted.join("probe"), b"x").is_err(), "Linux mounts a journaled volume read-only");
+    assert_eq!(report(&ipod).refusal, None);
+    let (stock, state, rel) = (synthetic::stock(), ipod.dir.join("state"), release(&ipod.dir));
+    let chosen = vec!["album-artists".to_string()];
+
+    // An update that leaves the firmware alone mounts the volume with force too.
+    let done = install::run(&mut watched(&ipod), &model(), &state, &request(&rel, &stock, &chosen, None), &mut |_| {}).unwrap();
+    assert_ne!(ipod.area(), stock);
+    let volume = ipod.volume().unwrap();
+    assert!(volume.join("RainbOS/ext/album-artists.rbx").is_file());
+    ipod.check_hfs();
+    platform::mount_disk(&ipod.name).unwrap();
+    let again = install::run(&mut watched(&ipod), &model(), &state, &request(&rel, &stock, &[], Some(&done.osos_sha256)), &mut |_| {}).unwrap();
+    assert_eq!(again.backup, None);
+    assert!(!ipod.volume().unwrap().join("RainbOS/ext/album-artists.rbx").exists());
+    ipod.check_hfs();
+}
+
+#[test]
+fn refuses_a_journaled_volume_it_cant_force_and_writes_nothing() {
+    let Some(_lock) = start() else { return };
+    let cases: [(&str, fn(&mut FileDevice), &str); 2] = [
+        ("mac-dirty-journal", fill_journal, "journal holds changes"),
+        ("mac-unclean", |dev| {
+            let attributes = be32_at(dev, ATTRIBUTES) & !UNMOUNTED;
+            dev.write_at(ATTRIBUTES, &attributes.to_be_bytes()).unwrap();
+        }, "wasn't ejected cleanly"),
+    ];
+    for (tag, change, why) in cases {
+        let ipod = LoopIpod::attach_as(tag, Format::Mac { journaled: true }, change);
+        let r = report(&ipod);
+        assert!(matches!(&r.refusal, Some(installer_core::recognise::Refusal::UnexpectedLayout { detail })
+            if detail.contains("Linux would mount its music volume read-only") && detail.contains(why)), "{tag}: {r:?}");
+        let e = HostDisk::new(&ipod.name, model()).volume().unwrap_err();
+        assert!(e.contains("read-only") && e.contains(why), "{tag}: {e}");
+        assert_eq!(ipod.area(), synthetic::stock());
+    }
 }
