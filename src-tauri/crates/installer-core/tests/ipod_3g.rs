@@ -1,9 +1,18 @@
 //! The 3G end to end on a disk image built from Apple's restore image: recognised by the watcher, installed,
-//! updated and restored, with releases made of made-up bytes for `ipod-3g`. Apple's bytes never enter the
-//! repository: the tests read them from the folder `RAINBOW_3G_STOCK_DIR` names, which holds `iPod_2.2.3.ipsw` and
-//! the `Firmware-2.2.3` inside it (such as `~/ipod-research/3g/stock`), build the disk image under `target/`, and
-//! skip when it isn't set. `RAINBOW_STOCK`, the 4G mono's stock binary or restore image, adds another model's file
-//! to the stock check.
+//! updated and restored, with releases made of made-up bytes for `ipod-3g`, since rainbos-3g has none yet. No one
+//! has a 3G, so this is the player the installer is proved against.
+//!
+//! The disk-image tests need Apple's files, which CI doesn't have, so they are ignored unless asked for:
+//!
+//! ```sh
+//! RAINBOW_3G_STOCK_DIR=~/ipod-research/3g/stock \
+//! RAINBOW_STOCK=~/ipod-research/4g-mono/stock/Firmware-4.3.1.1 \
+//!     cargo test -p installer-core --test ipod_3g -- --ignored
+//! ```
+//!
+//! `RAINBOW_3G_STOCK_DIR` names the folder holding `iPod_2.2.3.ipsw` and the `Firmware-2.2.3` inside it; asked for
+//! without it, they fail. `RAINBOW_STOCK`, the 4G mono's stock binary or restore image, adds another model's file
+//! to the stock check. The disk image is built under the target folder; Apple's bytes never enter the repository.
 
 use injector::disk::HEAD;
 use injector::{BlockDevice, FileDevice, SECTOR};
@@ -25,12 +34,10 @@ const FW_LBA: u32 = 63;
 /// to the entry's offset. A real 3G's partition size needs a player.
 const AREA_LEN: usize = 0x480000;
 
-fn stock_dir() -> Option<PathBuf> {
-    let dir = std::env::var_os("RAINBOW_3G_STOCK_DIR").map(PathBuf::from);
-    if dir.is_none() {
-        eprintln!("skipped: set RAINBOW_3G_STOCK_DIR to the folder holding iPod_2.2.3.ipsw and Firmware-2.2.3");
-    }
-    dir
+fn stock_dir() -> PathBuf {
+    std::env::var_os("RAINBOW_3G_STOCK_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("set RAINBOW_3G_STOCK_DIR to the folder holding iPod_2.2.3.ipsw and Firmware-2.2.3"))
 }
 
 fn g3() -> Model {
@@ -143,8 +150,9 @@ fn request<'a>(rel: &'a Release, stock: &'a [u8], osos_on_player: Option<&'a str
 }
 
 #[test]
+#[ignore = "needs Apple's 3G restore image; see the module's comment"]
 fn a_disk_image_of_apples_3g_firmware_is_recognised_installed_updated_and_restored() {
-    let Some(stock_dir) = stock_dir() else { return };
+    let stock_dir = stock_dir();
     let dir = folder("round-trip");
     let model = g3();
     let stock = stock::load(&stock_dir.join("iPod_2.2.3.ipsw"), &model).unwrap();
@@ -158,8 +166,8 @@ fn a_disk_image_of_apples_3g_firmware_is_recognised_installed_updated_and_restor
     assert_eq!(r.refusal, None);
     assert_eq!((r.player.model.as_str(), r.player.software.as_str()), ("iPod 3rd generation", "2.3"));
     assert_eq!((r.player.rainbos.as_deref(), r.player.rockbox), (None, false));
-    // The same disk under the 4G mono's identity is not a 4G mono on 3.1.1.
-    assert_eq!(watch(&dir, &image, 0x1203, model::all()).refusal, Some(Refusal::EarlierBuild));
+    // The same disk under the 4G mono's identity is another model's, not a 4G mono to update.
+    assert_eq!(watch(&dir, &image, 0x1203, model::all()).refusal, Some(Refusal::UnsupportedModel));
     assert_eq!(fs::read(&image).unwrap()[FW_LBA as usize * SECTOR..][..AREA_LEN], original[..], "recognising wrote nothing");
 
     // Install: osos grows by 8 bytes, inside the 152 free bytes before aupd, which stays where it is.
@@ -204,8 +212,9 @@ fn a_disk_image_of_apples_3g_firmware_is_recognised_installed_updated_and_restor
 }
 
 #[test]
+#[ignore = "needs Apple's 3G restore image; see the module's comment"]
 fn the_stock_check_takes_apples_3g_restore_image_and_binary_and_refuses_another_models() {
-    let Some(stock_dir) = stock_dir() else { return };
+    let stock_dir = stock_dir();
     let (g3, mono) = (g3(), Model::ipod_4g_mono());
     let ipsw = stock_dir.join("iPod_2.2.3.ipsw");
     let binary = stock_dir.join("Firmware-2.2.3");
@@ -225,4 +234,20 @@ fn the_stock_check_takes_apples_3g_restore_image_and_binary_and_refuses_another_
     } else {
         eprintln!("skipped the 4G mono's file: set RAINBOW_STOCK");
     }
+}
+
+/// The directory version's high byte names the model (0x02 the 3G): a 3G on an earlier 2.x build is told to update,
+/// and an area of another model's under the 3G's USB identity is another model. No Apple files needed.
+#[test]
+fn a_3g_on_another_build_is_an_earlier_build_and_another_models_area_another_model() {
+    let at = |version: u32| {
+        let mut a = firmware_format::synthetic::stock_v2();
+        for n in 0..2 {
+            a[0x4200 + n * 40 + 32..][..4].copy_from_slice(&version.to_le_bytes());
+        }
+        a
+    };
+    let g3 = g3();
+    assert_eq!(installer_core::recognise::firmware(&at(0x0205), &g3), Err(Refusal::EarlierBuild));
+    assert_eq!(installer_core::recognise::firmware(&at(0x500b), &g3), Err(Refusal::UnsupportedModel));
 }
