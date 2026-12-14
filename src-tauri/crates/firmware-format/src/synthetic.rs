@@ -69,3 +69,34 @@ pub fn put_entry(a: &mut [u8], n: usize, kind: &[u8; 4], id: u32, dev: u32, len:
     }
 }
 
+
+/// A Video's firmware area of made-up bytes, laid out for `sector`-byte sectors as Apple lays out the 1.3 builds:
+/// `osos` of 0x1000 bytes behind its leading sector, `rsrc` of 0x800 bytes right after it, `aupd` of 0x800 bytes
+/// right after that, and with `hibe` a 4 KiB gap and the player's hibernation image of 0x2000 bytes. The area is
+/// 0x20000 bytes and its tail is `0x5a`.
+pub fn video(sector: usize, hibe: bool) -> Vec<u8> {
+    let mut a = vec![0u8; 0x20000];
+    a[0x100..0x104].copy_from_slice(b"]ih[");
+    a[0x104..0x108].copy_from_slice(&0x4000u32.to_le_bytes());
+    a[0x10a..0x10c].copy_from_slice(&3u16.to_le_bytes());
+    let osos = (0x4200 / sector + 1) * sector;
+    let rsrc = osos + sector + 0x1000;
+    let aupd = rsrc + sector + 0x800;
+    let mut images = vec![(b"osos", osos, 0x1000, 7), (b"rsrc", rsrc, 0x800, 11), (b"aupd", aupd, 0x800, 13)];
+    if hibe {
+        images.push((b"hibe", aupd + sector + 0x800 + 0x1000, 0x2000, 17));
+    }
+    let end = images.last().map(|&(_, dev, len, _)| dev + sector + len).unwrap();
+    for b in &mut a[end..] {
+        *b = 0x5a;
+    }
+    for (n, &(kind, dev, len, step)) in images.iter().enumerate() {
+        for (i, b) in a[dev..dev + sector + len].iter_mut().enumerate() {
+            *b = (i * step + n + 1) as u8;
+        }
+        let sum = if kind == b"aupd" { 0x0b19_db1c } else { byte_sum(&a[dev + sector..dev + sector + len]) };
+        put_entry(&mut a, n, kind, 0, dev as u32, len as u32, 0, sum);
+        a[0x4200 + n * 40 + 32..0x4200 + n * 40 + 36].copy_from_slice(&0xb012u32.to_le_bytes());
+    }
+    a
+}

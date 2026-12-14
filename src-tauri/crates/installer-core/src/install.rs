@@ -198,8 +198,10 @@ pub fn run(
             });
         }
         progress(4);
-        let osos = firmware_format::parse(&image).ok().and_then(|d| d.find("osos").map(|e| sha256_hex(&image[e.data()])));
-        (path, checks::rockbox_loader(&image)?, osos.unwrap_or_default())
+        let osos = firmware_format::parse_in(&image, model.sector())
+            .ok()
+            .and_then(|d| d.find("osos").map(|e| sha256_hex(&image[e.data()])));
+        (path, checks::rockbox_loader(&image, model.sector())?, osos.unwrap_or_default())
     };
 
     let volume = disk.open_volume().map_err(|e| {

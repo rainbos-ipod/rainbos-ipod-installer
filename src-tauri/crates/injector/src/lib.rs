@@ -181,12 +181,18 @@ fn first_difference(a: &[u8], b: &[u8]) -> Option<usize> {
 
 /// The sector runs where `intended` differs from `current`, split so none is longer than a chunk.
 pub fn differing_runs(current: &[u8], intended: &[u8]) -> Vec<Range<usize>> {
+    differing_runs_in(current, intended, SECTOR)
+}
+
+/// The runs of `block`-byte device sectors where `intended` differs from `current`, split so none is longer than
+/// a chunk.
+pub fn differing_runs_in(current: &[u8], intended: &[u8], block: usize) -> Vec<Range<usize>> {
     let mut runs: Vec<Range<usize>> = Vec::new();
-    for (i, (a, b)) in current.chunks(SECTOR).zip(intended.chunks(SECTOR)).enumerate() {
+    for (i, (a, b)) in current.chunks(block).zip(intended.chunks(block)).enumerate() {
         if a == b {
             continue;
         }
-        let s = i * SECTOR..i * SECTOR + a.len();
+        let s = i * block..i * block + a.len();
         match runs.last_mut() {
             Some(r) if r.end == s.start && r.len() < CHUNK => r.end = s.end,
             _ => runs.push(s),
@@ -210,10 +216,23 @@ pub fn write(
     intended: &[u8],
     last: Range<usize>,
 ) -> Result<WriteReport, InjectError> {
+    write_in(dev, current, intended, last, SECTOR)
+}
+
+/// `write` on a device of `block`-byte sectors: every write covers whole device sectors, and `last` is widened to
+/// the device sectors it touches.
+pub fn write_in(
+    dev: &mut dyn BlockDevice,
+    current: &[u8],
+    intended: &[u8],
+    last: Range<usize>,
+    block: usize,
+) -> Result<WriteReport, InjectError> {
     if intended.len() != current.len() || dev.len() as usize != intended.len() {
         return Err(InjectError::SizeMismatch { device: dev.len() as usize, intended: intended.len() });
     }
-    let runs = differing_runs(current, intended);
+    let last = if last.is_empty() { last } else { last.start / block * block..last.end.div_ceil(block) * block };
+    let runs = differing_runs_in(current, intended, block);
     let (mut early, mut late) = (Vec::new(), Vec::new());
     for r in &runs {
         // A run that spills out of `last` is written in pieces, so only `last` itself waits.
@@ -311,5 +330,24 @@ mod tests {
         let err = write(&mut dev, &current, &current[..SECTOR], 0..SECTOR).unwrap_err();
         assert!(matches!(err, InjectError::SizeMismatch { .. }), "{err:?}");
         assert!(dev.log.iter().all(|op| matches!(op, Op::Read(..))));
+    }
+
+    #[test]
+    fn a_2048_byte_device_is_written_in_whole_device_sectors() {
+        const BLOCK: usize = 2048;
+        let current = area(8 * BLOCK);
+        let mut intended = current.clone();
+        intended[BLOCK + 600] ^= 1;
+        intended[4 * BLOCK + 512 + 7] ^= 1; // inside the held-back range, which is one 512-byte sector
+        let mut dev = MemDevice::new(current.clone());
+
+        write_in(&mut dev, &current, &intended, 4 * BLOCK + 512..4 * BLOCK + 1024, BLOCK).unwrap();
+
+        assert_eq!(dev.bytes, intended);
+        let writes: Vec<_> = dev.log.iter().filter(|op| !matches!(op, Op::Read(..))).cloned().collect();
+        assert_eq!(
+            writes,
+            [Op::Write(BLOCK as u64, BLOCK), Op::Sync, Op::Write(4 * BLOCK as u64, BLOCK), Op::Sync]
+        );
     }
 }

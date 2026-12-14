@@ -119,7 +119,8 @@ pub fn open_firmware(bsd: &str, model: &Model, write: bool) -> Result<(FileDevic
         let file = authopen(&raw, write).map_err(|e| e.to_string())?;
         let head = disk::read_head(&file).map_err(|e| format!("{raw}: {e}"))?;
         let p = firmware_partition(&head, model, write).map_err(|e| format!("{raw}: {e}"))?;
-        Ok((disk::partition_device(file, &p), head))
+        let dev = disk::open_partition(file, &p, model.sector_size).map_err(|e| format!("{raw}: {e}"))?;
+        Ok((dev, head))
     })();
     if opened.is_err() && write {
         let _ = disk::diskutil("mountDisk", bsd);

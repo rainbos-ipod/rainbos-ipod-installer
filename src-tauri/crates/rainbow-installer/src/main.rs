@@ -177,7 +177,7 @@ fn identify(a: &Args, models: &[Model]) -> Result<(), String> {
     let mut t = open_target(a, &entries[0], false)?;
     let area = injector::read_area(t.dev() as &mut dyn BlockDevice).map_err(|e| e.to_string())?;
     let model = pick(&entries, &area);
-    let dir = firmware_format::parse(&area).map_err(|e| format!("{}: {e}", t.name))?;
+    let dir = firmware_format::parse_in(&area, model.sector()).map_err(|e| format!("{}: {e}", t.name))?;
     for e in &dir.entries {
         println!(
             "  {} at {:#x}: {:#x} bytes, version {:#x}, entry {:#x}, checksum {:#010x}",
@@ -231,7 +231,7 @@ fn run_build(a: &Args, models: &[Model]) -> Result<(), String> {
     let out = need(&a.out, "--out")?;
     std::fs::write(out, &image).map_err(|e| format!("{}: {e}", out.display()))?;
 
-    let (osos, aupd) = firmware_format::images(&image).map_err(|e| e.to_string())?;
+    let (osos, aupd) = firmware_format::images_in(&image, model.sector()).map_err(|e| e.to_string())?;
     println!("built {} with {} patch(es)", out.display(), patches.len());
     for p in &patches {
         println!("  {}: {}", p.name, p.description);
@@ -239,9 +239,9 @@ fn run_build(a: &Args, models: &[Model]) -> Result<(), String> {
     println!("osos: {:#x} bytes, checksum {:#010x}", osos.len, osos.checksum);
     let moved = if aupd.dev_offset == player.aupd.dev_offset { "stays" } else { "moves" };
     println!("aupd {moved} at {:#x}", aupd.dev_offset);
-    let changed: usize = injector::differing_runs(&base, &image).iter().map(|r| r.len()).sum();
+    let changed: usize = injector::differing_runs_in(&base, &image, model.sector()).iter().map(|r| r.len()).sum();
     println!("{changed} bytes differ from the backup");
-    if player.rockbox_loader && !checks::rockbox_loader(&image)? {
+    if player.rockbox_loader && !checks::rockbox_loader(&image, model.sector())? {
         println!("writing this removes the player's Rockbox boot loader");
     }
     Ok(())

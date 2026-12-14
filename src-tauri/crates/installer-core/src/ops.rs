@@ -5,7 +5,7 @@ use crate::backup::{self, Record};
 use crate::checks;
 use crate::intent::{self, Intent};
 use crate::model::Model;
-use firmware_format::parse;
+use firmware_format::parse_in;
 use injector::{BlockDevice, WriteReport};
 use std::path::Path;
 
@@ -45,15 +45,16 @@ pub fn write_image(
     if current != saved {
         return Err("the firmware area has changed since this backup was taken; take a new backup".into());
     }
-    let dir = parse(intended).map_err(|e| format!("the image to write is not a firmware area: {e}"))?;
-    let (osos, _) = firmware_format::images(intended).map_err(|e| format!("the image to write: {e}"))?;
+    let sector = model.sector();
+    let dir = parse_in(intended, sector).map_err(|e| format!("the image to write is not a firmware area: {e}"))?;
+    let (osos, _) = firmware_format::images_in(intended, sector).map_err(|e| format!("the image to write: {e}"))?;
     if osos.version != model.directory_version {
         return Err(format!("the image to write is not {}", model.build));
     }
-    if !checks::same_aupd(intended, &current)? {
+    if !checks::same_aupd(intended, &current, sector)? {
         return Err("the image to write carries a different aupd from the player's; it was not built for this player".into());
     }
-    if checks::rockbox_loader(&current)? && !checks::rockbox_loader(intended)? && !remove_rockbox {
+    if checks::rockbox_loader(&current, sector)? && !checks::rockbox_loader(intended, sector)? && !remove_rockbox {
         return Err(
             "the player has a Rockbox boot loader, and this write removes it; Rockbox will no longer start until \
              its loader is installed again. Pass --remove-rockbox to agree"
@@ -61,7 +62,7 @@ pub fn write_image(
         );
     }
     let intent = Intent::new("write", target, backup_path, &record, model);
-    run(state_dir, dev, &intent, &current, intended, dir.sector())
+    run(state_dir, dev, &intent, &current, intended, dir.sector(), sector)
 }
 
 /// Writes a saved backup back over the player, whatever its firmware area holds now. Refuses a backup of another
@@ -76,8 +77,9 @@ pub fn restore(
     let (saved, record) = backup::load(backup_path)?;
     record.check_model(model).map_err(|e| format!("the backup at {}: {e}", backup_path.display()))?;
     let current = injector::read_area(dev).map_err(|e| e.to_string())?;
-    let last = parse(&saved).map(|d| d.sector()).unwrap_or(0..0);
-    run(state_dir, dev, &Intent::new("restore", target, backup_path, &record, model), &current, &saved, last)
+    let last = parse_in(&saved, model.sector()).map(|d| d.sector()).unwrap_or(0..0);
+    let intent = Intent::new("restore", target, backup_path, &record, model);
+    run(state_dir, dev, &intent, &current, &saved, last, model.sector())
 }
 
 impl Intent {
@@ -99,6 +101,7 @@ fn run(
     current: &[u8],
     intended: &[u8],
     last: std::ops::Range<usize>,
+    sector: usize,
 ) -> Result<WriteReport, String> {
     if intended.len() != current.len() {
         return Err(format!(
@@ -108,7 +111,7 @@ fn run(
         ));
     }
     intent::begin(state_dir, intent)?;
-    let report = injector::write(dev, current, intended, last).map_err(|e| {
+    let report = injector::write_in(dev, current, intended, last, sector).map_err(|e| {
         format!("{e}. The intent record stays at {}; restore the backup to recover", intent::path(state_dir).display())
     })?;
     intent::clear(state_dir).map_err(|e| {

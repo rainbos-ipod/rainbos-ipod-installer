@@ -3,7 +3,7 @@
 use crate::model::Model;
 use crate::hex;
 use crate::patch::{Expect, Patch, Write};
-use firmware_format::{assemble, parse, FormatError};
+use firmware_format::{assemble_in, parse_in, FormatError};
 use sha2::{Digest, Sha256};
 use std::fmt;
 
@@ -67,7 +67,7 @@ const SHOWN: usize = 32;
 /// no two writes may touch the same byte, whichever patches they come from.
 pub fn build(model: &Model, stock: &[u8], base: &[u8], patches: &[Patch]) -> Result<Vec<u8>, BuildError> {
     let osos = osos(model, stock, patches)?;
-    Ok(assemble(base, stock, &osos, &model.layout())?)
+    Ok(assemble_in(base, stock, &osos, &model.layout(), model.sector())?)
 }
 
 /// The `osos` image `build` puts in the area: the stock binary's, with the patches' writes. It depends on nothing
@@ -77,7 +77,7 @@ pub fn osos(model: &Model, stock: &[u8], patches: &[Patch]) -> Result<Vec<u8>, B
         return Err(BuildError::UnsupportedFormat(model.format.clone()));
     }
     let stock_osos = {
-        let e = *parse(stock)?.find("osos").ok_or(FormatError::NoImage("osos"))?;
+        let e = *parse_in(stock, model.sector())?.find("osos").ok_or(FormatError::NoImage("osos"))?;
         &stock[e.data()]
     };
     let stock_len = stock_osos.len();

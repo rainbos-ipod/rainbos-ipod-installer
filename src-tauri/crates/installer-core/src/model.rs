@@ -43,12 +43,22 @@ pub struct Model {
     /// Empty for a model that is never Mac-formatted.
     #[serde(default)]
     pub map_block_sizes: Vec<u32>,
+    /// Where the image that follows `osos` goes, as a directory offset, when `osos` grows into it: `aupd` on the
+    /// 4G mono, `rsrc` on the Video, whose entries name the field `moved_offset`.
+    #[serde(alias = "moved_offset")]
     pub moved_aupd_offset: u32,
     pub max_osos_len: u32,
+    /// The device block size: the MBR's unit and each image's leading-block length. 512 unless the entry says.
+    #[serde(default = "default_sector_size")]
+    pub sector_size: u32,
     pub usb: Option<Usb>,
     /// The model's firmware repository has no release yet, so `offered` leaves the entry out.
     #[serde(default)]
     pub unreleased: bool,
+}
+
+fn default_sector_size() -> u32 {
+    firmware_format::IMAGE_BASE as u32
 }
 
 /// Every model entry, in the order a lookup tries them.
@@ -57,6 +67,8 @@ const ENTRIES: &[&str] = &[
     include_str!("../models/ipod-mini-2g.toml"),
     include_str!("../models/ipod-4g-color.toml"),
     include_str!("../models/ipod-3g.toml"),
+    include_str!("../models/ipod-video-5g.toml"),
+    include_str!("../models/ipod-video-5-5g.toml"),
 ];
 
 /// Every model entry the installer has, offered or not.
@@ -101,6 +113,11 @@ impl Model {
 
     pub fn layout(&self) -> Layout {
         Layout { moved_aupd_offset: self.moved_aupd_offset, max_osos_len: self.max_osos_len }
+    }
+
+    /// The device block size in bytes.
+    pub fn sector(&self) -> usize {
+        self.sector_size as usize
     }
 }
 
