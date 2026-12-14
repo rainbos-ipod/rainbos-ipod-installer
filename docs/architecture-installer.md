@@ -588,8 +588,9 @@ it is trusted. [`download.rs`](../src-tauri/crates/installer-core/src/download.r
   `rainbos-core.json` with its size and SHA-256. A release carries no extensions.
 - The extensions catalog, format 1, from
   `raw.githubusercontent.com/<owner>/rainbos-extensions/catalog/catalog.json`, described in `rainbos-extensions`'
-  `catalog/README.md`: each extension's card, version, the model ids it is for (`models`), the API it needs
-  (`min_api`), and its container's link, size and SHA-256.
+  `catalog/README.md`: each extension's card, version, the model ids it is for (`models`), and for each model its
+  container's link, size and SHA-256 and the API it needs (`files`). An entry's own `min_api`, `url`, `sha256` and
+  `size` are the 4G mono's container, as before `files`; entries not for the 4G mono are in `other_extensions`.
 
 The app refuses a manifest schema or catalog format it doesn't know, a release whose `minimum_installer_version` is
 newer than the app (the workspace version, 0.5.0 now), and a release built for other Apple firmware than the model
@@ -597,7 +598,10 @@ entry's, before downloading anything else. It never offers an entry without a re
 the rest of the catalog and the core still install. It offers only the catalog's extensions whose `models` holds the
 attached player's model id (the model entry's `id`, such as `ipod-4g-mono`) and whose `min_api` the release's API
 supports, the same major and a minor no newer, and hides `developer` ones. Apps from before `models` ignore it, and
-every entry then was for the 4G mono (ticket 0225). It downloads the core's patch and
+every entry then was for the 4G mono (ticket 0225). It reads `extensions` and `other_extensions` alike and takes the
+attached model's file from `files`; an entry without `files` has only the 4G mono's, its own fields, and an entry
+with no file for the model is not offered (ticket 0227). Apps from before `files` read only `extensions` and each
+entry's own fields, so they get the 4G mono's containers as before. It downloads the core's patch and
 every offered container, since they are a few kilobytes each and the selection screen needs their hook sites to
 find conflicts; a catalog id must be a plain extension name and every link must be a release download of the
 catalog's own repository. Each file must have the listed size and SHA-256, and each container the catalog's id and

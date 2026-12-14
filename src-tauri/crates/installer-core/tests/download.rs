@@ -145,8 +145,44 @@ fn entry(github: &GitHub, id: &str, version: &str, min_api: &str, sites: &[u32],
     )
 }
 
+/// One model's container for an entry's `files`, served at its release download: `<id>.rbx` for the 4G mono, the
+/// same as `entry` gives, and `<id>-<model>.rbx` for another model. Returns the file's JSON and its SHA-256.
+fn model_file(github: &GitHub, id: &str, version: &str, model: &str, min_api: &str, sites: &[u32]) -> (String, String) {
+    let (major, minor) = version.split_once('.').unwrap();
+    let container = rbx(id, sites, (major.parse().unwrap(), minor.parse().unwrap()));
+    let name = if model == "ipod-4g-mono" { format!("{id}.rbx") } else { format!("{id}-{model}.rbx") };
+    let path = format!("/kim/rainbos-extensions/releases/download/{id}/v{version}/{name}");
+    github.put(&path, container.clone());
+    let json = format!(
+        r#""{model}": {{"min_api": "{min_api}", "url": "{}{path}", "sha256": "{}", "size": {}}}"#,
+        github.base,
+        sha(&container),
+        container.len()
+    );
+    (json, sha(&container))
+}
+
+/// The `files` field holding these files, for `entry`'s `extra`.
+fn listing(files: &[&str]) -> String {
+    format!(r#", "files": {{{}}}"#, files.join(", "))
+}
+
+/// An entry for `other_extensions`: for `models`, none of them the 4G mono, with only `files`.
+fn other_entry(id: &str, version: &str, models: &str, files: &[&str]) -> String {
+    format!(
+        r#"{{"id": "{id}", "name": "{id} name", "description": "Does {id}.", "where": "Music › {id}", "version": "{version}",
+  "models": {models}, "tag": "{id}/v{version}"{}}}"#,
+        listing(files)
+    )
+}
+
 /// A GitHub with release v0.2.0, its manifest naming `minimum_app`, and a catalog of `entries`.
 fn published(github: &GitHub, minimum_app: &str, entries: &[String]) {
+    published_with(github, minimum_app, entries, &[]);
+}
+
+/// As `published`, with `others` in the catalog's `other_extensions`.
+fn published_with(github: &GitHub, minimum_app: &str, entries: &[String], others: &[String]) {
     let core = core_patch().into_bytes();
     let manifest = manifest(&core, minimum_app);
     github.put(
@@ -165,7 +201,12 @@ fn published(github: &GitHub, minimum_app: &str, entries: &[String]) {
     github.put(CORE_PATH, core);
     github.put(
         CATALOG_PATH,
-        format!(r#"{{"format": 1, "repository": "{}", "extensions": [{}]}}"#, github.repository(), entries.join(",")),
+        format!(
+            r#"{{"format": 1, "repository": "{}", "extensions": [{}], "other_extensions": [{}]}}"#,
+            github.repository(),
+            entries.join(","),
+            others.join(",")
+        ),
     );
 }
 
@@ -207,15 +248,55 @@ fn offered(github: &GitHub, name: &str, model: &Model) -> Vec<String> {
 fn offers_only_the_extensions_that_list_the_players_model() {
     let github = GitHub::start();
     let for_models = |e: String, models: &str| e.replace(r#""models": ["ipod-4g-mono"]"#, &format!(r#""models": {models}"#));
+    let (both_mono, _) = model_file(&github, "both", "1.0", "ipod-4g-mono", "1.8", &[]);
+    let (both_made_up, _) = model_file(&github, "both", "1.0", "made-up-ipod", "1.8", &[]);
+    let (made_up_only, _) = model_file(&github, "made-up-only", "1.0", "made-up-ipod", "1.8", &[]);
     let entries = [
-        entry(&github, "both", "1.0", "1.8", &[], "").replace(r#""ipod-4g-mono""#, r#""ipod-4g-mono", "made-up-ipod""#),
+        entry(&github, "both", "1.0", "1.8", &[], &listing(&[&both_mono, &both_made_up]))
+            .replace(r#""ipod-4g-mono"]"#, r#""ipod-4g-mono", "made-up-ipod"]"#),
         entry(&github, "mono-only", "1.0", "1.8", &[], ""),
-        for_models(entry(&github, "made-up-only", "1.0", "1.8", &[], ""), r#"["made-up-ipod"]"#),
         for_models(entry(&github, "no-models", "1.0", "1.8", &[], ""), "[]"),
     ];
-    published(&github, APP, &entries);
+    published_with(&github, APP, &entries, &[other_entry("made-up-only", "1.0", r#"["made-up-ipod"]"#, &[&made_up_only])]);
     assert_eq!(offered(&github, "mono", &Model::ipod_4g_mono()), ["both", "mono-only"]);
     assert_eq!(offered(&github, "made-up", &made_up()), ["both", "made-up-only"]);
+}
+
+#[test]
+fn gets_the_attached_models_file() {
+    let github = GitHub::start();
+    // The two models' containers differ, as two models' builds do: here by their hook sites.
+    let (mono, mono_sha) = model_file(&github, "up-next", "1.1", "ipod-4g-mono", "1.8", &[0x100]);
+    let (made_up_file, made_up_sha) = model_file(&github, "up-next", "1.1", "made-up-ipod", "1.8", &[0x200]);
+    // A file that needs a newer API than the core's 1.8 isn't offered on its model, whatever the 4G mono's needs.
+    let (newer, _) = model_file(&github, "lyrics", "1.0", "made-up-ipod", "1.9", &[]);
+    let (lyrics_mono, _) = model_file(&github, "lyrics", "1.0", "ipod-4g-mono", "1.8", &[]);
+    let both = |e: String| e.replace(r#""ipod-4g-mono"]"#, r#""ipod-4g-mono", "made-up-ipod"]"#);
+    let entries = [
+        both(entry(&github, "up-next", "1.1", "1.8", &[0x100], &listing(&[&mono, &made_up_file]))),
+        both(entry(&github, "lyrics", "1.0", "1.8", &[], &listing(&[&lyrics_mono, &newer]))),
+        // The entry's own fields are the 4G mono's file, so without `files` it has none for another model.
+        both(entry(&github, "hold-menu", "1.0", "1.8", &[], "")),
+    ];
+    published(&github, APP, &entries);
+    let containers = |name, model: &Model| -> Vec<(String, String)> {
+        let r = fetch_for(&github, &cache(name), model).unwrap();
+        r.extensions.into_iter().map(|e| (e.id, e.container.file_stem().unwrap().to_string_lossy().into_owned())).collect()
+    };
+    let mono_got = containers("files-mono", &Model::ipod_4g_mono());
+    assert_eq!(mono_got.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["up-next", "lyrics", "hold-menu"]);
+    assert_eq!(mono_got[0].1, mono_sha);
+    assert_eq!(containers("files-made-up", &made_up()), [("up-next".to_string(), made_up_sha)]);
+}
+
+#[test]
+fn refuses_a_model_file_linked_outside_the_catalogs_repository() {
+    let github = GitHub::start();
+    let (made_up_file, _) = model_file(&github, "up-next", "1.1", "made-up-ipod", "1.8", &[]);
+    let elsewhere = made_up_file.replace("/kim/rainbos-extensions/", "/mallory/x/");
+    published_with(&github, APP, &[], &[other_entry("up-next", "1.1", r#"["made-up-ipod"]"#, &[&elsewhere])]);
+    let e = fetch_for(&github, &cache("files-elsewhere"), &made_up()).unwrap_err();
+    assert!(e.contains("catalog") && e.contains("mallory"), "{e}");
 }
 
 #[test]
@@ -429,10 +510,15 @@ fn reads_a_release_and_catalog_the_tools_made() {
     github.put(LATEST_PATH, format!(r#"{{"tag_name": "v0.2.0", "assets": [{}]}}"#, listed.join(",")));
     let catalog: serde_json::Value = serde_json::from_slice(&fs::read(built.join("catalog.json")).unwrap()).unwrap();
     let repository = catalog["repository"].as_str().unwrap().to_string();
-    for e in catalog["extensions"].as_array().unwrap() {
+    let others = catalog["other_extensions"].as_array().cloned().unwrap_or_default();
+    for e in catalog["extensions"].as_array().unwrap().iter().chain(&others) {
         let id = e["id"].as_str().unwrap();
-        let path = e["url"].as_str().unwrap().replace(&repository, "/kim/rainbos-extensions");
-        github.put(&path, fs::read(built.join("assets").join(id).join(format!("{id}.rbx"))).unwrap());
+        let urls = e["files"].as_object().map_or_else(|| vec![&e["url"]], |f| f.values().map(|f| &f["url"]).collect());
+        for url in urls {
+            let url = url.as_str().unwrap();
+            let name = url.rsplit('/').next().unwrap();
+            github.put(&url.replace(&repository, "/kim/rainbos-extensions"), fs::read(built.join("assets").join(id).join(name)).unwrap());
+        }
     }
     github.put(CATALOG_PATH, serde_json::to_string(&catalog).unwrap().replace(&repository, &github.repository()));
 
