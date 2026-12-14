@@ -234,7 +234,7 @@ fn identify(a: &Args, models: &[Model]) -> Result<(), String> {
             Ok(l) => {
                 let table = if l.scheme == recognise::Scheme::Apple { "Apple partition map" } else { "MBR" };
                 println!("music volume: {table} entry {} at LBA {}", l.data_index, l.data.start_lba);
-                if let Err(r) = recognise::installable(&l) {
+                if let Err(r) = recognise::installable(&l, model) {
                     println!("refused for an install: {r:?}");
                 }
             }

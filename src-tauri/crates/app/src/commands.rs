@@ -7,7 +7,7 @@ use installer_core::intent;
 use installer_core::model::{self, Model};
 use installer_core::music;
 use installer_core::on_player::{self, OnPlayer};
-use installer_core::platform::{self, Host, HostDisk};
+use installer_core::platform::{self, Host, HostDisk, MusicVolume};
 use installer_core::recover::{self, Restored};
 use installer_core::release::{self, Release};
 use installer_core::store;
@@ -407,10 +407,13 @@ fn osos_on_player(report: &Report) -> Option<&str> {
 #[tauri::command]
 pub async fn read_installed(player_id: String, watchers: State<'_, Watchers>) -> Result<OnPlayer, String> {
     let (_, disk) = attached(&watchers.0, &player_id)?;
-    let volume = platform::mount_point(&disk.bsd).ok_or(
-        "Your iPod's music volume isn't mounted, so we can't see which features it has. Unplug it and plug it in again.",
-    )?;
-    on_player::read(&volume)
+    tauri::async_runtime::spawn_blocking(move || {
+        let not_mounted = "Your iPod's music volume isn't mounted, so we can't see which features it has. Unplug it \
+                           and plug it in again.";
+        on_player::read(&music_volume(&disk.bsd, false, not_mounted)?)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The seam's `MusicCheck`: how many tracks the music database lists, how many record a size that isn't their
@@ -456,31 +459,41 @@ impl From<Result<music::Repaired, String>> for MusicRepairView {
     }
 }
 
-fn music_volume(shared: &Mutex<Subscribers>, player_id: &str) -> Result<PathBuf, String> {
-    let (_, disk) = attached(shared, player_id)?;
-    platform::mount_point(&disk.bsd)
-        .ok_or_else(|| "Your iPod's music volume isn't mounted. Unplug it and plug it in again.".to_string())
+/// The attached player's music volume, for reading or, with `write`, for writing, which on Windows asks the person
+/// for administrator permission first when the player is formatted for a Mac, or `not_mounted` when there is none.
+/// It reads the disk, so it is called off the main thread.
+fn music_volume(bsd: &str, write: bool, not_mounted: &str) -> Result<MusicVolume, String> {
+    match platform::music_volume(bsd, write) {
+        Some(Ok(v)) => Ok(v),
+        Some(Err(e)) => Err(format!("Your iPod's music volume couldn't be opened: {e}.")),
+        None => Err(not_mounted.to_string()),
+    }
 }
+
+const NOT_MOUNTED: &str = "Your iPod's music volume isn't mounted. Unplug it and plug it in again.";
 
 /// Compares the attached player's music database with its music files. Only reads.
 #[tauri::command]
 pub async fn check_music(player_id: String, watchers: State<'_, Watchers>) -> Result<MusicCheckView, String> {
-    let volume = music_volume(&watchers.0, &player_id)?;
-    tauri::async_runtime::spawn_blocking(move || music::check(&volume).map(|c| MusicCheckView::from(&c)))
-        .await
-        .map_err(|e| e.to_string())?
+    let (_, disk) = attached(&watchers.0, &player_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let volume = music_volume(&disk.bsd, false, NOT_MOUNTED)?;
+        music::check(&volume).map(|c| MusicCheckView::from(&c))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Sets each track's size in the attached player's music database to its file's, after a backup in the player's
 /// backups folder. Writes nothing when every size matches.
 #[tauri::command]
 pub async fn repair_music(player_id: String, watchers: State<'_, Watchers>) -> Result<MusicRepairView, String> {
-    let volume = match music_volume(&watchers.0, &player_id) {
-        Ok(v) => v,
+    let disk = match attached(&watchers.0, &player_id) {
+        Ok((_, disk)) => disk,
         Err(m) => return Ok(MusicRepairView::from(Err(m))),
     };
     tauri::async_runtime::spawn_blocking(move || {
-        let done = music::repair(&volume, &intent::state_dir(), &player_id);
+        let done = music_volume(&disk.bsd, true, NOT_MOUNTED).and_then(|volume| music::repair(&volume, &intent::state_dir(), &player_id));
         if let Ok(music::Repaired { backup: Some(b), fixed }) = &done {
             eprintln!("set {fixed} sizes in the music database; the old one is at {}", b.display());
         }

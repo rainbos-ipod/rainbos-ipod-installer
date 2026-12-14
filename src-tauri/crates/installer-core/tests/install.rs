@@ -1002,7 +1002,7 @@ fn installs_updates_recovers_and_restores_on_a_mac_formatted_scratch_disk_image(
     drop(dev);
     let layout = recognise::disk_layout(&head, &model()).unwrap();
     assert_eq!((layout.scheme, layout.firmware.start_lba, layout.data_index), (Scheme::Apple, 64, 2));
-    assert_eq!(recognise::installable(&layout), Ok(()));
+    assert_eq!(recognise::installable(&layout, &model()), Ok(()));
     assert_eq!(firmware_area_of(&bsd), stock);
 
     let dir = folder("mac-disk");

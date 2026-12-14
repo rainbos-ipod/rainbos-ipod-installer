@@ -15,11 +15,13 @@
 use super::pnp::{self, HelperRequest, Node, PnpDisk};
 use crate::install::Disk;
 use crate::model::{self, Model};
-use crate::recognise::{by_usb, firmware_partition, ipod_name, software_version, supported};
+use crate::recognise::{by_usb, firmware_partition, ipod_name, is_apple, software_version, supported};
 use crate::usb::Identity;
 use crate::volume;
 use crate::watch::{Computer, Described, UsbDisk};
 use injector::{disk, BlockDevice, FileDevice};
+use player_volume::hfs::Hfs;
+use player_volume::Volume;
 use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -250,26 +252,94 @@ pub fn identity(bsd: &str) -> Result<Option<Identity>, String> {
 
 impl Computer for Windows {
     fn ipods(&self) -> Result<Vec<UsbDisk>, String> {
-        Ok(pnp::ipods_in(&disks()?))
+        let all = disks()?;
+        // A disk that has gone is let go of.
+        READERS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(d, _)| all.iter().any(|x| pnp::disk_name(x.number) == *d));
+        Ok(pnp::ipods_in(&all))
     }
 
+    /// Reads the mounted music volume or, on a Mac-formatted player, which Windows doesn't mount, its HFS+ volume
+    /// through the handle the watcher's read kept, so naming the player asks for no permission.
     fn describe(&self, disk: &UsbDisk) -> Described {
         let Some(n) = pnp::disk_number(&disk.bsd) else { return Described::default() };
         let mount = mount_point(&disk.bsd);
-        let read = |p: &str| mount.as_ref().and_then(|m| std::fs::read(m.join(p)).ok());
+        let music = music_volume(&disk.bsd, false).and_then(Result::ok);
+        let read = |p: &str| music.as_ref().and_then(|v| v.read(p).ok());
         Described {
             size: disk_size(n).unwrap_or(0),
             name: read("iPod_Control/iTunes/iTunesDB").and_then(|db| ipod_name(&db)).or_else(|| mount.as_deref().and_then(label)),
             software: read("iPod_Control/Device/SysInfo").and_then(|s| software_version(&String::from_utf8_lossy(&s))),
-            rainbos: mount.as_deref().and_then(volume::version),
+            rainbos: music.as_ref().and_then(volume::version),
         }
     }
 
+    /// Opens the whole disk for reading, which asks the person for administrator permission unless the installer
+    /// has it. A Mac-formatted player's handle is also kept for reading its music volume (see `music_volume`).
     fn open(&self, disk: &UsbDisk, size: u64) -> Result<Box<dyn BlockDevice>, String> {
         let path = pnp::disk_path(number(&disk.bsd)?);
         let file = open_all(&[path], false)?.remove(0);
+        let apple = disk::read_head(&file).is_ok_and(|head| is_apple(&head));
+        keep_reader(&disk.bsd, if apple { file.try_clone().ok() } else { None });
         Ok(Box::new(FileDevice::new(file, 0, size)))
     }
+}
+
+/// Read handles to the whole disks of Mac-formatted players, by disk name, each kept from the read that recognised
+/// the player. Windows mounts no volume on an Apple partition map, so the player and music screens read its HFS+
+/// volume through this handle, and the person isn't asked for permission again. A Windows-formatted player's handle
+/// is never kept. A handle to a disk that has gone fails to read, and the watcher's next look for iPods lets go of it.
+static READERS: Mutex<Vec<(String, File)>> = Mutex::new(Vec::new());
+
+fn keep_reader(bsd: &str, file: Option<File>) {
+    let mut readers = READERS.lock().unwrap_or_else(|e| e.into_inner());
+    readers.retain(|(d, _)| d != bsd);
+    readers.extend(file.map(|f| (bsd.to_string(), f)));
+}
+
+fn reader(bsd: &str) -> Option<File> {
+    let readers = READERS.lock().unwrap_or_else(|e| e.into_inner());
+    readers.iter().find(|(d, _)| d == bsd).and_then(|(_, f)| f.try_clone().ok())
+}
+
+/// The HFS+ music volume of a disk whose start is `head`, opened through `whole`, a handle to the whole disk, with
+/// the redo file of a volume with no journal in the state folder. `None` when `head` holds no Apple partition map.
+fn open_hfs(bsd: &str, whole: File, head: &[u8]) -> Option<Result<Hfs, String>> {
+    let p = player_volume::hfs::partition(head)?;
+    Some((|| {
+        let p = p.map_err(|e| format!("{bsd}: {e}"))?;
+        let redo = crate::intent::state_dir();
+        std::fs::create_dir_all(&redo).map_err(|e| format!("{}: {e}", redo.display()))?;
+        Hfs::open(Box::new(disk::partition_device(whole, &p)), bsd, &redo).map(|(v, _)| v)
+    })())
+}
+
+/// The music volume of the disk `bsd` for the player and music screens: the folder Windows mounted it at or, on a
+/// Mac-formatted player, its HFS+ volume opened through the raw disk. For reading that is the handle the watcher's
+/// read kept; for `write` it is a handle opened for writing, which asks the person for administrator permission
+/// unless the installer has it. `None` when there is neither a mounted volume nor a Mac-formatted player's handle.
+pub fn music_volume(bsd: &str, write: bool) -> Option<Result<Box<dyn Volume + Send>, String>> {
+    if let Some(m) = mount_point(bsd) {
+        return Some(Ok(Box::new(m)));
+    }
+    let kept = reader(bsd)?;
+    let head = disk::read_head(&kept).ok()?;
+    if player_volume::hfs::partition(&head).is_none() {
+        return None;
+    }
+    let whole = if write {
+        let id = identity(bsd).ok().flatten();
+        if !id.is_some_and(|id| !by_usb(&id, &model::all()).is_empty()) {
+            return Some(Err(format!("{bsd} is no longer an iPod")));
+        }
+        drop(kept);
+        match number(bsd).and_then(|n| open_all(&[pnp::disk_path(n)], true)) {
+            Ok(mut files) => files.remove(0),
+            Err(e) => return Some(Err(e)),
+        }
+    } else {
+        kept
+    };
+    open_hfs(bsd, whole, &head).map(|v| v.map(|v| Box::new(v) as Box<dyn Volume + Send>))
 }
 
 /// Where the disk `bsd`'s music volume is mounted, such as `E:\`, if it is.
@@ -325,6 +395,12 @@ fn lock_and_dismount(volume: &File) -> Result<(), String> {
 /// nothing outside it can be reached through the device returned. For writing, the disk's music volumes are locked and
 /// dismounted first, and `mount_disk` lets them go again; a failed open lets them go at once.
 pub fn open_firmware(bsd: &str, model: &Model, write: bool) -> Result<(FileDevice, Vec<u8>), String> {
+    open_disk_firmware(bsd, model, write).map(|(dev, head, _)| (dev, head))
+}
+
+/// `open_firmware`, with a second handle to the whole disk, opened as the first was, which an install keeps to write
+/// a Mac-formatted player's music volume without asking the person again.
+fn open_disk_firmware(bsd: &str, model: &Model, write: bool) -> Result<(FileDevice, Vec<u8>, File), String> {
     let n = number(bsd)?;
     let raw = pnp::disk_path(n);
     let letters = if write { letters_on(n) } else { Vec::new() };
@@ -348,8 +424,9 @@ pub fn open_firmware(bsd: &str, model: &Model, write: bool) -> Result<(FileDevic
     let opened = (|| {
         let head = disk::read_head(&whole).map_err(|e| format!("{raw}: {e}"))?;
         let p = firmware_partition(&head, model, write).map_err(|e| format!("{raw}: {e}"))?;
+        let again = whole.try_clone().map_err(|e| format!("{raw}: {e}"))?;
         let dev = disk::open_partition(whole, &p, model.sector_size).map_err(|e| format!("{raw}: {e}"))?;
-        Ok((dev, head))
+        Ok((dev, head, again))
     })();
     if opened.is_err() && write {
         let _ = mount_disk(bsd);
@@ -550,6 +627,9 @@ pub struct WinDisk {
     scratch: bool,
     /// The start of the disk, as `open_firmware` read it.
     head: Option<Vec<u8>>,
+    /// On a Mac-formatted player, the whole disk as `open_firmware` opened it for writing, which `open_volume` writes
+    /// the HFS+ volume through, so the person is asked for permission once.
+    whole: Option<File>,
 }
 
 /// How long an install waits for the music volume to mount again after the write.
@@ -557,7 +637,7 @@ const MOUNT_WAIT: Duration = Duration::from_secs(20);
 
 impl WinDisk {
     pub fn new(bsd: &str, model: Model) -> WinDisk {
-        WinDisk { bsd: bsd.to_string(), model, unmounted: false, scratch: false, head: None }
+        WinDisk { bsd: bsd.to_string(), model, unmounted: false, scratch: false, head: None, whole: None }
     }
 
     /// A scratch virtual disk standing in for an iPod in a test. Opening it refuses any disk that isn't a VHD under
@@ -568,15 +648,10 @@ impl WinDisk {
         disk.scratch = true;
         disk
     }
-}
 
-impl Disk for WinDisk {
-    fn name(&self) -> String {
-        self.bsd.clone()
-    }
-
-    fn open_firmware(&mut self) -> Result<(Box<dyn BlockDevice>, Option<Vec<u8>>), String> {
-        // The disk was named when the player arrived, and Windows may give its number to another disk since.
+    /// Refuses a disk that is no longer the player: it was named when the player arrived, and Windows may give its
+    /// number to another disk since. A scratch disk must be a small virtual disk.
+    fn still_the_player(&self) -> Result<(), String> {
         if self.scratch {
             let n = number(&self.bsd)?;
             let (bus, size) = (bus_type(n).unwrap_or(0), disk_size(n).unwrap_or(0));
@@ -586,32 +661,48 @@ impl Disk for WinDisk {
         } else if !identity(&self.bsd)?.is_some_and(|id| supported(&id, &self.model)) {
             return Err(format!("{} is no longer the {}", self.bsd, self.model.name));
         }
-        let (dev, head) = open_firmware(&self.bsd, &self.model, true)?;
+        Ok(())
+    }
+}
+
+impl Disk for WinDisk {
+    fn name(&self) -> String {
+        self.bsd.clone()
+    }
+
+    fn open_firmware(&mut self) -> Result<(Box<dyn BlockDevice>, Option<Vec<u8>>), String> {
+        self.still_the_player()?;
+        let (dev, head, whole) = open_disk_firmware(&self.bsd, &self.model, true)?;
         self.unmounted = true;
+        // A Windows-formatted player's music volume is mounted again, so no handle to its disk is kept.
+        self.whole = is_apple(&head).then_some(whole);
         self.head = Some(head.clone());
         Ok((Box::new(dev), Some(head)))
     }
 
     /// Windows mounts no volume on an Apple-partitioned disk, so the installer writes its HFS+ volume itself,
     /// through the raw disk, keeping the redo file of a volume with no journal in the state folder. It does so only
-    /// for a disk it already knows has an Apple partition map: from the start of the disk `open_firmware` read, or
-    /// else from a read-only open that asks for no permission. Any other disk is the folder `volume` gives, waited
-    /// for as before, so a Windows-formatted player is opened as it always was.
-    fn open_volume(&mut self) -> Result<Box<dyn player_volume::Volume + Send>, String> {
-        let raw = number(&self.bsd).map(pnp::disk_path);
-        let head = match (&self.head, &raw) {
-            (Some(h), _) => Some(h.clone()),
-            (None, Ok(raw)) => open_raw(raw, true, false).ok().and_then(|f| disk::read_head(&f).ok()),
-            (None, Err(_)) => None,
+    /// for a disk it already knows has an Apple partition map: from the start of the disk `open_firmware` read, or,
+    /// for an update that leaves the firmware alone, from the handle the watcher's read kept, or from a read-only
+    /// open, which succeeds only when the installer runs as administrator. It writes through the handle
+    /// `open_firmware` opened, or opens one, which asks the person for permission once. Any other disk is the
+    /// folder `volume` gives, waited for as before, so a Windows-formatted player is opened as it always was.
+    fn open_volume(&mut self) -> Result<Box<dyn Volume + Send>, String> {
+        let head = self.head.clone().or_else(|| {
+            let opened = || number(&self.bsd).ok().and_then(|n| open_raw(&pnp::disk_path(n), true, false).ok());
+            reader(&self.bsd).or_else(opened).and_then(|f| disk::read_head(&f).ok())
+        });
+        let Some(head) = head.filter(|h| player_volume::hfs::partition(h).is_some()) else {
+            return self.volume().map(|p| Box::new(p) as Box<dyn Volume + Send>);
         };
-        let Some(Ok(p)) = head.as_deref().and_then(player_volume::hfs::partition) else {
-            return self.volume().map(|p| Box::new(p) as Box<dyn player_volume::Volume + Send>);
+        let whole = match self.whole.take() {
+            Some(whole) => whole,
+            None => {
+                self.still_the_player()?;
+                open_all(&[pnp::disk_path(number(&self.bsd)?)], true)?.remove(0)
+            }
         };
-        let raw = raw?;
-        let whole = open_all(std::slice::from_ref(&raw), true)?.remove(0);
-        let redo = crate::intent::state_dir();
-        std::fs::create_dir_all(&redo).map_err(|e| format!("{}: {e}", redo.display()))?;
-        let (v, _) = player_volume::hfs::Hfs::open(Box::new(disk::partition_device(whole, &p)), &self.bsd, &redo)?;
+        let v = open_hfs(&self.bsd, whole, &head).expect("the head holds an Apple partition map")?;
         Ok(Box::new(v))
     }
 

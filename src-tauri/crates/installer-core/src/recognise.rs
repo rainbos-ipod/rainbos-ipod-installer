@@ -103,7 +103,8 @@ pub struct DiskLayout {
 const FAT32: [u8; 2] = [0x0b, 0x0c];
 
 /// A system the installer runs on, as far as Mac-formatted players go: macOS writes their HFS+ music volume, Linux
-/// writes it when it can mount it read-write (see `volume_on`), and Windows can't.
+/// writes it when it can mount it read-write (see `volume_on`), and Windows writes it through the installer's own
+/// HFS+ writer, `player_volume::hfs::Hfs`, on a disk of 512-byte sectors (see `writes_hfs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum System {
     MacOs,
@@ -151,7 +152,8 @@ pub fn is_apple(head: &[u8]) -> bool {
 /// A refusal of a Mac-formatted player, given the advice `mac_formatted` gives if it lacks it, on a system that
 /// can't install on one, so that every refusal says what stands in the way. On macOS and Linux, which can, a refusal
 /// is left as it is: the format isn't the problem there. A read that failed is left as it is everywhere, since its
-/// remedy is to read again.
+/// remedy is to read again. On Windows the caller asks this only when `writes_hfs` refuses every model the player
+/// could be; where Windows installs on a Mac-formatted player, its refusals say only what is wrong.
 pub fn on_a_mac(r: Refusal) -> Refusal {
     on_a_mac_on(r, HOST)
 }
@@ -278,18 +280,29 @@ pub fn music_volume(header: &[u8]) -> Result<(), Refusal> {
     }
 }
 
-/// Whether the installer writes to a player with this layout on this system. See `installable_on`.
-pub fn installable(l: &DiskLayout) -> Result<(), Refusal> {
-    installable_on(l, HOST)
+/// Whether the installer writes a Mac-formatted `model`'s HFS+ music volume on `system`. macOS and Linux mount it.
+/// Windows has no HFS+ driver, so the installer opens the volume itself through `player_volume::hfs::Hfs`, which
+/// reads and writes the raw disk in whole 512-byte sectors, and so only on a model whose disk has sectors of that
+/// size.
+pub fn writes_hfs(model: &Model, system: System) -> bool {
+    system != System::Windows || model.sector_size == 512
 }
 
-/// Whether the installer writes to a player with this layout on `system`. A Mac-formatted player is installed on
-/// on macOS and on Linux, as far as its layout goes; on Linux its music volume must also pass `volume_on`. Windows
-/// refuses it with the reason and what to do.
-pub fn installable_on(l: &DiskLayout, system: System) -> Result<(), Refusal> {
-    match (l.scheme, system) {
-        (Scheme::Apple, System::Windows) => Err(layout(format!(
-            "it is formatted for a Mac, and Windows can't write its HFS+ music volume; install from a Mac, or {}",
+/// Whether the installer writes to a player with this layout on this system. See `installable_on`.
+pub fn installable(l: &DiskLayout, model: &Model) -> Result<(), Refusal> {
+    installable_on(l, model, HOST)
+}
+
+/// Whether the installer writes to `model` with this layout on `system`. A Mac-formatted player is installed on on
+/// macOS and on Linux, as far as its layout goes, and on Linux its music volume must also pass `volume_on`. Windows
+/// installs on one through the installer's own HFS+ writer where `writes_hfs` says it can, and otherwise refuses it
+/// with the reason and what to do.
+pub fn installable_on(l: &DiskLayout, model: &Model, system: System) -> Result<(), Refusal> {
+    match l.scheme {
+        Scheme::Apple if !writes_hfs(model, system) => Err(layout(format!(
+            "it is formatted for a Mac, and the installer writes an HFS+ music volume on Windows only on a disk of \
+             512-byte sectors, where this iPod's has {}-byte sectors; install from a Mac, or {}",
+            model.sector_size,
             mac_advice(system)
         ))),
         _ => Ok(()),
@@ -318,7 +331,7 @@ pub fn volume_on(
 
 /// The firmware area's partition in `head`, the start of the disk, which each system opens through this. Under an
 /// MBR it is the model's entry, whatever else the table holds; under an Apple partition map the whole map must be
-/// as `disk_layout` expects, and `write` is refused where `installable` refuses it, on Windows.
+/// as `disk_layout` expects, and `write` is refused where `installable` refuses it.
 pub fn firmware_partition(head: &[u8], model: &Model, write: bool) -> Result<Partition, String> {
     if !head.starts_with(b"ER") || mbr_partitions(head).is_some() {
         let parts = mbr_partitions(head).ok_or("it has no master boot record")?;
@@ -333,7 +346,7 @@ pub fn firmware_partition(head: &[u8], model: &Model, write: bool) -> Result<Par
     }
     let l = apple_layout(head, model)?;
     if write {
-        installable(&l).map_err(|r| match r {
+        installable(&l, model).map_err(|r| match r {
             Refusal::UnexpectedLayout { detail } => detail,
             other => format!("{other:?}"),
         })?;
@@ -644,23 +657,30 @@ mod tests {
     }
 
     #[test]
-    fn installs_on_a_mac_formatted_player_on_a_mac_and_on_linux() {
+    fn installs_on_a_mac_formatted_player_everywhere_and_on_windows_only_on_512_byte_sectors() {
+        let m = mac_model();
         let mbr = disk_layout(&mbr(&[(0, 63, 80_262), (0x0b, 80_325, 9)]), &model()).unwrap();
-        let apple = disk_layout(&apm(512, &[("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)]), &mac_model()).unwrap();
+        let apple = disk_layout(&apm(512, &[("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)]), &m).unwrap();
         for system in [System::MacOs, System::Linux, System::Windows] {
-            assert_eq!(installable_on(&mbr, system), Ok(()));
+            assert_eq!(installable_on(&mbr, &m, system), Ok(()));
+            assert_eq!(installable_on(&apple, &m, system), Ok(()), "{system:?}");
+            assert!(writes_hfs(&m, system));
         }
-        assert_eq!(installable_on(&apple, System::MacOs), Ok(()));
-        assert_eq!(installable_on(&apple, System::Linux), Ok(()));
-        match installable_on(&apple, System::Windows) {
+        assert_eq!(installable(&apple, &m), Ok(()));
+
+        // Windows' HFS+ writer reads and writes whole 512-byte sectors, so a disk of 2048-byte ones is refused there.
+        let wide = Model { sector_size: 2048, ..mac_model() };
+        assert!(writes_hfs(&wide, System::MacOs) && writes_hfs(&wide, System::Linux) && !writes_hfs(&wide, System::Windows));
+        assert_eq!(installable_on(&apple, &wide, System::MacOs), Ok(()));
+        assert_eq!(installable_on(&mbr, &wide, System::Windows), Ok(()));
+        match installable_on(&apple, &wide, System::Windows) {
             Err(Refusal::UnexpectedLayout { detail }) => {
-                assert!(detail.starts_with("it is formatted for a Mac, and Windows can't write"), "{detail}");
-                assert!(detail.contains("install from a Mac"), "{detail}");
+                assert!(detail.starts_with("it is formatted for a Mac, and the installer writes"), "{detail}");
+                assert!(detail.contains("2048-byte sectors") && detail.contains("install from a Mac"), "{detail}");
                 assert!(detail.ends_with(mac_advice(System::Windows)), "{detail}");
             }
             other => panic!("{other:?}"),
         }
-        assert_eq!(installable(&apple).is_ok(), HOST != System::Windows);
     }
 
     #[test]
@@ -713,7 +733,8 @@ mod tests {
             assert!(advised(layout("its firmware area runs past the end of the disk")).contains("past the end"));
             assert!(advised(layout(mac_formatted_on(Some("x"), system))).contains("(x)"));
             let apple = disk_layout(&apm(512, &[("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)]), &mac_model()).unwrap();
-            assert!(advised(installable_on(&apple, system).unwrap_err()).contains("install from a Mac"));
+            let wide = Model { sector_size: 2048, ..mac_model() };
+            assert!(advised(installable_on(&apple, &wide, system).unwrap_err()).contains("install from a Mac"));
             let unread = Refusal::Unreadable { detail: "declined".into() };
             assert_eq!(on_a_mac_on(unread.clone(), system), unread);
         }
@@ -728,15 +749,17 @@ mod tests {
     }
 
     #[test]
-    fn opens_the_firmware_partition_from_either_table_and_writes_through_a_map_but_on_windows() {
+    fn opens_the_firmware_partition_from_either_table_and_writes_through_a_map_where_it_is_installable() {
         let m = mac_model();
         let mbr_disk = mbr(&[(0, 63, 80_262), (0x0b, 80_325, 9)]);
         assert_eq!(firmware_partition(&mbr_disk, &m, true).map(|p| p.start_lba), Ok(63));
         let apple = apm(512, &[("Apple_MDFW", 64, 80_262), ("Apple_HFS", 80_326, 9)]);
         assert_eq!(firmware_partition(&apple, &m, false).map(|p| (p.start_lba, p.sectors)), Ok((64, 80_262)));
-        let written = firmware_partition(&apple, &m, true);
+        assert_eq!(firmware_partition(&apple, &m, true).map(|p| p.start_lba), Ok(64));
+        let wide = Model { sector_size: 2048, map_block_sizes: vec![512], ..model() };
+        let written = firmware_partition(&apple, &wide, true);
         if HOST != System::Windows {
-            assert_eq!(written.map(|p| p.start_lba), Ok(64));
+            assert!(written.is_ok(), "{written:?}");
         } else {
             let e = written.unwrap_err();
             assert!(e.contains("formatted for a Mac") && e.contains("install from a Mac"), "{e}");

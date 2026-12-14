@@ -202,6 +202,17 @@ with another account's password, the copy runs as that account and can't reach t
 says to run the installer as administrator, which opens the disk directly. Before a write the music volume is opened the same way, locked with `FSCTL_LOCK_VOLUME` and
 dismounted with `FSCTL_DISMOUNT_VOLUME`, and unlocked afterwards, so Windows mounts it again.
 
+A Mac-formatted player has no volume Windows mounts (ticket 0263), so the installer reaches its HFS+ music volume
+through the whole disk, and keeps the prompts to the ones a Windows-formatted player gets. The watcher's read of
+the disk, one prompt as on any player, keeps its read-only handle when the disk starts with an Apple partition
+map; the player's name, software and RainbOS version, the features on it and the music check read the volume
+through that handle, with no prompt. The handle is let go when the disk is gone from Windows' list of disks, and
+a Windows-formatted player's is never kept. An install opens the whole disk for writing once, writes the firmware
+area, then writes the volume through a second handle to the same open (`WinDisk::open_volume`), so the person
+sees one prompt. An update that leaves the firmware alone, a music repair, and a restore's tidying of the volume
+each open the whole disk for writing once too. While the installer holds a handle to the disk, Windows may refuse
+to eject the player; closing the installer lets it go.
+
 ## Inputs
 
 The person running the installer supplies the firmware for the supported build, and the installer checks its
@@ -316,15 +327,19 @@ the volume keeps its reason and says it is formatted for a Mac, with what to do 
 Finder or iTunes on a Mac, restore it formatted for Windows on Linux, and restore it in iTunes or Apple Devices on
 Windows.
 
-**macOS and Linux install on a Mac-formatted player; Windows doesn't** (tickets 0197 and 0198). macOS mounts its
-HFS+ music volume read-write, and every file the installer writes there goes through the same code as on FAT.
-Windows refuses it in `recognise::installable`, with the reason and what to do: "it is formatted for a Mac, and
-Windows can't write its HFS+ music volume; install from a Mac, or" the Windows advice. Its `open_firmware` refuses
-to open one for writing, so no install, restore or recovery reaches it there. On Windows every other refusal of a
-disk whose sector 0 starts `ER`, firmware that isn't the supported build or an area past the end of the disk, keeps
-its reason and gives the same advice (`recognise::on_a_mac`), since the format would stop an install anyway. On
-macOS and Linux such a refusal says only what is wrong, as for any player. Windows waits for a userspace HFS+
-writer (ticket 0199). The research is `rainbos-4g`'s `docs/research/hfs-formatted-players.md`.
+**Every system installs on a Mac-formatted player** (tickets 0197, 0198 and 0263). macOS mounts its HFS+ music
+volume read-write, and every file the installer writes there goes through the same code as on FAT. Linux mounts it
+as below. Windows has no HFS+ driver, so the installer writes the volume itself through the userspace HFS+ writer
+below, which reads and writes the raw disk in whole 512-byte sectors. `recognise::writes_hfs` says whether the
+installer can write a model's HFS+ volume on a system: always on macOS and Linux, and on Windows only when the
+model's disk has 512-byte sectors. `recognise::installable` refuses any other on Windows, with the reason and what
+to do: "it is formatted for a Mac, and the installer writes an HFS+ music volume on Windows only on a disk of
+512-byte sectors, where this iPod's has N-byte sectors; install from a Mac, or" the Windows advice; its
+`open_firmware` refuses to open one for writing. Where no model the player could be is writable, every other
+refusal of a disk whose sector 0 starts `ER`, firmware that isn't the supported build or an area past the end of
+the disk, keeps its reason and gives the same advice (`recognise::on_a_mac`), since the format would stop an
+install anyway. Elsewhere such a refusal says only what is wrong, as for any player. The research is
+`rainbos-4g`'s `docs/research/hfs-formatted-players.md`.
 
 None of this names a model: an entry that lists a block size in `map_block_sizes` gets it.
 
@@ -369,8 +384,10 @@ folder instead, named for the volume's creation date and size, synced before any
 marked not cleanly unmounted first and written last. Opening the volume again replays the journal, or the redo file,
 before anything else, and refuses a dirty journal another system has mounted the volume over. A step never both
 frees blocks and takes new ones, so a file's new data never lands on blocks the volume on the disk still gives
-another file, and a write that replaces a file is a delete and a create, two commits, under the `.tmp` name. Windows
-still refuses a Mac-formatted player until the remaining Windows steps in ticket 0199's resolution are done.
+another file, and a write that replaces a file is a delete and a create, two commits, under the `.tmp` name. The
+app's player and music screens open the volume through `platform::music_volume`: the mounted folder, or on Windows
+a Mac-formatted player's `Hfs`. The installer never turns a volume's journal on or off or changes its format; a
+volume with no journal stays one, protected by the redo file on the computer that wrote it.
 
 Whatever the table, the firmware area is then judged against two hashes in the model entry, `stock_osos_sha256` and `stock_aupd_sha256`, so recognising a player needs
 no stock binary: the directory version and `aupd` decide the build, as above; an `osos` that is Apple's means no
@@ -656,7 +673,8 @@ Decided in ticket 0181, and built in 0225, 0227 and 0183:
 - The supplied binary's hash is not the supported build.
 - The selected features write overlapping bytes, or do not fit.
 - The firmware area cannot be read cleanly, or the device cannot be opened for writing.
-- The player is formatted for a Mac, and the installer runs on Windows.
+- The player is formatted for a Mac, the installer runs on Windows, and the player's disk has sectors of other than
+  512 bytes.
 - On Linux, the player's HFS+ music volume would mount read-only: it wasn't ejected cleanly, it is marked locked, or
   it is journaled and its journal isn't empty, isn't on the volume or can't be read.
 - On a Mac, a program such as Spotlight still holds the music volume after unmounting has been tried for 18 seconds.
@@ -747,10 +765,11 @@ sudo dd if=table.bin of=/dev/rdiskN bs=512
 For a Mac-formatted player this writes the driver descriptor and the map's entries; blocks after the last entry
 are not part of the map, since each entry gives the count. `Record::partition_table` gives the same bytes.
 
-A backup of a Mac-formatted player goes back on a Mac or on Linux (tickets 0197 and 0198): the command line's
+A backup of a Mac-formatted player goes back on every system (tickets 0197, 0198 and 0263): the command line's
 `restore --disk`, the app's recovery of an unfinished write and its Put back a saved copy open the firmware area
-through the map's `Apple_MDFW` partition, as an install does. On Windows `open_firmware` refuses to open a
-Mac-formatted disk for writing, so it says to put it back from a Mac.
+through the map's `Apple_MDFW` partition, as an install does, and on Windows tidy or remove RainbOS's folder through
+the HFS+ writer. Where `recognise::installable` refuses the player on Windows, `open_firmware` refuses to open its
+disk for writing, so it says to put it back from a Mac.
 
 Apple's restore through iTunes or Finder is the last resort. It wipes the disk and the music with it, and
 [write and recovery](https://github.com/rainbos-ipod/rainbos-4g/blob/main/docs/research/write-and-recovery-path.md) records that it may need a period Mac or legacy iTunes.

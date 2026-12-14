@@ -21,13 +21,24 @@ pub use linux::{identity, mount_disk, mount_point, open_firmware, Linux as Host,
 mod windows;
 #[cfg(windows)]
 pub use windows::{
-    identity, mount_disk, mount_point, open_firmware, open_with_helper, serve_elevated, WinDisk as HostDisk, Windows as Host,
+    identity, mount_disk, mount_point, music_volume, open_firmware, open_with_helper, serve_elevated, WinDisk as HostDisk,
+    Windows as Host,
 };
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod unsupported;
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub use unsupported::{identity, mount_disk, mount_point, open_firmware, Unsupported as Host, UnsupportedDisk as HostDisk};
+
+/// The player's music volume, as the player and music screens open it.
+pub type MusicVolume = Box<dyn player_volume::Volume + Send>;
+
+/// The music volume of the disk `bsd` for the player and music screens: the folder the system mounted it at, or
+/// `None` when it isn't mounted. Windows also opens a Mac-formatted player's HFS+ volume itself.
+#[cfg(not(windows))]
+pub fn music_volume(bsd: &str, _write: bool) -> Option<Result<MusicVolume, String>> {
+    mount_point(bsd).map(|p| Ok(Box::new(p) as MusicVolume))
+}
 
 /// Only Windows starts a copy of the installer to open disks, so elsewhere there is nothing to serve.
 #[cfg(not(windows))]

@@ -184,7 +184,7 @@ impl<C: Computer> Watcher<C> {
 
     /// Opens the disk once and picks among `candidates` the entry whose build its firmware area holds. The
     /// partition table, an MBR or an Apple partition map, places the area; a Mac-formatted player is read and then,
-    /// on a system that can't install on one, refused as `recognise::installable` refuses it. On Linux its music
+    /// where the installer can't write its music volume, refused as `recognise::installable` refuses it. On Linux its music
     /// volume's header, and a journaled volume's journal, must show that Linux can write it (`recognise::volume_on`),
     /// unless Linux has it mounted read-write already. That is asked after the header is read: a header read before a
     /// read-write mount is the volume's true state, and one read after it is judged by the mount.
@@ -221,8 +221,13 @@ impl<C: Computer> Watcher<C> {
             injector::read_area(&mut Window { dev: disk.as_mut(), base, len }).map_err(|e| unreadable(e.to_string()))
         });
         // Where a Mac-formatted player can't be installed on, every refusal of one says so, whatever else was wrong.
-        let picked = if recognise::is_apple(&head) { picked.map_err(|r| recognise::on_a_mac_on(r, system))? } else { picked? };
-        recognise::installable_on(&disk_layout(&head, picked.0)?, system)?;
+        let format_stops_it = !candidates.iter().any(|m| recognise::writes_hfs(m, system));
+        let picked = if recognise::is_apple(&head) && format_stops_it {
+            picked.map_err(|r| recognise::on_a_mac_on(r, system))?
+        } else {
+            picked?
+        };
+        recognise::installable_on(&disk_layout(&head, picked.0)?, picked.0, system)?;
         Ok(picked)
     }
 }
@@ -582,7 +587,7 @@ mod tests {
     const JOURNALED: u32 = CLEAN | 1 << 13;
 
     #[test]
-    fn reads_a_mac_formatted_player_and_accepts_it_on_a_mac_and_on_linux() {
+    fn reads_a_mac_formatted_player_and_accepts_it_on_every_system() {
         use recognise::System;
         for system in [System::MacOs, System::Linux, System::Windows] {
             let (mac, mut w) = setup(&format!("mac-formatted-{system:?}"), synthetic::stock());
@@ -591,19 +596,12 @@ mod tests {
             mac.attached.borrow_mut().push(ipod(0x1203));
             let r = last(&poll(&mut w));
             assert_eq!(r.player.model, "iPod 4th generation (mono)");
-            if system == System::Windows {
-                assert!(matches!(&r.refusal, Some(Refusal::UnexpectedLayout { detail })
-                    if detail.contains("formatted for a Mac") && detail.contains("install from a Mac")), "{r:?}");
-            } else {
-                assert_eq!(r.refusal, None, "{system:?}");
-                assert_eq!(r.player.osos_sha256.as_deref(), Some(model().stock_osos_sha256.as_str()));
-            }
+            assert_eq!(r.refusal, None, "{system:?}");
+            assert_eq!(r.player.osos_sha256.as_deref(), Some(model().stock_osos_sha256.as_str()));
             assert!(mac.log.borrow().iter().all(|op| matches!(op, Op::Read(..))));
             // The firmware area was read from the Apple_MDFW partition.
             assert!(mac.log.borrow().contains(&Op::Read(64 * SECTOR as u64, synthetic::stock().len())));
         }
-        let installs_on_one = recognise::HOST != System::Windows;
-
         let (mac, mut w) = setup("hfsx", synthetic::stock());
         *mac.bytes.borrow_mut() = mac_disk(&synthetic::stock(), b"HX");
         mac.attached.borrow_mut().push(ipod(0x1203));
@@ -615,16 +613,14 @@ mod tests {
         };
         assert!(mac_says(&r, "HFSX"), "{r:?}");
 
-        // Firmware that isn't the supported build is refused as on any player on a Mac and on Linux, and on Windows
-        // says what to do about the format too.
-        let (mac, mut w) = setup("mac-earlier", synthetic::stock());
-        *mac.bytes.borrow_mut() = mac_disk(&stock_at(0x500a), b"H+");
-        mac.attached.borrow_mut().push(ipod(0x1203));
-        let r = last(&poll(&mut w));
-        if installs_on_one {
-            assert_eq!(r.refusal, Some(Refusal::EarlierBuild));
-        } else {
-            assert!(mac_says(&r, "not the supported build"), "{r:?}");
+        // Firmware that isn't the supported build is refused as on any player, on every system, since the format
+        // stands in nobody's way.
+        for system in [System::MacOs, System::Linux, System::Windows] {
+            let (mac, mut w) = setup(&format!("mac-earlier-{system:?}"), synthetic::stock());
+            w.system = system;
+            *mac.bytes.borrow_mut() = mac_disk(&stock_at(0x500a), b"H+");
+            mac.attached.borrow_mut().push(ipod(0x1203));
+            assert_eq!(last(&poll(&mut w)).refusal, Some(Refusal::EarlierBuild), "{system:?}");
         }
 
         // A map the 4G mono can't read is refused everywhere.
@@ -655,15 +651,9 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_mac_formatted_video_on_a_raw_disk_of_its_blocks_and_refuses_it_on_windows_as_the_4g_mono() {
+    fn reads_a_mac_formatted_video_on_a_raw_disk_of_its_blocks_and_on_windows_only_on_512_byte_sectors() {
         use crate::hfs_volume::tests::volume;
         use recognise::System;
-        let (mac, mut w) = setup("mac-mono-windows", synthetic::stock());
-        w.system = System::Windows;
-        *mac.bytes.borrow_mut() = mac_disk(&synthetic::stock(), b"H+");
-        mac.attached.borrow_mut().push(ipod(0x1203));
-        let mono = last(&poll(&mut w)).refusal;
-        assert!(matches!(&mono, Some(Refusal::UnexpectedLayout { detail }) if detail.contains("formatted for a Mac")), "{mono:?}");
 
         for (id, block) in [("ipod-video-5g", 512), ("ipod-video-5-5g", 2048)] {
             let area = synthetic::video(block, true);
@@ -690,8 +680,12 @@ mod tests {
                 *mac.bytes.borrow_mut() = mac_video_disk(block, &area, &volume(JOURNALED, 1, 4096, 4096, false));
                 mac.attached.borrow_mut().push(ipod(0x1209));
                 let r = last(&poll(&mut w));
-                if system == System::Windows {
-                    assert_eq!(r.refusal, mono, "{id}");
+                if system == System::Windows && block == 2048 {
+                    // Windows' HFS+ writer works in 512-byte sectors, and the other Video entry, which it could
+                    // write, doesn't hold this firmware, so the refusal says what to do about the format.
+                    assert!(matches!(&r.refusal, Some(Refusal::UnexpectedLayout { detail })
+                        if detail.contains("formatted for a Mac") && detail.contains("2048-byte sectors")
+                            && detail.contains(recognise::mac_advice(System::Windows))), "{id}: {:?}", r.refusal);
                 } else {
                     assert_eq!((r.refusal, r.player.model.as_str()), (None, name.as_str()), "{id} on {system:?}");
                 }

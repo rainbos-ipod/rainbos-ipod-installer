@@ -381,7 +381,7 @@ fn linux_writes(volume: &[u8]) -> Result<(), Refusal> {
 
 #[test]
 #[ignore = "needs Apple's mini 2G restore image; see the module's comment"]
-fn recognises_a_mac_formatted_mini_where_a_mac_formatted_4g_mono_is_and_refuses_it_with_the_same_words_elsewhere() {
+fn recognises_a_mac_formatted_mini_where_a_mac_formatted_4g_mono_is_and_accepts_it_on_every_system() {
     use recognise::{System, HOST};
     let (_, binary) = apple_stock();
     let (m, mono) = (mini(), Model::ipod_4g_mono());
@@ -400,29 +400,20 @@ fn recognises_a_mac_formatted_mini_where_a_mac_formatted_4g_mono_is_and_refuses_
     assert!(recognise::firmware(mac_area_of(&disk), &m).is_ok_and(|f| f.stock_osos));
     assert_eq!(linux_writes(mac_volume_of(&disk)), Ok(()));
 
-    // Each system answers for the mini as it answers for a 4G mono with the same map: macOS and Linux install on
-    // it, and Windows refuses it in the same words.
+    // Each system answers for the mini as it answers for a 4G mono with the same map: every one installs on it, Windows
+    // through its own HFS+ writer.
     let mono_layout = recognise::disk_layout(&disk[..injector::disk::HEAD], &mono).unwrap();
     for system in [System::MacOs, System::Linux, System::Windows] {
-        let (mini_says, mono_says) = (recognise::installable_on(&layout, system), recognise::installable_on(&mono_layout, system));
+        let (mini_says, mono_says) = (recognise::installable_on(&layout, &m, system), recognise::installable_on(&mono_layout, &mono, system));
         assert_eq!(mini_says, mono_says, "{system:?}");
-        assert_eq!(mini_says.is_ok(), system != System::Windows, "{system:?}");
+        assert_eq!(mini_says, Ok(()), "{system:?}");
     }
-    let windows = recognise::installable_on(&layout, System::Windows).unwrap_err();
-    assert!(
-        matches!(&windows, Refusal::UnexpectedLayout { detail } if detail.contains("Windows can't write its HFS+ music volume")),
-        "{windows:?}"
-    );
 
     // The watcher on this system says the same.
     let r = watch(&path, MINI_USB, model::all(), &state, None);
-    if HOST == System::Windows {
-        assert_eq!(r.refusal, Some(windows));
-    } else {
-        assert_eq!(r.refusal, None);
-        assert_eq!((r.player.model.as_str(), r.player.software.as_str()), ("iPod mini 2nd generation", "1.4.1"));
-        assert_eq!(r.player.rainbos, None);
-    }
+    assert_eq!(r.refusal, None);
+    assert_eq!((r.player.model.as_str(), r.player.software.as_str()), ("iPod mini 2nd generation", "1.4.1"));
+    assert_eq!(r.player.rainbos, None);
 
     // 1.4.1 shows no library from a map of 2048-byte blocks in rainbow-emu, so that map is refused, naming the mini.
     fs::write(&path, mac_disk_image(&binary, mac_volume_of(&disk), 2048)).unwrap();
@@ -521,11 +512,9 @@ fn installs_updates_and_restores_on_a_mac_formatted_disk_built_from_apples_resto
     assert_eq!(v.check().unwrap(), Vec::<String>::new());
     drop(v);
 
-    // The watcher on a Mac or Linux sees RainbOS on it.
-    if recognise::HOST != recognise::System::Windows {
-        let r = watch(&path, MINI_USB, model::all(), &state, Some("0.1.0"));
-        assert_eq!((r.refusal, r.player.rainbos.as_deref()), (None, Some("0.1.0")));
-    }
+    // The watcher sees RainbOS on it.
+    let r = watch(&path, MINI_USB, model::all(), &state, Some("0.1.0"));
+    assert_eq!((r.refusal, r.player.rainbos.as_deref()), (None, Some("0.1.0")));
 
     // Update to a release with a larger core.
     let second = release::read_for(&mini_release(&dir, &binary, "0.2.0", 0x1000, 0x5a), &m).unwrap();
@@ -616,7 +605,7 @@ fn installs_updates_and_restores_on_a_mac_formatted_mini_attached_on_a_mac() {
     drop(dev);
     let layout = recognise::disk_layout(&head, &m).unwrap();
     assert_eq!((layout.scheme, layout.firmware.start_lba, layout.data_index), (Scheme::Apple, MAC_FIRMWARE_LBA, 2));
-    assert_eq!(recognise::installable(&layout), Ok(()));
+    assert_eq!(recognise::installable(&layout, &m), Ok(()));
     assert_eq!(area_now(), mac_area_of(&original));
     assert!(platform::mount_point(bsd).is_some(), "the scratch volume is mounted");
 
