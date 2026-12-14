@@ -22,8 +22,20 @@ export const FOURTH_GEN_MONO: IpodLook = {
   wheel: { size: 132, centre: 46, bottom: 30, face: "#d6d7da", edge: "#c4c5c9", labels: "#ffffff", button: "#ffffff" },
 };
 
+/**
+ * The iPod mini 2nd generation: an anodised aluminium body, drawn in its blue, a 1.67-inch 138 by 110 display in
+ * four shades of grey, and a grey click wheel whose labels and centre button take the body's colour. Its screen
+ * holds fewer pixels than the 4G's in nearly the same width, so the type is larger.
+ */
+export const MINI_2G: IpodLook = {
+  body: { from: "#8fb8e0", to: "#6f9fcf", edge: "#5a87b5" },
+  screen: { top: 30, width: 128, height: 102, frame: 4, lcd: "#c4cbcc", ink: "#2b2f33", fontSize: 10 },
+  wheel: { size: 124, centre: 44, bottom: 32, face: "#e2e4e7", edge: "#c9ccd1", labels: "#6f9fcf", button: "#d6d9dd" },
+};
+
 const LOOKS: Record<string, IpodLook> = {
   "iPod 4th generation (mono)": FOURTH_GEN_MONO,
+  "iPod mini 2nd generation": MINI_2G,
 };
 
 /** The look for a model, by the model entry's name, or the 4G mono's. */

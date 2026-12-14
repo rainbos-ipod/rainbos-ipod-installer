@@ -1,0 +1,47 @@
+# The iPod mini 2nd generation on Apple's 1.4.1. Facts measured from Apple's iPod_7.1.4.1.ipsw; see rainbos-4g's
+# docs/research/mini-2g-firmware-layout.md. No player has been read yet.
+
+id = "ipod-mini-2g"
+name = "iPod mini 2nd generation"
+# VisibleBuildID 0x01418000 in the restore image's manifest.
+build = "RetailOS 1.4.1"
+
+firmware_repository = "rainbos-mini"
+format = "portalplayer-ata"
+
+# Left out of what the app and the command line offer until rainbos-mini publishes a release; see model::offered.
+unreleased = true
+
+# The directory version of both images on 1.4.1. Rockbox reads its high byte, 0x70, as the mini 2G.
+directory_version = 0x700b
+
+# SHA-256 of Apple's Firmware-7.2.6.1, the stock binary inside iPod_7.1.4.1.ipsw.
+stock_sha256 = "752118f56366d8993cf5920629763f07b82564456cb91881f0b7ae9a219babcd"
+
+# osos's data and aupd's extent, leading block included, measured from that binary.
+stock_osos_sha256 = "346504450c5201a632cafa38312093fc04b402b4ca37c79d7ca4a4167bb8f34d"
+stock_aupd_sha256 = "2d1428b7b0d887263a42d5bb731ce4752272219cd1d005458a9188350a114631"
+
+# MBR entry 0, per Rockbox's mini 2G rescue tables for 4 GB and 6 GB. Needs a player to confirm.
+firmware_partition = 0
+
+# A Mac-formatted mini is 0189's work, so no Apple partition map is read yet.
+
+# Where Rockbox's ipodpatcher puts aupd with the current mini 2G loader, 0x343400 + 0xC200. Whether a factory mini
+# keeps anything there, and whether 1.4.1 boots aupd from there, needs a player.
+moved_aupd_offset = 0x34f600
+
+# osos runs at image offsets, and Apple's statically addressed data begins at 0x390000, as on the 4G mono.
+max_osos_len = 0x390000
+
+# The USB identity in disk mode, per Rockbox, Linux and usb.ids. The mini 1G shares it, and the firmware directory
+# tells them apart. Needs a player to confirm.
+[usb]
+vendor = 0x05ac
+product = 0x1205
+
+# Apple still serves it. URL and SHA-256 checked by download on 2026-12-13.
+[[stock_downloads]]
+label = "iPod mini 2nd generation"
+url = "https://secure-appldnld.apple.com/iPod/SBML/osx/bundles/061-2690.20060912.PdMin/iPod_7.1.4.1.ipsw"
+sha256 = "8811a6c77cd478c1051c1a3de0aef26b2f341abdd76ae040a046c49d6a949ae9"

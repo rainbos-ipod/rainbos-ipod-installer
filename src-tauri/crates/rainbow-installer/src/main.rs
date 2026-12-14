@@ -321,7 +321,7 @@ fn run_covers(a: &Args) -> Result<(), String> {
 
 fn main() -> ExitCode {
     platform::serve_elevated();
-    let models = model::all();
+    let models = model::offered();
     let result = parse_args().and_then(|a| match a.command.as_str() {
         "identify" => identify(&a, &models),
         "backup" => run_backup(&a, &models),

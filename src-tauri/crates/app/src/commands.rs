@@ -45,10 +45,10 @@ impl From<&Model> for SupportedModel {
     }
 }
 
-/// Every model the app has an entry for: its name, build and Apple's links to the stock firmware.
+/// Every model the app offers (`model::offered`): its name, build and Apple's links to the stock firmware.
 #[tauri::command]
 pub fn supported_models() -> Vec<SupportedModel> {
-    model::all().iter().map(SupportedModel::from).collect()
+    model::offered().iter().map(SupportedModel::from).collect()
 }
 
 /// The players' watch: one thread looks at the computer every second and sends each change to every window that
@@ -89,7 +89,7 @@ pub fn watch_player(on_change: Channel<Option<Report>>, watchers: State<Watchers
         s.started = true;
         let shared = Arc::clone(&watchers.0);
         std::thread::spawn(move || {
-            let mut watcher = Watcher::new(Host, model::all(), intent::state_dir());
+            let mut watcher = Watcher::new(Host, model::offered(), intent::state_dir());
             loop {
                 watcher.poll(&mut |report| shared.lock().expect("the watchers' lock").publish(report));
                 shared.lock().expect("the watchers' lock").disk = watcher.disk().cloned();
@@ -113,13 +113,13 @@ fn memory_dir(app: &AppHandle) -> Result<PathBuf, String> {
 /// report is published before the watcher hands over the disk, so this needs no disk.
 fn attached_model(shared: &Mutex<Subscribers>, id: Option<&str>) -> Option<Model> {
     let s = shared.lock().expect("the watchers' lock");
-    s.current.as_ref().filter(|r| id.is_none_or(|id| r.player.id == id)).and_then(|r| r.entry(&model::all()).cloned())
+    s.current.as_ref().filter(|r| id.is_none_or(|id| r.player.id == id)).and_then(|r| r.entry(&model::offered()).cloned())
 }
 
 /// The entry of the player `report` describes.
 fn entry_of(report: &Report) -> Result<Model, String> {
     let unsupported = || "RainbOS doesn't support this iPod. Nothing was written to it.".to_string();
-    report.entry(&model::all()).cloned().ok_or_else(unsupported)
+    report.entry(&model::offered()).cloned().ok_or_else(unsupported)
 }
 
 const NOT_CONNECTED: &str = "Your iPod isn't connected any more. Nothing was written to it.";
@@ -155,7 +155,7 @@ pub async fn check_stock(app: AppHandle, path: String, watchers: State<'_, Watch
 /// browser, and nothing else.
 #[tauri::command]
 pub fn open_link(app: AppHandle, url: String) -> Result<(), String> {
-    if !model::all().iter().any(|m| stock::is_apple_link(&url, m)) && !is_release_page(&url) {
+    if !model::offered().iter().any(|m| stock::is_apple_link(&url, m)) && !is_release_page(&url) {
         return Err(format!("{url} is not one of Apple's links for this iPod or a release of this app"));
     }
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
