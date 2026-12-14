@@ -6,6 +6,7 @@
 //! left out. Two extensions conflict when either names the other in `conflicts` or when both hook one site, which
 //! the core's loader would refuse for the second to load.
 
+use crate::model::{self, Model};
 use crate::patch::Patch;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -174,6 +175,36 @@ pub(crate) fn parse_container(b: &[u8]) -> Option<(String, Vec<Site>, Option<Ver
         })
         .collect();
     Some((text(&b[0x1c..0x30]), sites, container_version(b)))
+}
+
+/// Reads the release in `dir` for `model`, refusing one whose manifest, `<firmware repository>-manifest.json` as
+/// `release.py` writes it beside `release.json`, names another model. A folder without a manifest, as `release.py`
+/// wrote before manifests, is taken as it is.
+pub fn read_for(dir: &Path, model: &Model) -> Result<Release, ReleaseError> {
+    let entries = fs::read_dir(dir).map_err(|e| err(dir, e))?;
+    for path in entries.filter_map(|e| e.ok().map(|e| e.path())) {
+        if !path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with("-manifest.json")) {
+            continue;
+        }
+        #[derive(Deserialize)]
+        struct Compatibility {
+            target: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Targeted {
+            compatibility: Compatibility,
+        }
+        let m: Targeted =
+            serde_json::from_str(&read_text(&path)?).map_err(|e| err(&path, format!("not a release manifest: {e}")))?;
+        let target = m.compatibility.target.as_deref().unwrap_or(model::FIRST);
+        if target != model.id {
+            return Err(err(
+                &path,
+                format!("this release is for the {}, not the {}", model::name_of(target), model.name),
+            ));
+        }
+    }
+    read(dir)
 }
 
 /// Reads the release in `dir`.

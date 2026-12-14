@@ -116,12 +116,19 @@ const LATEST_PATH: &str = "/api/repos/kim/rainbos-4g/releases/latest";
 const CATALOG_PATH: &str = "/raw/kim/rainbos-extensions/catalog/catalog.json";
 
 fn manifest(core: &[u8], minimum_app: &str) -> String {
+    manifest_for(core, minimum_app, "0.2.0", r#""target": "ipod-4g-mono", "#, "Fixes and a safe start.")
+}
+
+/// A manifest for release `version` whose compatibility starts with `target` (a `"target": ..., ` field or nothing),
+/// with the core's card saying `card`.
+fn manifest_for(core: &[u8], minimum_app: &str, version: &str, target: &str, card: &str) -> String {
+    let (major, minor) = version.rsplit_once('.').unwrap().0.split_once('.').unwrap();
     format!(
-        r#"{{"schema": 1, "name": "RainbOS", "version": "0.2.0", "about": "RainbOS 0.2", "minimum_installer_version": "{minimum_app}",
+        r#"{{"schema": 1, "name": "RainbOS", "version": "{version}", "about": "RainbOS {major}.{minor}", "minimum_installer_version": "{minimum_app}",
   "api": "1.8",
-  "compatibility": {{"target": "ipod-4g-mono", "retailos": "3.1.1", "apple_firmware": "Firmware-4.3.1.1",
+  "compatibility": {{{target}"retailos": "3.1.1", "apple_firmware": "Firmware-4.3.1.1",
     "apple_firmware_sha256": "{}"}},
-  "core": {{"name": "RainbOS", "description": "Fixes and a safe start."}},
+  "core": {{"name": "RainbOS", "description": "{card}"}},
   "components": {{"core": {{"format": "rainbos-core-patch-v1",
     "files": {{"patch": {{"name": "rainbos-core.json", "size": {}, "sha256": "{}"}}}}}}}}}}"#,
         Model::ipod_4g_mono().stock_sha256,
@@ -181,24 +188,13 @@ fn published(github: &GitHub, minimum_app: &str, entries: &[String]) {
     published_with(github, minimum_app, entries, &[]);
 }
 
-/// As `published`, with `others` in the catalog's `other_extensions`.
+/// As `published`, with `others` in the catalog's `other_extensions`. The made-up model's own firmware repository
+/// publishes its release 0.1.0 beside the 4G mono's 0.2.0.
 fn published_with(github: &GitHub, minimum_app: &str, entries: &[String], others: &[String]) {
     let core = core_patch().into_bytes();
-    let manifest = manifest(&core, minimum_app);
-    github.put(
-        LATEST_PATH,
-        format!(
-            r#"{{"tag_name": "v0.2.0", "draft": false, "assets": [
-  {{"name": "rainbos-4g-manifest.json", "size": {}, "browser_download_url": "{}{MANIFEST_PATH}"}},
-  {{"name": "rainbos-core.json", "size": {}, "browser_download_url": "{}{CORE_PATH}"}}]}}"#,
-            manifest.len(),
-            github.base,
-            core.len(),
-            github.base
-        ),
-    );
-    github.put(MANIFEST_PATH, manifest);
-    github.put(CORE_PATH, core);
+    release_at(github, "rainbos-4g", "0.2.0", &manifest(&core, minimum_app), &core);
+    let made_up_manifest = manifest_for(&core, minimum_app, "0.1.0", r#""target": "made-up-ipod", "#, MADE_UP_CARD);
+    release_at(github, MADE_UP_REPOSITORY, "0.1.0", &made_up_manifest, &core);
     github.put(
         CATALOG_PATH,
         format!(
@@ -208,6 +204,28 @@ fn published_with(github: &GitHub, minimum_app: &str, entries: &[String], others
             others.join(",")
         ),
     );
+}
+
+/// Release `version` of the firmware repository `repository`: its manifest `<repository>-manifest.json` and its core.
+fn release_at(github: &GitHub, repository: &str, version: &str, manifest: &str, core: &[u8]) {
+    let (manifest_path, core_path) =
+        if repository == "rainbos-4g" { (MANIFEST_PATH.to_string(), CORE_PATH.to_string()) } else {
+            (format!("/dl/{repository}/v{version}/{repository}-manifest.json"), format!("/dl/{repository}/v{version}/rainbos-core.json"))
+        };
+    github.put(
+        &format!("/api/repos/kim/{repository}/releases/latest"),
+        format!(
+            r#"{{"tag_name": "v{version}", "draft": false, "assets": [
+  {{"name": "{repository}-manifest.json", "size": {}, "browser_download_url": "{}{manifest_path}"}},
+  {{"name": "rainbos-core.json", "size": {}, "browser_download_url": "{}{core_path}"}}]}}"#,
+            manifest.len(),
+            github.base,
+            core.len(),
+            github.base
+        ),
+    );
+    github.put(&manifest_path, manifest);
+    github.put(&core_path, core);
 }
 
 fn cache(name: &str) -> PathBuf {
@@ -234,9 +252,18 @@ fn fetch_for(github: &GitHub, cache: &Path, model: &Model) -> Result<installer_c
     download::release(&github.source(), cache, APP, model).map_err(|e| e.to_string())
 }
 
-/// A made-up second model, never shipped. It runs the 4G mono's Apple software, so the same release suits it.
+const MADE_UP_REPOSITORY: &str = "rainbos-made-up";
+const MADE_UP_CARD: &str = "The made-up iPod's fixes.";
+
+/// A made-up second model, never shipped, whose releases come from its own firmware repository. It runs the 4G
+/// mono's Apple software, so the same core patch suits it.
 fn made_up() -> Model {
-    Model { id: "made-up-ipod".into(), name: "Made-up iPod".into(), ..Model::ipod_4g_mono() }
+    Model {
+        id: "made-up-ipod".into(),
+        name: "Made-up iPod".into(),
+        firmware_repository: MADE_UP_REPOSITORY.into(),
+        ..Model::ipod_4g_mono()
+    }
 }
 
 /// The ids of the extensions offered for `model`.
@@ -260,6 +287,66 @@ fn offers_only_the_extensions_that_list_the_players_model() {
     published_with(&github, APP, &entries, &[other_entry("made-up-only", "1.0", r#"["made-up-ipod"]"#, &[&made_up_only])]);
     assert_eq!(offered(&github, "mono", &Model::ipod_4g_mono()), ["both", "mono-only"]);
     assert_eq!(offered(&github, "made-up", &made_up()), ["both", "made-up-only"]);
+}
+
+#[test]
+fn each_model_gets_its_own_repositorys_release_and_its_own_containers() {
+    let github = GitHub::start();
+    let (mono, mono_sha) = model_file(&github, "up-next", "1.1", "ipod-4g-mono", "1.8", &[0x100]);
+    let (made_up_file, made_up_sha) = model_file(&github, "up-next", "1.1", "made-up-ipod", "1.8", &[0x200]);
+    let entries = [entry(&github, "up-next", "1.1", "1.8", &[0x100], &listing(&[&mono, &made_up_file]))
+        .replace(r#""ipod-4g-mono"]"#, r#""ipod-4g-mono", "made-up-ipod"]"#)];
+    published(&github, APP, &entries);
+    github.asked();
+
+    let r = fetch(&github, &cache("own-mono")).unwrap();
+    assert_eq!((r.version.as_str(), r.core.description.as_str()), ("0.2", "Fixes and a safe start."));
+    assert_eq!(r.extensions[0].container.file_stem().unwrap().to_string_lossy(), mono_sha);
+    let asked = github.asked();
+    assert_eq!(asked[..2], [LATEST_PATH, MANIFEST_PATH]);
+    assert!(!asked.iter().any(|p| p.contains(MADE_UP_REPOSITORY)), "{asked:?}");
+
+    let r = fetch_for(&github, &cache("own-made-up"), &made_up()).unwrap();
+    assert_eq!((r.version.as_str(), r.core.description.as_str()), ("0.1", MADE_UP_CARD));
+    assert_eq!(r.extensions[0].container.file_stem().unwrap().to_string_lossy(), made_up_sha);
+    let asked = github.asked();
+    assert_eq!(
+        asked[..2],
+        ["/api/repos/kim/rainbos-made-up/releases/latest", "/dl/rainbos-made-up/v0.1.0/rainbos-made-up-manifest.json"]
+    );
+    assert!(!asked.iter().any(|p| p.contains("rainbos-4g")), "{asked:?}");
+}
+
+#[test]
+fn refuses_a_release_whose_manifest_names_another_model_and_downloads_nothing() {
+    let github = GitHub::start();
+    published(&github, APP, &[entry(&github, "up-next", "1.1", "1.8", &[], "")]);
+    let core = core_patch().into_bytes();
+    let card = "Fixes and a safe start.";
+    // The made-up model's repository publishes a release built for the 4G mono.
+    release_at(&github, MADE_UP_REPOSITORY, "0.1.0", &manifest(&core, APP).replace("0.2.0", "0.1.0"), &core);
+    let dir = cache("other-model");
+    github.asked();
+    let e = fetch_for(&github, &dir, &made_up()).unwrap_err();
+    assert!(e.contains("RainbOS 0.1.0") && e.contains("kim/rainbos-made-up"), "{e}");
+    assert!(e.contains("for the iPod 4th generation (mono), not the Made-up iPod"), "{e}");
+    assert_eq!(github.asked().len(), 2);
+    assert!(files(&dir).is_empty());
+
+    // The 4G mono's repository publishes one for a model this app has no entry for, named by its id.
+    let other = manifest_for(&core, APP, "0.2.0", r#""target": "ipod-mini-9g", "#, card);
+    release_at(&github, "rainbos-4g", "0.2.0", &other, &core);
+    let e = fetch(&github, &dir).unwrap_err();
+    assert!(e.contains("for the ipod-mini-9g, not the iPod 4th generation (mono)"), "{e}");
+    assert!(files(&dir).is_empty());
+
+    // A manifest with no target, as none was before ids were checked, is the 4G mono's.
+    let untargeted = manifest_for(&core, APP, "0.2.0", "", card);
+    release_at(&github, "rainbos-4g", "0.2.0", &untargeted, &core);
+    assert_eq!(fetch(&github, &dir).unwrap().extensions.len(), 1);
+    release_at(&github, MADE_UP_REPOSITORY, "0.1.0", &untargeted.replace("0.2.0", "0.1.0"), &core);
+    let e = fetch_for(&github, &cache("untargeted-made-up"), &made_up()).unwrap_err();
+    assert!(e.contains("for the iPod 4th generation (mono), not the Made-up iPod"), "{e}");
 }
 
 #[test]

@@ -198,3 +198,23 @@ fn refuses_a_container_whose_version_is_not_its_manifests() {
     let e = release::read(&dir).unwrap_err().to_string();
     assert!(e.contains("a.rbx") && e.contains("holds version 1.0, but a.json gives version 1.1"), "{e}");
 }
+
+#[test]
+fn a_folder_whose_manifest_names_another_model_is_refused_for_this_one() {
+    use installer_core::model::Model;
+    let mono = Model::ipod_4g_mono();
+    let made_up = Model { id: "made-up-ipod".into(), name: "Made-up iPod".into(), ..Model::ipod_4g_mono() };
+    // A folder from before manifests is taken as it is.
+    let dir = folder("for-model");
+    assert!(release::read_for(&dir, &mono).is_ok());
+
+    let manifest = |target: &str| format!(r#"{{"schema": 1, "compatibility": {{{target}"retailos": "3.1.1"}}}}"#);
+    fs::write(dir.join("rainbos-4g-manifest.json"), manifest(r#""target": "ipod-4g-mono", "#)).unwrap();
+    assert!(release::read_for(&dir, &mono).is_ok());
+    let e = release::read_for(&dir, &made_up).unwrap_err().to_string();
+    assert!(e.contains("rainbos-4g-manifest.json") && e.contains("for the iPod 4th generation (mono), not the Made-up iPod"), "{e}");
+
+    fs::write(dir.join("rainbos-4g-manifest.json"), manifest("")).unwrap();
+    assert!(release::read_for(&dir, &mono).is_ok());
+    assert!(release::read_for(&dir, &made_up).is_err());
+}

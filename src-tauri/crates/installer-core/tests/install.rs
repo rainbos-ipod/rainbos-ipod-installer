@@ -517,6 +517,58 @@ fn a_saved_copy_that_is_not_this_players_or_has_changed_is_not_written_back() {
     assert!(disk.volume.join("RainbOS").exists());
 }
 
+#[test]
+fn saved_copies_and_unfinished_writes_go_back_only_on_their_own_model() {
+    let dir = folder("by-model");
+    let (stock, state) = (synthetic::stock(), dir.join("state"));
+    let rel = release(&dir, 0x1000, "c0ffee00");
+    let mut disk = FakeDisk::new(&dir, &stock);
+    disk.pulled_after = Some(1);
+    install::run(&mut disk, &model(), &state, &request(&rel, &stock, &ids(&[]), false), &mut |_| {}).unwrap_err();
+    let half = fs::read(&disk.area).unwrap();
+    let path = recover::unfinished(&state, PLAYER).unwrap().backup;
+    let name = name_of(&path);
+    // The backup and the intent record name the model.
+    let sidecar: serde_json::Value = serde_json::from_slice(&fs::read(backup::sidecar(&path)).unwrap()).unwrap();
+    let intent: serde_json::Value = serde_json::from_slice(&fs::read(state.join("intent.json")).unwrap()).unwrap();
+    assert_eq!((&sidecar["model"], &intent["model"]), (&serde_json::json!("ipod-4g-mono"), &serde_json::json!("ipod-4g-mono")));
+    (disk.pulled_after, disk.opened) = (None, false);
+
+    let made_up = Model { id: "made-up-ipod".into(), name: "Made-up iPod".into(), ..model() };
+    let named = |err: &str| {
+        assert!(err.contains("of the iPod 4th generation (mono)'s software, not this Made-up iPod's"), "{err}");
+    };
+    let err = recover::run(&mut disk, &made_up, &state, PLAYER, &mut |_| {}).unwrap_err();
+    named(&err);
+    assert!(err.ends_with("Nothing was written to your iPod."), "{err}");
+    let listed = recover::saved(&state, PLAYER, &made_up);
+    assert!(listed[0].firmware.is_none());
+    named(listed[0].problem.as_deref().unwrap());
+
+    // An intent record and a sidecar from before models were recorded are the 4G mono's.
+    for (file, key) in [(backup::sidecar(&path), "model"), (state.join("intent.json"), "model")] {
+        let mut old: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        old.remove(key);
+        fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
+    }
+    named(&recover::run(&mut disk, &made_up, &state, PLAYER, &mut |_| {}).unwrap_err());
+    assert!(!disk.opened);
+    assert_eq!(fs::read(&disk.area).unwrap(), half);
+    assert!(recover::saved(&state, PLAYER, &model())[0].problem.is_none());
+    recover::run(&mut disk, &model(), &state, PLAYER, &mut |_| {}).unwrap();
+    assert_eq!(fs::read(&disk.area).unwrap(), stock);
+
+    // Put back from the list, and the command line's restore beneath both, refuse it on the other model too.
+    disk.opened = false;
+    named(&recover::put_back(&mut disk, &made_up, &state, PLAYER, &name, false, &mut |_| {}).unwrap_err());
+    assert!(!disk.opened);
+    let mut dev = injector::FileDevice::whole(fs::OpenOptions::new().read(true).write(true).open(&disk.area).unwrap()).unwrap();
+    let err = installer_core::ops::restore(&state, &mut dev, &path, PLAYER, &made_up).unwrap_err();
+    assert!(err.contains("not the Made-up iPod's"), "{err}");
+    assert!(!state.join("intent.json").exists());
+    recover::put_back(&mut disk, &model(), &state, PLAYER, &name, false, &mut |_| {}).unwrap();
+}
+
 /// Apple's stock binary, a captured firmware area and a release built by `rainbos-4g`'s `tools/release.py`, when
 /// `RAINBOW_STOCK`, `RAINBOW_AREA` and `RAINBOS_RELEASE` name them. The install runs on a copy of the area.
 #[test]

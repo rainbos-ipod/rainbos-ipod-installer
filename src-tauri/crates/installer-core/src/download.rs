@@ -1,5 +1,6 @@
-//! Getting a release from GitHub, as decided in ticket 0130: the newest firmware release from `rainbos-4g`'s GitHub
-//! Releases, and the extensions from `rainbos-extensions`' catalog. `rainbos-4g`'s `docs/release-manifest.md` and
+//! Getting a release from GitHub, as decided in ticket 0130: the newest firmware release from the GitHub Releases of
+//! the attached model's firmware repository (`rainbos-4g` for the 4G mono, ticket 0183), and the extensions from
+//! `rainbos-extensions`' catalog. `rainbos-4g`'s `docs/release-manifest.md` and
 //! `rainbos-extensions`' `catalog/README.md` describe both.
 //!
 //! The release's manifest says which app it needs, the extension API its core provides and each file's size and
@@ -10,7 +11,7 @@
 //! second look downloads nothing it already has. The manifest and the catalog are asked for every time, since they
 //! say what is newest.
 
-use crate::model::Model;
+use crate::model::{self, Model};
 use crate::patch::Patch;
 use crate::release::{self, Card, Extension, MenuItem, Release, ReleaseError, Version};
 use serde::Deserialize;
@@ -23,16 +24,13 @@ use std::time::Duration;
 
 /// The GitHub organisation that holds the repositories; `RAINBOS_GITHUB_OWNER` overrides it.
 pub const OWNER: &str = "rainbos-ipod";
-pub const FIRMWARE_REPOSITORY: &str = "rainbos-4g";
 pub const EXTENSIONS_REPOSITORY: &str = "rainbos-extensions";
-/// The firmware release's asset the app reads first.
-pub const MANIFEST: &str = "rainbos-4g-manifest.json";
 const SCHEMA: u32 = 1;
 const CATALOG_FORMAT: u32 = 1;
 const CORE_FORMAT: &str = "rainbos-core-patch-v1";
 /// The model whose container an entry's own `min_api`, `url`, `sha256` and `size` describe, as they did before entries
 /// listed each model's file in `files`, so apps from before `files` still read them.
-const FOUR_G_MONO: &str = "ipod-4g-mono";
+const FOUR_G_MONO: &str = model::FIRST;
 /// The most any one download may be. The core's patch is about 90 KB and a container a few.
 const MOST_BYTES: u64 = 16 << 20;
 
@@ -50,8 +48,9 @@ impl Source {
         Source { api: "https://api.github.com".into(), raw: "https://raw.githubusercontent.com".into(), owner }
     }
 
-    fn latest(&self) -> String {
-        format!("{}/repos/{}/{FIRMWARE_REPOSITORY}/releases/latest", self.api, self.owner)
+    /// The newest release of the owner's `repository`, a model's firmware repository.
+    fn latest(&self, repository: &str) -> String {
+        format!("{}/repos/{}/{repository}/releases/latest", self.api, self.owner)
     }
 
     fn catalog(&self) -> String {
@@ -88,6 +87,9 @@ struct Manifest {
 
 #[derive(Deserialize)]
 struct Compatibility {
+    /// The model id the release is for. Every release before ids were checked names `ipod-4g-mono`; one without a
+    /// target counts as the 4G mono's.
+    target: Option<String>,
     apple_firmware_sha256: String,
 }
 
@@ -334,14 +336,16 @@ fn checked(net: &Net, cache: &Path, w: &Wanted) -> Result<(Vec<u8>, Kept), Relea
     Ok((b.clone(), Kept { path, fresh: Some(b) }))
 }
 
-/// The newest release on `source` and the extensions for `model` that its core supports, every file checked and kept
-/// in `cache`.
-/// Refuses a release that needs an app newer than `app_version` or that was built for other Apple software than
-/// `model`'s, without downloading its files.
+/// The newest release of `model`'s firmware repository on `source` and the extensions for `model` that its core
+/// supports, every file checked and kept in `cache`.
+/// Refuses a release that needs an app newer than `app_version`, whose manifest names another model, or that was built
+/// for other Apple software than `model`'s, without downloading its files.
 pub fn release(source: &Source, cache: &Path, app_version: &str, model: &Model) -> Result<Release, ReleaseError> {
     let net = Net::new();
-    let repository = format!("github.com/{}/{FIRMWARE_REPOSITORY}", source.owner);
-    let latest = match net.get(&source.latest(), "application/vnd.github+json")? {
+    let repository = format!("github.com/{}/{}", source.owner, model.firmware_repository);
+    let manifest_name = model.manifest();
+    let manifest_name = manifest_name.as_str();
+    let latest = match net.get(&source.latest(&model.firmware_repository), "application/vnd.github+json")? {
         Got::Body(b) => b,
         Got::Status(404) => return Err(problem(format!("There's no RainbOS release at {repository} yet."))),
         Got::Status(code) => return Err(refused(code, "the newest RainbOS release")),
@@ -355,12 +359,12 @@ pub fn release(source: &Source, cache: &Path, app_version: &str, model: &Model) 
         })
     };
 
-    let manifest = net.body(&asset(MANIFEST)?.browser_download_url, "application/octet-stream", MANIFEST)?;
-    let unreadable = |e: &dyn std::fmt::Display| problem(format!("{MANIFEST} in RainbOS {tag} can't be read: {e}."));
+    let manifest = net.body(&asset(manifest_name)?.browser_download_url, "application/octet-stream", manifest_name)?;
+    let unreadable = |e: &dyn std::fmt::Display| problem(format!("{manifest_name} in RainbOS {tag} can't be read: {e}."));
     let schema: Schema = serde_json::from_slice(&manifest).map_err(|e| unreadable(&e))?;
     if schema.schema != SCHEMA {
         return Err(problem(format!(
-            "{MANIFEST} in RainbOS {tag} is schema {}, which this app can't read. Download the newest Rainbow iPod \
+            "{manifest_name} in RainbOS {tag} is schema {}, which this app can't read. Download the newest Rainbow iPod \
              Installer, then try again.",
             schema.schema
         )));
@@ -374,6 +378,14 @@ pub fn release(source: &Source, cache: &Path, app_version: &str, model: &Model) 
         return Err(problem(format!(
             "RainbOS {version} needs version {needs} or newer of the RainbOS iPod Installer, and this is \
              {app_version}. Download the newest installer, then try again."
+        )));
+    }
+    let target = manifest.compatibility.target.as_deref().unwrap_or(model::FIRST);
+    if target != model.id {
+        return Err(problem(format!(
+            "RainbOS {version} from {repository} is for the {}, not the {}, so this app can't install it on this iPod.",
+            model::name_of(target),
+            model.name
         )));
     }
     if manifest.compatibility.apple_firmware_sha256 != model.stock_sha256 {
@@ -393,7 +405,7 @@ pub fn release(source: &Source, cache: &Path, app_version: &str, model: &Model) 
     }
 
     let catalog = catalog(&net, source)?;
-    let lister = format!("RainbOS {version}'s {MANIFEST}");
+    let lister = format!("RainbOS {version}'s {manifest_name}");
     let wanted = Wanted {
         url: &asset(&patch.name)?.browser_download_url,
         name: &patch.name,

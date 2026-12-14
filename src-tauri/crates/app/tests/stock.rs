@@ -89,6 +89,30 @@ fn accepts_the_right_file_and_remembers_it_for_later_runs() {
 }
 
 #[test]
+fn each_model_remembers_its_own_file_and_the_4g_monos_memory_from_before_still_counts() {
+    let (downloads, memory) = mac("by-model");
+    let mono_file = downloads.join("Firmware-4.3.1.1");
+    std::fs::write(&mono_file, synthetic::stock()).unwrap();
+    // As an app from before other models remembered it.
+    std::fs::create_dir_all(&memory).unwrap();
+    let path = std::fs::canonicalize(&mono_file).unwrap();
+    std::fs::write(memory.join("stock.json"), serde_json::json!({ "path": path }).to_string()).unwrap();
+
+    let made_up_stock = synthetic::area(0x1200, 0x6000);
+    let made_up = Model { id: "made-up-ipod".into(), stock_sha256: sha256_hex(&made_up_stock), ..model() };
+    let made_up_file = downloads.join("Firmware-made-up");
+    std::fs::write(&made_up_file, &made_up_stock).unwrap();
+    assert!(check(&made_up_file, &made_up, &memory).ok);
+
+    let mono_found = find(&downloads, &model(), &memory).unwrap();
+    assert!(mono_found.remembered);
+    assert_eq!(mono_found.path, path.to_string_lossy());
+    let made_up_found = find(&downloads, &made_up, &memory).unwrap();
+    assert!(made_up_found.remembered);
+    assert_eq!(made_up_found.name, "Firmware-made-up");
+}
+
+#[test]
 fn accepts_the_plain_firmware_binary() {
     let (downloads, memory) = mac("binary");
     let binary = downloads.join("Firmware-4.3.1.1");

@@ -220,7 +220,8 @@ ticket 0060. It looks in Downloads for a file named as one
 of the attached player's model entry's restore images, allowing for the " (1)" a browser adds, and offers the first that passes the
 check with one button. Otherwise it offers to open Apple's link, a file dialog, and dropping the file on the window.
 A refusal names the file, says what it was, and names the restore images to look for. The file is judged against the
-attached player's entry, which the watcher picked. The app remembers only the accepted file's path, in `stock.json` in its configuration folder, and checks the file again on every run; a moved
+attached player's entry, which the watcher picked. The app remembers only the accepted file's path, one for each model, in `stock.json` for the 4G mono, as before
+there were other models, and `stock-<model id>.json` for each other model, in its configuration folder, and checks the file again on every run; a moved
 or changed file is asked for again. A file over 64 MiB is refused without being read, and the app opens only the
 model entries' own links.
 
@@ -573,7 +574,10 @@ is, and the `conflicts` it declares. [`release.rs`](../src-tauri/crates/installe
 checks each container's header against its manifest, and adds a conflict both ways for a declared one and for two
 containers that hook one site, which the core's loader would refuse. Writes an extension makes through
 `patch_word` at run time are not in the container, so only a declared conflict covers them. The app reads
-`RAINBOS_RELEASE`, or in a development build `../rainbos-4g/build/release`.
+`RAINBOS_RELEASE`, or in a development build `build/release` in the attached model's firmware repository beside this
+one, `../rainbos-4g/build/release` for the 4G mono. `release.py` writes the release's manifest,
+`<firmware repository>-manifest.json`, into the folder too; a folder whose manifest names another model than the
+attached player's is refused, naming both, and a folder without one is read as before (ticket 0183).
 
 **The app downloads a release from GitHub**, settled 2026-12-08 in
 ticket 0146 on the decisions of
@@ -581,10 +585,13 @@ ticket 0130. This
 answers the two questions ticket 0018 left open: where a release comes from, and how a download is checked before
 it is trusted. [`download.rs`](../src-tauri/crates/installer-core/src/download.rs) reads two inputs:
 
-- The newest published firmware release of `<owner>/rainbos-4g`, from GitHub's
-  `repos/<owner>/rainbos-4g/releases/latest`. Its asset `rainbos-4g-manifest.json`, schema 1, is described in
+- The newest published firmware release of the attached model's firmware repository, which its model entry names in
+  `firmware_repository`, from GitHub's `repos/<owner>/<firmware repository>/releases/latest` (ticket 0183). The 4G
+  mono's is `rainbos-4g`, so it reads `repos/<owner>/rainbos-4g/releases/latest` as every app before did. Each
+  firmware repository has its own versions and tags. The release's asset `<firmware repository>-manifest.json`, as
+  rainbos-tools' `models.py` names it, `rainbos-4g-manifest.json` for the 4G mono, schema 1, is described in
   `rainbos-4g`'s `docs/release-manifest.md`: the version, the extension API the core provides, the oldest app that
-  can install it, the SHA-256 of the Apple firmware it is built against, the core's card, and the core's patch
+  can install it, the model id it is for (`compatibility.target`), the SHA-256 of the Apple firmware it is built against, the core's card, and the core's patch
   `rainbos-core.json` with its size and SHA-256. A release carries no extensions.
 - The extensions catalog, format 1, from
   `raw.githubusercontent.com/<owner>/rainbos-extensions/catalog/catalog.json`, described in `rainbos-extensions`'
@@ -593,8 +600,11 @@ it is trusted. [`download.rs`](../src-tauri/crates/installer-core/src/download.r
   `size` are the 4G mono's container, as before `files`; entries not for the 4G mono are in `other_extensions`.
 
 The app refuses a manifest schema or catalog format it doesn't know, a release whose `minimum_installer_version` is
-newer than the app (the workspace version, 0.5.0 now), and a release built for other Apple firmware than the model
-entry's, before downloading anything else. It never offers an entry without a readable `models` list, and logs it;
+newer than the app (the workspace version, 0.5.0 now), a release whose manifest names another model, and a release
+built for other Apple firmware than the model entry's, before downloading anything else. The refusal of another
+model's release names both, such as "RainbOS 0.1.0 from github.com/rainbos-ipod/rainbos-made-up is for the iPod 4th
+generation (mono), not the Made-up iPod", with the model id in place of a name the app has no entry for. A manifest
+with no `compatibility.target` counts as the 4G mono's; every release so far names `ipod-4g-mono`. It never offers an entry without a readable `models` list, and logs it;
 the rest of the catalog and the core still install. It offers only the catalog's extensions whose `models` holds the
 attached player's model id (the model entry's `id`, such as `ipod-4g-mono`) and whose `min_api` the release's API
 supports, the same major and a minor no newer, and hides `developer` ones. Apps from before `models` ignore it, and
@@ -612,16 +622,19 @@ file, a manifest or catalog that can't be read, and a release that needs a newer
 Connect step with words for the person and Try again.
 
 The owner is the `rainbos-ipod` GitHub organisation, in `download::OWNER`, and `RAINBOS_GITHUB_OWNER` overrides it.
-The app keeps the release it showed and installs from that one. `RAINBOS_RELEASE` still names a local release
-folder; `RAINBOS_RELEASE=github` downloads in a development build, which otherwise reads
-`../rainbos-4g/build/release` when it is there. Versions of extensions are compared with what is on the player as
+The app keeps the release it showed, with the model it is for, and installs from that one on a player of that
+model; a player of another model gets its own model's release read afresh. `RAINBOS_RELEASE` still names a local
+release folder; `RAINBOS_RELEASE=github` downloads in a development build, which otherwise reads `build/release` in
+the model's firmware repository beside this one when it is there. Versions of extensions are compared with what is on the player as
 before (ticket 0122). Old downloads are never deleted yet.
 
-Decided for more models in ticket 0181 and not built yet (0183, 0224, 0226, 0227):
+Decided for more models in ticket 0181, and built in 0225, 0227 and 0183:
 - Each model's firmware has its own repository, with its own versions and tags: `rainbos-mini`, `rainbos-color`,
-  `rainbos-video` and `rainbos-3g`. `rainbos-4g` is unchanged, and the model entry names its repository.
-- The app offers an extension only when that model's release provides the API it needs. Ticket 0225 built the
-  `models` list described above.
+  `rainbos-video` and `rainbos-3g`. `rainbos-4g` is unchanged, and the model entry names its repository in
+  `firmware_repository`. Apps from before 0183 read only `rainbos-4g`, and refuse its releases on any other player
+  by USB identity before they ask, so a new model's repository never reaches them.
+- The app offers an extension only when that model's release provides the API it needs, by the `models` list and
+  each model's file in `files` described above.
 - One extension tag builds one container per listed model. The 4G mono's keeps the name `<id>.rbx` and its link, so
   older apps still find it. Other models' containers are `<id>-<model>.rbx`, and the catalog lists each model's file.
 
@@ -698,6 +711,15 @@ music volume too; the music is never touched. `restoreBackup` with the copy's na
 refuses a name outside the player's folder, a copy that no longer hashes as its sidecar records, and any restore
 while another player's install is unfinished, before opening the disk. It writes through the same `ops::restore`
 and reread as recovery, then sweeps the `.tmp` files or removes the folder.
+
+**Backups and the intent record name the model** (ticket 0183). A firmware backup's sidecar records `model`, the id
+of the model entry whose firmware area it is, and the intent record records the model the write was for. A sidecar
+or intent record from before has none and is the 4G mono's, the one model there was; apps from before ignore the
+field. `recover::saved` lists a copy of another model's software with "It is a copy of the iPod 4th generation
+(mono)'s software, not this Made-up iPod's, so it can't be written back.", and `recover::run`, `recover::put_back`,
+`ops::restore` and `ops::write_image` refuse one before opening the player, naming both models. The command line's
+`restore` picks the backup's own model among the target's entries. A music database's backup records no model. A
+device id names one player, so the check matters only when a backup or intent record is copied or edited by hand.
 
 **The partition table is kept for a rescue** (ticket 0196). A backup's sidecar records `sector0`, the first 512
 bytes of the disk, and on a Mac-formatted player also `partition_map`, the Apple partition map from sector 0

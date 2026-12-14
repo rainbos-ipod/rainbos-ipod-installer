@@ -166,7 +166,7 @@ pub fn run(
 
         let path = store::new_backup(state_dir, req.player)
             .map_err(|e| format!("The copy of your iPod's software couldn't be saved: {e}. {NOTHING}"))?;
-        ops::take_backup(state_dir, dev, &path, &disk.name(), head.as_deref())
+        ops::take_backup(state_dir, dev, &path, &disk.name(), head.as_deref(), model)
             .map_err(|e| format!("The copy of your iPod's software couldn't be saved: {e}. {NOTHING}"))?;
         progress(1);
         let (base, _) = backup::load(&path)

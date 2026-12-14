@@ -9,20 +9,21 @@ use firmware_format::parse;
 use injector::{BlockDevice, WriteReport};
 use std::path::Path;
 
-/// Reads the firmware area twice, refusing one whose reads disagree, and saves it as a backup.
+/// Reads the firmware area twice, refusing one whose reads disagree, and saves it as a backup of `model`'s.
 pub fn take_backup(
     state_dir: &Path,
     dev: &mut dyn BlockDevice,
     out: &Path,
     source: &str,
     head: Option<&[u8]>,
+    model: &Model,
 ) -> Result<Record, String> {
     // A backup of a half-written area cannot undo the write that left it so.
     if let Some(p) = intent::pending(state_dir) {
         return Err(p);
     }
     let area = injector::read_verified(dev).map_err(|e| e.to_string())?;
-    backup::save(out, &area, source, head)
+    backup::save(out, &area, source, head, Some(&model.id))
 }
 
 /// Writes `intended` over a player whose firmware area must still be exactly the backup at `backup_path`.
@@ -39,6 +40,7 @@ pub fn write_image(
         return Err(p);
     }
     let (saved, record) = backup::load(backup_path)?;
+    record.check_model(model).map_err(|e| format!("the backup at {}: {e}", backup_path.display()))?;
     let current = injector::read_area(dev).map_err(|e| e.to_string())?;
     if current != saved {
         return Err("the firmware area has changed since this backup was taken; take a new backup".into());
@@ -58,30 +60,34 @@ pub fn write_image(
                 .into(),
         );
     }
-    let intent = Intent::new("write", target, backup_path, &record);
+    let intent = Intent::new("write", target, backup_path, &record, model);
     run(state_dir, dev, &intent, &current, intended, dir.sector())
 }
 
-/// Writes a saved backup back over the player, whatever its firmware area holds now.
+/// Writes a saved backup back over the player, whatever its firmware area holds now. Refuses a backup of another
+/// model than `model`, the player's.
 pub fn restore(
     state_dir: &Path,
     dev: &mut dyn BlockDevice,
     backup_path: &Path,
     target: &str,
+    model: &Model,
 ) -> Result<WriteReport, String> {
     let (saved, record) = backup::load(backup_path)?;
+    record.check_model(model).map_err(|e| format!("the backup at {}: {e}", backup_path.display()))?;
     let current = injector::read_area(dev).map_err(|e| e.to_string())?;
     let last = parse(&saved).map(|d| d.sector()).unwrap_or(0..0);
-    run(state_dir, dev, &Intent::new("restore", target, backup_path, &record), &current, &saved, last)
+    run(state_dir, dev, &Intent::new("restore", target, backup_path, &record, model), &current, &saved, last)
 }
 
 impl Intent {
-    fn new(operation: &str, target: &str, backup: &Path, record: &Record) -> Intent {
+    fn new(operation: &str, target: &str, backup: &Path, record: &Record, model: &Model) -> Intent {
         Intent {
             operation: operation.into(),
             target: target.into(),
             backup: backup.to_path_buf(),
             backup_sha256: record.sha256.clone(),
+            model: Some(model.id.clone()),
         }
     }
 }
