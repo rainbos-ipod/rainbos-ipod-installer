@@ -3,10 +3,10 @@
 //! `rainbos-extensions`' `catalog/README.md` describe both.
 //!
 //! The release's manifest says which app it needs, the extension API its core provides and each file's size and
-//! SHA-256; the catalog lists each extension with the models it is for, the API it needs and its container's size
-//! and SHA-256. Only the extensions that list the attached player's model and that the core's API supports are
-//! offered; an entry without a readable `models` is never offered. Every file is checked before any is kept, so a
-//! refusal leaves nothing behind. Kept files are named by their SHA-256 in the cache folder and checked again when used, so a
+//! SHA-256; the catalog lists each extension with the models it is for and, for each model, its container's link,
+//! size and SHA-256 and the API it needs. Only the extensions that list the attached player's model, have a file for
+//! it, and need an API the core supports are offered; an entry without a readable `models` is never offered. Every
+//! file is checked before any is kept, so a refusal leaves nothing behind. Kept files are named by their SHA-256 in the cache folder and checked again when used, so a
 //! second look downloads nothing it already has. The manifest and the catalog are asked for every time, since they
 //! say what is newest.
 
@@ -30,6 +30,9 @@ pub const MANIFEST: &str = "rainbos-4g-manifest.json";
 const SCHEMA: u32 = 1;
 const CATALOG_FORMAT: u32 = 1;
 const CORE_FORMAT: &str = "rainbos-core-patch-v1";
+/// The model whose container an entry's own `min_api`, `url`, `sha256` and `size` describe, as they did before entries
+/// listed each model's file in `files`, so apps from before `files` still read them.
+const FOUR_G_MONO: &str = "ipod-4g-mono";
 /// The most any one download may be. The core's patch is about 90 KB and a container a few.
 const MOST_BYTES: u64 = 16 << 20;
 
@@ -114,7 +117,12 @@ struct Format {
 #[derive(Deserialize)]
 struct Catalog {
     repository: String,
+    /// The entries for the 4G mono, and maybe other models too.
     extensions: Vec<Entry>,
+    /// The entries not for the 4G mono. Apps from before `files` never read this, since they offer every entry in
+    /// `extensions` to the 4G mono.
+    #[serde(default)]
+    other_extensions: Vec<Entry>,
 }
 
 #[derive(Deserialize)]
@@ -129,15 +137,60 @@ struct Entry {
     /// Apps from before the field ignore it, and every entry then was for the 4G mono.
     #[serde(default, deserialize_with = "readable_models")]
     models: Option<Vec<String>>,
-    min_api: String,
-    url: String,
-    sha256: String,
-    size: u64,
+    /// The 4G mono's container, the fields apps from before `files` read; entries in `other_extensions` have none.
+    min_api: Option<String>,
+    url: Option<String>,
+    sha256: Option<String>,
+    size: Option<u64>,
+    /// Each model's container, by model id; None when the entry has none or they can't be read.
+    #[serde(default, deserialize_with = "readable_files")]
+    files: Option<HashMap<String, File>>,
     menu_item: Option<MenuItem>,
     #[serde(default)]
     developer: bool,
     #[serde(default)]
     conflicts: Vec<String>,
+}
+
+/// One model's container: the API it needs, where to get it, its SHA-256 and its size.
+#[derive(Deserialize, Clone)]
+struct File {
+    min_api: String,
+    url: String,
+    sha256: String,
+    size: u64,
+}
+
+impl Entry {
+    /// The container for the model: its file in `files`, or for the 4G mono, when the entry has no `files`, the
+    /// entry's own fields, as catalogs from before `files` give it.
+    fn file(&self, model: &str) -> Option<File> {
+        match &self.files {
+            Some(files) => files.get(model).cloned(),
+            None if model == FOUR_G_MONO => self.own_file(),
+            None => None,
+        }
+    }
+
+    fn own_file(&self) -> Option<File> {
+        Some(File {
+            min_api: self.min_api.clone()?,
+            url: self.url.clone()?,
+            sha256: self.sha256.clone()?,
+            size: self.size?,
+        })
+    }
+
+    /// Every container the entry lists, for the checks every one must pass.
+    fn every_file(&self) -> impl Iterator<Item = File> + '_ {
+        self.own_file().into_iter().chain(self.files.iter().flat_map(|f| f.values().cloned()))
+    }
+}
+
+/// The entry's files by model id, or None when they aren't an object of files, so one bad entry doesn't spoil the
+/// catalog.
+fn readable_files<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<HashMap<String, File>>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
 }
 
 /// The entry's model ids, or None when they aren't a list of strings, so one bad entry doesn't spoil the catalog.
@@ -356,13 +409,24 @@ pub fn release(source: &Source, cache: &Path, app_version: &str, model: &Model) 
     let mut kept = vec![core_kept];
     let mut extensions = Vec::new();
     for e in catalog.into_iter().filter(|e| !e.developer && e.models.as_ref().is_some_and(|m| m.contains(&model.id))) {
-        let min_api: Version = e.min_api.parse().map_err(|why| problem(format!("The extensions catalog can't be used: {why}.")))?;
+        let Some(listed) = e.file(&model.id) else {
+            eprintln!("the extensions catalog's entry {:?} has no file for {}, so it is not offered", e.id, model.id);
+            continue;
+        };
+        let min_api: Version =
+            listed.min_api.parse().map_err(|why| problem(format!("The extensions catalog can't be used: {why}.")))?;
         if min_api.major != api.major || min_api.minor > api.minor {
             continue;
         }
         let file = format!("{}.rbx", e.id);
-        let wanted =
-            Wanted { url: &e.url, name: &file, size: e.size, sha256: &e.sha256, ext: "rbx", lister: "the extensions catalog" };
+        let wanted = Wanted {
+            url: &listed.url,
+            name: &file,
+            size: listed.size,
+            sha256: &listed.sha256,
+            ext: "rbx",
+            lister: "the extensions catalog",
+        };
         let (bytes, k) = checked(&net, cache, &wanted)?;
         let (name, sites, held) = release::parse_container(&bytes)
             .ok_or_else(|| problem(format!("{file} from the extensions catalog is not an extension container.")))?;
@@ -432,6 +496,8 @@ fn catalog(net: &Net, source: &Source) -> Result<Vec<Entry>, ReleaseError> {
         )));
     }
     let mut catalog: Catalog = serde_json::from_slice(&body).map_err(|e| bad(e.to_string()))?;
+    let others = std::mem::take(&mut catalog.other_extensions);
+    catalog.extensions.extend(others);
     catalog.extensions.retain(|e| {
         if e.models.is_none() {
             eprintln!("the extensions catalog's entry {:?} has no readable models, so it is not offered", e.id);
@@ -443,11 +509,13 @@ fn catalog(net: &Net, source: &Source) -> Result<Vec<Entry>, ReleaseError> {
         if !is_id(&e.id) {
             return Err(bad(format!("{:?} is not an extension id", e.id)));
         }
-        if !e.url.starts_with(&downloads) {
-            return Err(bad(format!("{} links to {}, outside {}", e.id, e.url, catalog.repository)));
-        }
-        if !is_sha256(&e.sha256) {
-            return Err(bad(format!("{}'s sha256 {:?} is not a SHA-256", e.id, e.sha256)));
+        for f in e.every_file() {
+            if !f.url.starts_with(&downloads) {
+                return Err(bad(format!("{} links to {}, outside {}", e.id, f.url, catalog.repository)));
+            }
+            if !is_sha256(&f.sha256) {
+                return Err(bad(format!("{}'s sha256 {:?} is not a SHA-256", e.id, f.sha256)));
+            }
         }
         e.version.parse::<Version>().map_err(|why| bad(format!("{}: {why}", e.id)))?;
     }
