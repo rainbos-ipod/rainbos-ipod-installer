@@ -6,7 +6,17 @@ export type IpodLook = {
   /** The front's shading, top to bottom, and its edge. */
   body: { from: string; to: string; edge: string };
   /** The display and the frame around it: from the body's top, and its size, in the display's proportions. */
-  screen: { top: number; width: number; height: number; frame: number; lcd: string; ink: string; fontSize: number };
+  screen: {
+    top: number;
+    width: number;
+    height: number;
+    frame: number;
+    lcd: string;
+    ink: string;
+    fontSize: number;
+    /** The selected row's background, where it isn't the ink, as on a colour screen. */
+    highlight?: string;
+  };
   /** The click wheel and its centre button, the wheel's distance from the body's bottom, and its printed labels. */
   wheel: { size: number; centre: number; bottom: number; face: string; edge: string; labels: string; button: string };
 };
@@ -33,9 +43,21 @@ export const MINI_2G: IpodLook = {
   wheel: { size: 124, centre: 44, bottom: 32, face: "#e2e4e7", edge: "#c9ccd1", labels: "#6f9fcf", button: "#d6d9dd" },
 };
 
+/**
+ * The iPod photo and the iPod with color display: the 4th generation's white front and white click wheel with grey
+ * labels, and a 220 by 176 colour display, the same proportions as the mono's, drawn white with black text and the
+ * selected row in blue.
+ */
+export const FOURTH_GEN_COLOR: IpodLook = {
+  body: { from: "#ffffff", to: "#f4f4f5", edge: "#d4d4d8" },
+  screen: { top: 22, width: 130, height: 104, frame: 4, lcd: "#ffffff", ink: "#111111", fontSize: 8.5, highlight: "#2f6fd6" },
+  wheel: { size: 132, centre: 46, bottom: 30, face: "#f7f7f8", edge: "#d4d4d8", labels: "#a1a1aa", button: "#ffffff" },
+};
+
 const LOOKS: Record<string, IpodLook> = {
   "iPod 4th generation (mono)": FOURTH_GEN_MONO,
   "iPod mini 2nd generation": MINI_2G,
+  "iPod photo and iPod with color display": FOURTH_GEN_COLOR,
 };
 
 /** The look for a model, by the model entry's name, or the 4G mono's. */

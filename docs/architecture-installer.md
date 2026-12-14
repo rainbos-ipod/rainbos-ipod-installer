@@ -147,13 +147,13 @@ screen, and a measured memory allowance. It holds no feature addresses. It holds
 TOML file in `src-tauri/crates/installer-core/models/`, and `model::all()` is the list of them compiled into the
 app (ticket 0182). An entry also lists `map_block_sizes`, the block sizes of an Apple partition map its firmware
 reads: 512 on the 4G mono, since 3.1.1 mounts nothing from a map of 2048-byte blocks (ticket 0195). A later model
-such as the 5.5G Video may list 2048. The 4G mono and the mini 2G (`ipod-mini-2g.toml`, ticket 0184) have entries.
-No code outside that list names an entry: the watcher, the app's commands, the command-line tool and the Windows
+such as the 5.5G Video may list 2048. The 4G mono, the mini 2G (`ipod-mini-2g.toml`, ticket 0184) and the 4G
+Color (`ipod-4g-color.toml`, ticket 0186) have entries. No code outside that list names an entry: the watcher, the app's commands, the command-line tool and the Windows
 helper all work from the list, as *Identifying the player* describes.
 
 An entry whose firmware repository has no release yet sets `unreleased = true`, as the mini 2G's does until
-`rainbos-mini` publishes one. `model::offered()` is the list less those entries, and the app's commands, its
-watcher and the command-line tool use it, so a released app neither recognises nor lists such a model: its player
+`rainbos-mini` publishes one and the 4G Color's until `rainbos-color` does. `model::offered()` is the list less
+those entries, and the app's commands, its watcher and the command-line tool use it, so a released app neither recognises nor lists such a model: its player
 gets the same "can't run RainbOS yet" refusal as any other iPod. Setting `RAINBOS_UNRELEASED_MODELS` to anything
 puts them back, for a developer trying a model with a local release (`RAINBOS_RELEASE`) or a test build. The Windows
 helper's USB check and the tests use `model::all()`. Offering the model is then one line: delete `unreleased`.
@@ -247,8 +247,9 @@ the header and features are a compact checklist beside the iPod. The product own
 one-page checklist and a conversation; the prototype is on branch `prototype/installer-ui`, and
 ticket 0058 describes it.
 The iPod is drawn in its model's look, from `src/ui/looks.ts` by the model entry's name: the 4G mono's white
-front, 160 by 128 screen and labelled white click wheel is the only look and the default for any other model
-(ticket 0121).
+front, 160 by 128 screen and labelled white click wheel is the default for any model without its own look
+(ticket 0121). The 4G Color's look has a white front, a 220 by 176 colour screen drawn white with black text and
+a blue highlight, and a white click wheel with grey labels (ticket 0186).
 
 **A player we cannot make sense of gets named, not shrugged at.** The screen says what the player reported about
 itself and lists every model with an entry, and offers to save what the installer found. A layout we have not seen on the

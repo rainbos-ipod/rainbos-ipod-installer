@@ -40,7 +40,7 @@ export default function Ipod({ title, rows, dim, scale = 1, bar, look = FOURTH_G
             <div
               key={r.label}
               className={`flex justify-between gap-1 ${r.isNew ? "font-bold" : ""}`}
-              style={{ padding: `${px(0.5)}px ${px(3)}px`, ...(r.highlight ? { background: screen.ink, color: screen.lcd } : {}) }}
+              style={{ padding: `${px(0.5)}px ${px(3)}px`, ...(r.highlight ? { background: screen.highlight ?? screen.ink, color: screen.lcd } : {}) }}
             >
               <span className="truncate">{r.label}</span>
               {!r.plain && <span>›</span>}
