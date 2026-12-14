@@ -2,9 +2,16 @@
 //! a player out: a master boot record, the firmware partition at LBA 63 holding Apple's firmware binary, and a FAT32
 //! volume after it. No one has a mini yet, so this is the player the installer is proved against.
 //!
-//! The tests that need Apple's file run only when `RAINBOW_MINI_2G_STOCK` names `iPod_7.1.4.1.ipsw` or the
-//! `Firmware-7.2.6.1` inside it, and skip otherwise. They build the disk image under the target folder and delete
-//! it when they pass. The release is made up, since rainbos-mini has none yet.
+//! These tests need Apple's file, which CI doesn't have, so they are ignored unless asked for:
+//!
+//! ```sh
+//! RAINBOW_MINI_2G_STOCK=~/ipod-research/mini-2g/stock/iPod_7.1.4.1.ipsw \
+//!     cargo test -p installer-core --test mini_2g -- --ignored
+//! ```
+//!
+//! `RAINBOW_MINI_2G_STOCK` names `iPod_7.1.4.1.ipsw` or the `Firmware-7.2.6.1` inside it; asked for without it, they
+//! fail. They build the disk image under the target folder and delete it when they pass. The release is made up,
+//! since rainbos-mini has none yet.
 
 use firmware_format::parse;
 use injector::disk::{partition_device, read_head};
@@ -32,14 +39,13 @@ fn mini() -> Model {
     model::all().into_iter().find(|m| m.id == "ipod-mini-2g").expect("the mini 2G has an entry")
 }
 
-/// Apple's mini 2G stock binary, from the file `RAINBOW_MINI_2G_STOCK` names, or `None` to skip.
-fn apple_stock() -> Option<(PathBuf, Vec<u8>)> {
-    let Some(path) = std::env::var_os("RAINBOW_MINI_2G_STOCK").map(PathBuf::from) else {
-        eprintln!("skipped: set RAINBOW_MINI_2G_STOCK to Apple's iPod_7.1.4.1.ipsw or Firmware-7.2.6.1");
-        return None;
-    };
+/// Apple's mini 2G stock binary, from the file `RAINBOW_MINI_2G_STOCK` names.
+fn apple_stock() -> (PathBuf, Vec<u8>) {
+    let path = std::env::var_os("RAINBOW_MINI_2G_STOCK")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("set RAINBOW_MINI_2G_STOCK to Apple's iPod_7.1.4.1.ipsw or Firmware-7.2.6.1"));
     let binary = stock::load(&path, &mini()).unwrap();
-    Some((path, binary))
+    (path, binary)
 }
 
 fn folder(name: &str) -> PathBuf {
@@ -172,8 +178,9 @@ fn osos_sha(area: &[u8]) -> String {
 }
 
 #[test]
+#[ignore = "needs Apple's mini 2G restore image; see the module's comment"]
 fn recognises_a_disk_built_from_apples_restore_image_as_a_mini_2g() {
-    let Some((_, binary)) = apple_stock() else { return };
+    let (_, binary) = apple_stock();
     let dir = folder("recognised");
     let path = dir.join("disk.img");
     fs::write(&path, disk_image(&binary)).unwrap();
@@ -192,19 +199,27 @@ fn recognises_a_disk_built_from_apples_restore_image_as_a_mini_2g() {
     let without: Vec<Model> = model::all().into_iter().filter(|m| m.id != "ipod-mini-2g").collect();
     let r = watch(&path, MINI_USB, without, &state, None);
     assert_eq!((r.refusal, r.player.model.as_str()), (Some(Refusal::UnsupportedModel), "iPod mini"));
-    // The mini's firmware under the 4G mono's USB identity is not the 4G mono's build.
-    assert_eq!(watch(&path, 0x1203, model::all(), &state, None).refusal, Some(Refusal::EarlierBuild));
-    // A mini 1G, with the same USB identity and another build, is refused for its build.
+    // The mini's firmware under the 4G mono's USB identity is another model's.
+    assert_eq!(watch(&path, 0x1203, model::all(), &state, None).refusal, Some(Refusal::UnsupportedModel));
+    // An earlier mini 2G build is refused for its build, so the person updates it in Apple's app.
+    let mut earlier = binary.clone();
+    earlier[0x4200 + 32..0x4200 + 36].copy_from_slice(&0x700au32.to_le_bytes());
+    fs::write(&path, disk_image(&earlier)).unwrap();
+    assert_eq!(watch(&path, MINI_USB, model::all(), &state, None).refusal, Some(Refusal::EarlierBuild));
+    // A mini 1G shares the USB identity, but its directory version's high byte, 0x40, is another model's: no update
+    // makes it a mini 2G, so it is refused as a model RainbOS doesn't run on, named as an iPod mini.
     let mut first_gen = binary.clone();
     first_gen[0x4200 + 32..0x4200 + 36].copy_from_slice(&0x400bu32.to_le_bytes());
     fs::write(&path, disk_image(&first_gen)).unwrap();
-    assert_eq!(watch(&path, MINI_USB, model::all(), &state, None).refusal, Some(Refusal::EarlierBuild));
+    let r = watch(&path, MINI_USB, model::all(), &state, None);
+    assert_eq!((r.refusal, r.player.model.as_str()), (Some(Refusal::UnsupportedModel), "iPod mini"));
     fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
+#[ignore = "needs Apple's mini 2G restore image; see the module's comment"]
 fn installs_updates_and_restores_on_a_disk_built_from_apples_restore_image() {
-    let Some((_, binary)) = apple_stock() else { return };
+    let (_, binary) = apple_stock();
     let m = mini();
     let dir = folder("round-trip");
     let path = dir.join("disk.img");
@@ -284,8 +299,9 @@ fn installs_updates_and_restores_on_a_disk_built_from_apples_restore_image() {
 }
 
 #[test]
+#[ignore = "needs Apple's mini 2G restore image; see the module's comment"]
 fn the_stock_check_takes_apples_restore_image_and_its_binary_and_refuses_another_models() {
-    let Some((path, binary)) = apple_stock() else { return };
+    let (path, binary) = apple_stock();
     let (m, mono) = (mini(), Model::ipod_4g_mono());
     let dir = folder("stock");
     let plain = dir.join("Firmware-7.2.6.1");

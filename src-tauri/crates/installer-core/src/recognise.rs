@@ -36,18 +36,18 @@ pub fn by_usb<'a>(usb: &Identity, models: &'a [Model]) -> Vec<&'a Model> {
 
 /// Picks among the entries a player's USB identity belongs to the first whose build its firmware area holds, as
 /// `firmware` judges it. `area` reads the firmware area where an entry places it. When no entry's build is there,
-/// the first entry's refusal is the answer.
+/// the first entry's refusal is the answer, unless it only says the area is another model's: then the first refusal
+/// that says more, such as an earlier build of a later candidate's model, is.
 pub fn by_firmware<'a>(
     candidates: &[&'a Model],
     mut area: impl FnMut(&Model) -> Result<Vec<u8>, Refusal>,
 ) -> Result<(&'a Model, Firmware), Refusal> {
-    let mut refused = None;
+    let mut refused: Option<Refusal> = None;
     for &m in candidates {
         match area(m).and_then(|a| firmware(&a, m)) {
             Ok(f) => return Ok((m, f)),
-            Err(r) => {
-                refused.get_or_insert(r);
-            }
+            Err(r) if refused.as_ref().is_none_or(|was| *was == Refusal::UnsupportedModel) => refused = Some(r),
+            Err(_) => {}
         }
     }
     Err(refused.unwrap_or(Refusal::UnsupportedModel))
@@ -336,6 +336,12 @@ pub fn firmware(area: &[u8], model: &Model) -> Result<Firmware, Refusal> {
     if osos.data().end > area.len() || aupd.extent().end > area.len() {
         return Err(layout("its directory places an image past the end of the firmware area"));
     }
+    // The directory version's high byte names the model, as Rockbox reads it: 0x50 the 4G mono, 0x70 the mini 2G. A
+    // player sharing a USB identity with the entry's model but not its byte, such as a mini 1G beside the mini 2G,
+    // is another model, which no update from Apple turns into this one.
+    if osos.version >> 8 != model.directory_version >> 8 {
+        return Err(Refusal::UnsupportedModel);
+    }
     if osos.version != model.directory_version || sha256_hex(&area[aupd.extent()]) != model.stock_aupd_sha256 {
         return Err(Refusal::EarlierBuild);
     }
@@ -468,8 +474,13 @@ mod tests {
         let picked = |area: Vec<u8>| by_firmware(&both, |_| Ok(area.clone())).map(|(m, _)| m.name.clone());
         assert_eq!(picked(synthetic::stock()).as_deref(), Ok("iPod 4th generation (mono)"));
         assert_eq!(picked(stock_at(0x6001)).as_deref(), Ok("Made-up iPod"));
-        // Neither build: the first entry's refusal.
+        // Neither build: the first entry's refusal, unless that only says the area is another model's.
         assert_eq!(picked(stock_at(0x500a)), Err(Refusal::EarlierBuild));
+        assert_eq!(picked(stock_at(0x6000)), Err(Refusal::EarlierBuild));
+        let twin_first = [&twin, &mono];
+        assert_eq!(by_firmware(&twin_first, |_| Ok(stock_at(0x500a))).map(|_| ()), Err(Refusal::EarlierBuild));
+        // Neither model: a player that shares their USB identity, as a mini 1G shares the mini 2G's.
+        assert_eq!(picked(stock_at(0x400b)), Err(Refusal::UnsupportedModel));
         assert_eq!(by_firmware(&[], |_| unreachable!()).map(|(m, _)| m.name.clone()), Err(Refusal::UnsupportedModel));
     }
 
@@ -728,6 +739,13 @@ mod tests {
         let mut b = synthetic::stock();
         b[0x6000 + 0x300] ^= 1;
         assert_eq!(firmware(&b, &m), Err(Refusal::EarlierBuild));
+    }
+
+    #[test]
+    fn refuses_another_models_directory_as_another_model() {
+        let mut a = synthetic::stock();
+        a[0x4200 + 32..0x4200 + 36].copy_from_slice(&0x700bu32.to_le_bytes());
+        assert_eq!(firmware(&a, &model()), Err(Refusal::UnsupportedModel));
     }
 
     #[test]

@@ -172,7 +172,13 @@ impl<C: Computer> Watcher<C> {
                 }
                 Report { player, refusal: None, reading: false }
             }
-            Err(r) => Report { player, refusal: Some(r), reading: false },
+            Err(r) => {
+                // Its firmware is another model's, which shares the USB identity: name it as the USB identity does.
+                if r == Refusal::UnsupportedModel {
+                    player.model = ipod_model(d.usb.product).into();
+                }
+                Report { player, refusal: Some(r), reading: false }
+            }
         }
     }
 
@@ -427,8 +433,8 @@ mod tests {
     #[test]
     fn refuses_a_second_models_player_whose_firmware_directory_is_not_its_build() {
         let models = vec![model(), made_up()];
-        // The 4G mono's directory version, on a player whose USB identity is the made-up model's.
-        let (mac, mut w) = setup_with("made-up-other-build", synthetic::stock(), models.clone());
+        // An earlier build of the made-up model, on a player whose USB identity is the made-up model's.
+        let (mac, mut w) = setup_with("made-up-other-build", stock_at(0x6000), models.clone());
         mac.attached.borrow_mut().push(ipod(0x12ff));
         let r = last(&poll(&mut w));
         assert_eq!((r.refusal.clone(), r.player.model.as_str()), (Some(Refusal::EarlierBuild), "Made-up iPod"));
@@ -446,10 +452,12 @@ mod tests {
         assert_eq!((r.refusal.clone(), r.player.model.as_str()), (None, "iPod 4th generation (mono)"));
         assert_eq!(r.entry(&models).map(|m| m.name.as_str()), Some("iPod 4th generation (mono)"));
 
-        // The made-up model's build on a 4G mono is not the 4G mono's.
+        // The made-up model's firmware under the 4G mono's USB identity is another model, named by that identity.
         let (mac, mut w) = setup_with("mono-other-build", stock_at(0x6001), models.clone());
         mac.attached.borrow_mut().push(ipod(0x1203));
-        assert_eq!(last(&poll(&mut w)).refusal, Some(Refusal::EarlierBuild));
+        let r = last(&poll(&mut w));
+        assert_eq!((r.refusal.clone(), r.player.model.as_str()), (Some(Refusal::UnsupportedModel), "iPod 4th generation"));
+        assert!(r.entry(&models).is_none());
     }
 
     #[test]
