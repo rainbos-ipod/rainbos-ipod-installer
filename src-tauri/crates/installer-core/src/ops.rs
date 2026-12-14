@@ -51,10 +51,10 @@ pub fn write_image(
     if osos.version != model.directory_version {
         return Err(format!("the image to write is not {}", model.build));
     }
-    if !checks::same_aupd(intended, &current, sector)? {
+    if !checks::same_aupd_in(intended, &current, sector)? {
         return Err("the image to write carries a different aupd from the player's; it was not built for this player".into());
     }
-    if checks::rockbox_loader(&current, sector)? && !checks::rockbox_loader(intended, sector)? && !remove_rockbox {
+    if checks::rockbox_loader_in(&current, sector)? && !checks::rockbox_loader_in(intended, sector)? && !remove_rockbox {
         return Err(
             "the player has a Rockbox boot loader, and this write removes it; Rockbox will no longer start until \
              its loader is installed again. Pass --remove-rockbox to agree"

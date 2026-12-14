@@ -22,7 +22,9 @@ use installer_core::model::{self, Model};
 use installer_core::stock::{self, sha256_hex, StockError};
 use installer_core::usb::Identity;
 use installer_core::recognise::{self, Refusal};
+use installer_core::watch::{Computer, Described, Report, UsbDisk, Watcher};
 use installer_core::{recover, release};
+use std::io;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -185,10 +187,12 @@ fn pick(disk: &[u8]) -> Result<String, Refusal> {
     recognise::by_firmware(&[&five, &late], read).map(|(m, _)| m.id.clone())
 }
 
-/// A disk of `sector`-byte sectors holding `area` as its firmware partition, a stand-in stock binary.
+/// A disk of `sector`-byte sectors holding `area` as its firmware partition, a stand-in stock binary. The partition
+/// starts at sector 17, so that on a 2048-byte disk the 5G's entry, reading it at a quarter of its offset, reads at
+/// an offset that isn't a whole device sector.
 fn synthetic_disk(area: &[u8], sector: usize) -> Vec<u8> {
-    let mut d = vec![0u8; disk::HEAD.max(sector) + area.len() + 64 * sector];
-    let start = disk::HEAD.max(sector) / sector;
+    let start = 17 * 2048 / sector;
+    let mut d = vec![0u8; start * sector + area.len() + 64 * sector];
     for (n, (kind, lba, len)) in [(0u8, start, area.len() / sector), (0x0b, start + area.len() / sector, 64)].into_iter().enumerate() {
         let e = 0x1be + n * 16;
         d[e + 4] = kind;
@@ -213,6 +217,77 @@ fn a_video_on_another_build_is_told_to_update_and_another_model_is_refused_as_on
         other[0x4200 + n * 40 + 32..0x4200 + n * 40 + 36].copy_from_slice(&0x500bu32.to_le_bytes());
     }
     assert_ne!(pick(&synthetic_disk(&other, 512)), Err(Refusal::EarlierBuild));
+}
+
+/// A raw disk of `block`-byte sectors in memory, which, like `/dev/rdisk` or a Windows physical drive, refuses a
+/// read that doesn't start and end on a sector.
+struct RawDisk {
+    bytes: Vec<u8>,
+    block: usize,
+}
+
+impl BlockDevice for RawDisk {
+    fn len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        if offset as usize % self.block != 0 || buf.len() % self.block != 0 {
+            return Err(io::Error::from_raw_os_error(22));
+        }
+        buf.copy_from_slice(&self.bytes[offset as usize..offset as usize + buf.len()]);
+        Ok(())
+    }
+    fn write_at(&mut self, _: u64, _: &[u8]) -> io::Result<()> {
+        unreachable!("the watcher only reads")
+    }
+    fn sync(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The computer with one Video attached whose raw disk holds `disk` in `block`-byte sectors.
+struct Attached {
+    disk: Vec<u8>,
+    block: usize,
+}
+
+impl Computer for Attached {
+    fn ipods(&self) -> Result<Vec<UsbDisk>, String> {
+        let usb = Identity { vendor: 0x05ac, product: 0x1209, name: "iPod".into() };
+        Ok(vec![UsbDisk { bsd: "disk4".into(), usb, serial: Some("000A27001C5E".into()) }])
+    }
+    fn describe(&self, _: &UsbDisk) -> Described {
+        Described { size: 30_000_000_000, name: Some("Kim's Video".into()), software: None, rainbos: None }
+    }
+    fn open(&self, _: &UsbDisk, _: u64) -> Result<Box<dyn BlockDevice>, String> {
+        Ok(Box::new(RawDisk { bytes: self.disk.clone(), block: self.block }))
+    }
+}
+
+/// What the watcher reports for `disk` attached as a raw disk of `block`-byte sectors, among every entry.
+fn watch(disk: Vec<u8>, block: usize, state: &Path) -> Report {
+    let mut w = Watcher::new(Attached { disk, block }, model::all(), state.into());
+    let mut reports = Vec::new();
+    w.poll(&mut |r| reports.push(r));
+    reports.pop().flatten().expect("a report")
+}
+
+#[test]
+fn a_5_5g_on_another_build_is_told_to_update_though_the_5gs_misaligned_read_fails() {
+    let state = folder("watch-earlier");
+    let disk = synthetic_disk(&synthetic::video(2048, true), 2048);
+    let entries: Vec<Model> = vec![entry("ipod-video-5g")];
+    let five_only = recognise::by_firmware(&entries.iter().collect::<Vec<_>>(), |m| {
+        let l = recognise::disk_layout(&disk[..disk::HEAD], m)?;
+        let mut area = vec![0u8; l.firmware.sectors as usize * 512];
+        RawDisk { bytes: disk.clone(), block: 2048 }
+            .read_at(l.firmware.start_lba as u64 * 512, &mut area)
+            .map(|()| area)
+            .map_err(|e| Refusal::Unreadable { detail: e.to_string() })
+    });
+    assert!(matches!(five_only, Err(Refusal::Unreadable { .. })), "{five_only:?}");
+    assert_eq!(watch(disk, 2048, &state).refusal, Some(Refusal::EarlierBuild));
+    fs::remove_dir_all(&state).unwrap();
 }
 
 /// Everything the Video does on its own stock image, for the entry `id` and the file in `var`.
@@ -245,6 +320,8 @@ fn round_trip(id: &str, other: &str, var: &str) {
     assert_eq!(picked.id, model.id);
     assert!(firmware.stock_osos && !firmware.rockbox);
     assert!(recognise::firmware(&read(&other).unwrap(), &other).is_err());
+    let report = watch(original.clone(), model.sector(), &state);
+    assert_eq!((report.refusal, report.player.model.as_str()), (None, model.name.as_str()));
 
     let before = disk.area();
     let before_dir = parse_in(&before, model.sector()).unwrap();

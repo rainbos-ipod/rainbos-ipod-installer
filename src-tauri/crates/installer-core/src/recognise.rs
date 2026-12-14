@@ -38,8 +38,9 @@ pub fn by_usb<'a>(usb: &Identity, models: &'a [Model]) -> Vec<&'a Model> {
 /// `firmware` judges it. `area` reads the firmware area where an entry places it. When no entry's build is there,
 /// the first entry's refusal is the answer, unless it only says the area is another model's: then the first refusal
 /// that says more, such as an earlier build of a later candidate's model, is. An earlier build also says more than
-/// an unexpected layout, which is what an entry that reads the area in the wrong place finds: a 5.5G Video on an
-/// earlier build is read by the 5G's entry at a quarter of its offset first.
+/// an unexpected layout or a failed read, which is what an entry that reads the area in the wrong place finds: a
+/// 5.5G Video's disk is read by the 5G's entry first, at a quarter of its offset, which a raw device of 2048-byte
+/// blocks refuses to read at all.
 pub fn by_firmware<'a>(
     candidates: &[&'a Model],
     mut area: impl FnMut(&Model) -> Result<Vec<u8>, Refusal>,
@@ -57,7 +58,7 @@ pub fn by_firmware<'a>(
 
 fn says_more(r: &Refusal, was: &Refusal) -> bool {
     *was == Refusal::UnsupportedModel
-        || (*r == Refusal::EarlierBuild && matches!(was, Refusal::UnexpectedLayout { .. }))
+        || (*r == Refusal::EarlierBuild && matches!(was, Refusal::UnexpectedLayout { .. } | Refusal::Unreadable { .. }))
 }
 
 /// Whether a USB identity is an iPod in disk mode: Apple's vendor id and a product id in the iPods' range.
@@ -369,7 +370,7 @@ pub fn firmware(area: &[u8], model: &Model) -> Result<Firmware, Refusal> {
     }
     let osos_sha256 = sha256_hex(&area[osos.data()]);
     Ok(Firmware {
-        rockbox: checks::rockbox_loader(area, model.sector()).map_err(layout)?,
+        rockbox: checks::rockbox_loader_in(area, model.sector()).map_err(layout)?,
         stock_osos: osos_sha256 == model.stock_osos_sha256,
         osos_sha256,
     })

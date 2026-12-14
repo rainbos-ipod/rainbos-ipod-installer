@@ -25,24 +25,33 @@ pub fn player(area: &[u8], stock: &[u8], model: &Model) -> Result<Player, String
             osos.version, model.build, model.directory_version
         ));
     }
-    if !same_aupd(area, stock, model.sector())? {
+    if !same_aupd_in(area, stock, model.sector())? {
         return Err(format!(
             "the player's aupd is not the one in {}, so it is not on the supported build; update it with Apple's tools first",
             model.build
         ));
     }
-    Ok(Player { osos, aupd, rockbox_loader: rockbox_loader(area, model.sector())? })
+    Ok(Player { osos, aupd, rockbox_loader: rockbox_loader_in(area, model.sector())? })
 }
 
-/// Whether `osos` carries a Rockbox chain loader: a non-zero entry point and the loader's own message. `sector` is
-/// the model's device block size.
-pub fn rockbox_loader(area: &[u8], sector: usize) -> Result<bool, String> {
+/// Whether `osos` carries a Rockbox chain loader: a non-zero entry point and the loader's own message.
+pub fn rockbox_loader(area: &[u8]) -> Result<bool, String> {
+    rockbox_loader_in(area, firmware_format::IMAGE_BASE)
+}
+
+/// `rockbox_loader` for an area laid out for the model's `sector`-byte device sectors.
+pub fn rockbox_loader_in(area: &[u8], sector: usize) -> Result<bool, String> {
     let (osos, _) = images(area, sector)?;
     Ok(osos.entry != 0 && contains(&area[osos.data()], b"Loading Rockbox"))
 }
 
 /// Whether two areas hold the same `aupd` bytes, its leading block included, wherever each places it.
-pub fn same_aupd(a: &[u8], b: &[u8], sector: usize) -> Result<bool, String> {
+pub fn same_aupd(a: &[u8], b: &[u8]) -> Result<bool, String> {
+    same_aupd_in(a, b, firmware_format::IMAGE_BASE)
+}
+
+/// `same_aupd` for areas laid out for the model's `sector`-byte device sectors.
+pub fn same_aupd_in(a: &[u8], b: &[u8], sector: usize) -> Result<bool, String> {
     let (_, x) = images(a, sector)?;
     let (_, y) = images(b, sector)?;
     Ok(a[x.extent()] == b[y.extent()])
