@@ -104,6 +104,12 @@ export type State = {
   restored: boolean;
   /** Something to know about the last write, which worked, such as a RainbOS folder a restore couldn't remove. */
   note: string | null;
+  /** True when the player is currently connected (becomes false after an automatic eject on Done). */
+  connected: boolean;
+  /** True when the automatic eject after the last write failed and the volume is still mounted. */
+  ejectFailed: boolean;
+  /** True while retrying an eject from the Done screen. */
+  ejecting: boolean;
   problem: string | null;
   /** What the music library check found, or null before it answers or when it couldn't. */
   music: MusicCheck | null;
@@ -147,6 +153,9 @@ const initial: State = {
   restoring: false,
   restored: false,
   note: null,
+  connected: false,
+  ejectFailed: false,
+  ejecting: false,
   problem: null,
   music: null,
   repairingMusic: false,
@@ -173,13 +182,17 @@ export function createInstaller(backend: Backend) {
   const fail = (e: unknown) => set({ phase: "failed", problem: message(e), restoring: false });
 
   // Copies the back end can't list are not offered; looking for them never holds anything up.
-  function findBackups(playerId: string, gen: number) {
-    backend.findBackups(playerId).then((backups) => gen === generation && set({ backups }), () => {});
+  function findBackups(playerId: string, gen: number, keepExisting = false) {
+    backend.findBackups(playerId).then((backups) => {
+      if (gen !== generation) return;
+      if (keepExisting && !backups.length) return;
+      set({ backups });
+    }, () => {});
   }
 
   async function arrived(report: PlayerReport, gen: number, replaceRockbox = false) {
     const { player, refusal } = report;
-    const fresh = { ...initial, models: state.models };
+    const fresh = { ...initial, models: state.models, connected: true };
     if (report.reading) return set({ ...fresh, phase: "reading", player });
     // A half-written firmware area can read as a refusal, so an unfinished install is looked for first. Only a
     // model we don't support, or a player that couldn't be read, is refused without asking.
@@ -225,8 +238,17 @@ export function createInstaller(backend: Backend) {
     current = report;
     // A write under way reports its own end, unplugged or not.
     if (state.phase === "installing" || state.restoring) return;
+    // After a successful write, ejecting makes the player leave; keep the Done (or Restore) screen up until
+    // Start again or another player arrives.
+    if (!report && (state.phase === "done" || state.phase === "restore")) {
+      if (state.connected) set({ connected: false });
+      return;
+    }
     // The same player again changes nothing on screen, unless it has just been read; Start again looks at it afresh.
-    if (samePlayer && state.phase !== "waiting" && (state.phase !== "reading" || report.reading)) return;
+    if (samePlayer && state.phase !== "waiting" && (state.phase !== "reading" || report.reading)) {
+      if (!state.connected) set({ connected: true });
+      return;
+    }
     if (report && report.player.id === dismissed) return;
     dismissed = null;
     generation++;
@@ -260,13 +282,25 @@ export function createInstaller(backend: Backend) {
     const request = { playerId: player.id, stockPath: stock.file.path, extensions: chosen, update, removeRockbox: player.rockbox };
     const gen = generation;
     // An install that wrote the firmware saved a copy first, which can be put back from Done.
-    void run((p) => backend.install(request, p), { restored: false }).then(() => findBackups(player.id, gen));
+    // Keep any already-listed copies if the player has already left from the automatic eject.
+    void run((p) => backend.install(request, p), { restored: false }).then(() => findBackups(player.id, gen, true));
   }
 
   async function run(work: (onProgress: (p: Progress) => void) => Promise<Outcome>, done: Partial<State>) {
     try {
       const outcome = await work((progress) => set({ progress }));
-      if (outcome.ok) set({ phase: "done", restoring: false, confirmingRestore: false, art: outcome.art ?? null, note: outcome.note ?? null, ...done });
+      if (outcome.ok)
+        set({
+          phase: "done",
+          restoring: false,
+          confirmingRestore: false,
+          art: outcome.art ?? null,
+          note: outcome.note ?? null,
+          ejectFailed: !!outcome.ejectFailed,
+          ejecting: false,
+          connected: !!current,
+          ...done,
+        });
       else set({ phase: "failed", problem: outcome.message, restoring: false, confirmingRestore: false });
     } catch (e) {
       fail(e);
@@ -409,7 +443,7 @@ export function createInstaller(backend: Backend) {
     /** Once confirmed: write the saved copy back, the unfinished install's or the one chosen. */
     restore() {
       const { player, phase } = state;
-      if (!player || state.restoring) return;
+      if (!player || state.restoring || !state.connected) return;
       let request: RestoreRequest;
       if (phase === "interrupted" && state.confirmingRestore)
         request = { playerId: player.id, backup: null, removeRainbos: false };
@@ -418,6 +452,28 @@ export function createInstaller(backend: Backend) {
       else return;
       set({ restoring: true, progress: null });
       void run((p) => backend.restoreBackup(request, p), { restored: true });
+    },
+    /** From Done when the automatic eject failed: retry ejecting without writing anything. */
+    retryEject() {
+      const { player, phase, ejectFailed, ejecting } = state;
+      if (phase !== "done" || !player || !ejectFailed || ejecting) return;
+      const gen = generation;
+      set({ ejecting: true });
+      void backend
+        .ejectPlayer(player.id)
+        .then((outcome) => {
+          if (gen !== generation || state.phase !== "done") return;
+          if (outcome.ok && !outcome.ejectFailed) set({ ejectFailed: false, ejecting: false, note: null });
+          else
+            set({
+              ejectFailed: true,
+              ejecting: false,
+              note: outcome.ok ? (outcome.note ?? state.note) : outcome.message,
+            });
+        })
+        .catch((e) => {
+          if (gen === generation && state.phase === "done") set({ ejecting: false, note: message(e) });
+        });
     },
     /** From the Rockbox question: go on, replacing the loader when RainbOS is installed. */
     replaceRockbox() {

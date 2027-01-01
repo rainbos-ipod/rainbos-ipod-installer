@@ -1080,4 +1080,49 @@ describe("the music library's sizes", () => {
     expect(state().phase).toBe("confirm");
     await settle();
   });
+
+  it("keeps the Done screen and saved copies after an automatic eject removes the player, and retries a failed eject", async () => {
+    let reportChange: ((r: PlayerReport | null) => void) | null = null;
+    const mock = createMockBackend("update");
+    const backend: Backend = {
+      ...mock,
+      watchPlayer(onChange) {
+        reportChange = onChange;
+        return mock.watchPlayer(onChange);
+      },
+      install: async () => ({ ok: true, ejectFailed: true, note: "Spotlight is using your iPod." }),
+      ejectPlayer: async () => ({ ok: true }),
+    };
+    await arrive("update", backend);
+    installer.review();
+    await settle();
+    installer.install();
+    installer.agree();
+    await settle();
+
+    expect(state().phase).toBe("done");
+    expect(state().ejectFailed).toBe(true);
+    expect(state().note).toBe("Spotlight is using your iPod.");
+    const copiesBefore = state().backups.length;
+    expect(copiesBefore).toBeGreaterThan(0);
+
+    // Retry eject succeeds without writing anything.
+    installer.retryEject();
+    await settle();
+    expect(state().phase).toBe("done");
+    expect(state().ejectFailed).toBe(false);
+    expect(state().note).toBeNull();
+
+    // Watcher reports the player left after eject: Done stays up and keeps its saved copies.
+    reportChange!(null);
+    await settle();
+    expect(state().phase).toBe("done");
+    expect(state().connected).toBe(false);
+    expect(state().backups.length).toBe(copiesBefore);
+
+    // Choosing Put back a saved copy with no player attached stays on restore and asks to plug in the iPod.
+    installer.chooseRestore();
+    expect(state().phase).toBe("restore");
+    expect(screenFor(state(), null).caption).toBe("Plug in your iPod to put a saved copy back.");
+  });
 });

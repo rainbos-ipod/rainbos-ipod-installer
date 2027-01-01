@@ -151,6 +151,45 @@ pub fn unmount_while_busy(
     }
 }
 
+/// Ejects a disk with `eject`, trying again after `wait` while a program holds a volume, `tries` times in all.
+/// A volume that stays held returns a message naming who holds it and telling the person it is still mounted.
+pub fn eject_while_busy(
+    tries: usize,
+    waited: &str,
+    mut eject: impl FnMut() -> Result<(), String>,
+    mut wait: impl FnMut(),
+) -> Result<(), String> {
+    let mut left = tries.max(1);
+    loop {
+        let said = match eject() {
+            Ok(()) => return Ok(()),
+            Err(e) => e,
+        };
+        let Some(program) = busy_in(&said) else {
+            return Err(format!("{said}. Your iPod is still mounted; eject it in Finder before unplugging."));
+        };
+        left -= 1;
+        if left > 0 {
+            wait();
+            continue;
+        }
+        return Err(match program {
+            Some(p) if SPOTLIGHT.contains(&p.as_str()) => format!(
+                "Spotlight is still reading your iPod, so macOS couldn't eject it (tried for {waited}). \
+                 It is still mounted; wait a moment and try again, or eject it in Finder before unplugging."
+            ),
+            Some(p) => format!(
+                "{p} is using your iPod, so macOS couldn't eject it (tried for {waited}). \
+                 Close its files on the iPod and try again, or eject it in Finder before unplugging."
+            ),
+            None => format!(
+                "A program is using your iPod, so macOS couldn't eject it (tried for {waited}). \
+                 Close any files open on the iPod and try again, or eject it in Finder before unplugging."
+            ),
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,6 +298,25 @@ mod tests {
         assert!(run(&[Err(busy), Err(busy), Err(busy)]).0.unwrap_err().starts_with("a program is using"));
         // Any other failure is not tried again.
         assert_eq!(run(&[Err("Could not find disk: disk9")]), (Err("Could not find disk: disk9".into()), 1, 0));
+    }
+
+    #[test]
+    fn tries_ejecting_again_while_busy_then_names_who_holds_it() {
+        let mut answers = [Err(DISSENTED), Ok(())].into_iter();
+        let (mut tried, mut waits) = (0, 0);
+        let ok = eject_while_busy(
+            3,
+            "4 seconds",
+            || {
+                tried += 1;
+                answers.next().unwrap().map_err(str::to_owned)
+            },
+            || waits += 1,
+        );
+        assert_eq!((ok, tried, waits), (Ok(()), 2, 1));
+
+        let err = eject_while_busy(2, "2 seconds", || Err(DISSENTED.to_string()), || ()).unwrap_err();
+        assert!(err.contains("Spotlight") && err.contains("still mounted") && err.contains("Finder"), "{err}");
     }
 
     #[test]

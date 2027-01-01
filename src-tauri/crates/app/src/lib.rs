@@ -31,6 +31,7 @@ pub fn run() {
             commands::restore_backup,
             commands::find_backups,
             commands::backup_folder,
+            commands::eject_player,
         ])
         .run(tauri::generate_context!())
         .expect("the installer's window opens");

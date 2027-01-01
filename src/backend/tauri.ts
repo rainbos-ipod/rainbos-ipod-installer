@@ -25,6 +25,7 @@ export const BUILT: readonly Command[] = [
   "restoreBackup",
   "backupFolder",
   "findBackups",
+  "ejectPlayer",
   "checkUpdate",
   "installUpdate",
 ];
@@ -69,6 +70,7 @@ export const tauriBackend: Backend = {
     channel.onmessage = onProgress;
     return invoke("restore_backup", { request, onProgress: channel });
   },
+  ejectPlayer: (playerId) => invoke("eject_player", { playerId }),
   // Tauri's updater plugin checks the manifest, downloads, checks the signature against the public key in
   // tauri.conf.json and installs. On Windows the .msi's installer closes the app and opens it again itself.
   async checkUpdate() {

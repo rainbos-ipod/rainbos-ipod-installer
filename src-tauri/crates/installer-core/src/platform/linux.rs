@@ -268,6 +268,46 @@ impl Disk for LinuxDisk {
         self.unmounted = false;
         writable(&self.name, &self.model)
     }
+
+    fn eject(&mut self) -> Result<(), String> {
+        // Retry unmounting briefly while a desktop indexer or file manager finishes reading.
+        let mut last_err = None;
+        for attempt in 0..5 {
+            match unmount_disk(&self.name) {
+                Ok(()) => {
+                    last_err = None;
+                    break;
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    if attempt < 4 {
+                        std::thread::sleep(Duration::from_secs(2));
+                    }
+                }
+            }
+        }
+        if let Some(e) = last_err {
+            let _ = mount_disk(&self.name);
+            self.unmounted = false;
+            return Err(format!(
+                "Linux couldn't unmount your iPod ({e}). It is still mounted; close any files open on it and try again, \
+                 or eject it in your file manager before unplugging."
+            ));
+        }
+        if let Err(e) = udisks::eject(&self.name) {
+            if !matches!(e, udisks::Failure::Unreachable(_) | udisks::Failure::AsAsked) {
+                let _ = mount_disk(&self.name);
+                self.unmounted = false;
+                return Err(format!(
+                    "Linux couldn't eject your iPod ({}). It is still mounted; try again, \
+                     or eject it in your file manager before unplugging.",
+                    e.say(&self.name, "eject")
+                ));
+            }
+        }
+        self.unmounted = false;
+        Ok(())
+    }
 }
 
 /// Where the disk `name`'s music volume is mounted read-write. A read-only HFS+ mount that `hfs_volume` says may be
@@ -337,7 +377,9 @@ mod udisks {
 
     const SERVICE: &str = "org.freedesktop.UDisks2";
     const BLOCK: &str = "org.freedesktop.UDisks2.Block";
+    const DRIVE: &str = "org.freedesktop.UDisks2.Drive";
     const FILESYSTEM: &str = "org.freedesktop.UDisks2.Filesystem";
+    const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
     pub enum Failure {
         /// The person declined, or polkit had no way to ask them.
@@ -416,6 +458,25 @@ mod udisks {
 
     pub fn unmount(device: &str) -> Result<(), Failure> {
         match call(device, FILESYSTEM, "Unmount", &(no_options(),)) {
+            Err(Failure::AsAsked) => Ok(()),
+            r => r.map(drop),
+        }
+    }
+
+    /// Asks udisks to eject the drive that backs `/dev/<device>`, if it has one (loop devices have Drive="/").
+    pub fn eject(device: &str) -> Result<(), Failure> {
+        let bus = Connection::system().map_err(|e| Failure::Unreachable(e.to_string()))?;
+        let reply = bus
+            .call_method(Some(SERVICE), udisks_path(device).as_str(), Some(PROPERTIES), "Get", &(BLOCK, "Drive"))
+            .map_err(failure)?;
+        let drive: zbus::zvariant::OwnedValue = reply.body().deserialize().map_err(|e| Failure::Other(e.to_string()))?;
+        let Ok(path) = zbus::zvariant::OwnedObjectPath::try_from(drive) else {
+            return Ok(());
+        };
+        if path.as_str() == "/" {
+            return Ok(());
+        }
+        match bus.call_method(Some(SERVICE), path.as_str(), Some(DRIVE), "Eject", &(no_options(),)) {
             Err(Failure::AsAsked) => Ok(()),
             r => r.map(drop),
         }

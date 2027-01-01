@@ -2,7 +2,7 @@
 
 use crate::stock::{self, StockCheck, StockFile};
 use installer_core::download;
-use installer_core::install::{self, Installed};
+use installer_core::install::{self, Disk, Installed};
 use installer_core::intent;
 use installer_core::model::{self, Model};
 use installer_core::music;
@@ -63,11 +63,18 @@ struct Subscribers {
     current: Option<Report>,
     /// The attached player's disk, which an install opens.
     disk: Option<UsbDisk>,
+    /// The last player id and model seen, so `find_backups` still finds saved copies right after an auto-eject.
+    last_model: Option<(String, Model)>,
     started: bool,
 }
 
 impl Subscribers {
     fn publish(&mut self, report: Option<Report>) {
+        if let Some(r) = &report {
+            if let Some(m) = r.entry(&model::offered()).cloned() {
+                self.last_model = Some((r.player.id.clone(), m));
+            }
+        }
         self.current = report.clone();
         for c in self.channels.values() {
             let _ = c.send(report.clone());
@@ -351,6 +358,7 @@ impl From<&install::Art> for ArtView {
 
 /// The seam's `Outcome`.
 #[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Outcome {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -359,27 +367,35 @@ pub struct Outcome {
     pub art: Option<ArtView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eject_failed: Option<bool>,
 }
 
 impl Outcome {
     fn from<T>(result: Result<T, String>) -> Outcome {
         match result {
-            Ok(_) => Outcome { ok: true, message: None, art: None, note: None },
-            Err(m) => Outcome { ok: false, message: Some(m), art: None, note: None },
+            Ok(_) => Outcome { ok: true, message: None, art: None, note: None, eject_failed: None },
+            Err(m) => Outcome { ok: false, message: Some(m), art: None, note: None, eject_failed: None },
         }
     }
 }
 
-/// A restore that wrote the copy back worked, even when the RainbOS folder it was asked to remove stayed; that
-/// becomes a note, with why.
-fn restore_outcome(result: Result<Option<String>, String>) -> Outcome {
+/// A restore that wrote the copy back worked, even when the RainbOS folder stayed or the eject failed; those
+/// become a note, with why.
+fn restore_outcome(result: Result<(Option<String>, Option<String>), String>) -> Outcome {
     match result {
-        Ok(left) => Outcome {
-            note: left.map(|why| {
-                format!("The RainbOS folder couldn't be removed ({why}). You can delete it in {}.", platform::FILE_MANAGER)
-            }),
-            ..Outcome::from(Ok(()))
-        },
+        Ok((left, eject_err)) => {
+            let mut notes = Vec::new();
+            if let Some(why) = left {
+                notes.push(format!("The RainbOS folder couldn't be removed ({why}). You can delete it in {}.", platform::FILE_MANAGER));
+            }
+            let eject_failed = eject_err.is_some().then_some(true);
+            if let Some(why) = eject_err {
+                notes.push(why);
+            }
+            let note = (!notes.is_empty()).then(|| notes.join("\n\n"));
+            Outcome { note, eject_failed, ..Outcome::from(Ok(())) }
+        }
         Err(m) => Outcome::from::<()>(Err(m)),
     }
 }
@@ -527,7 +543,12 @@ pub async fn install(
     let shared = Arc::clone(&watchers.0);
     let releases = Arc::clone(&releases.0);
     tauri::async_runtime::spawn_blocking(move || match install_now(&request, &on_progress, &shared, &releases) {
-        Ok(art) => Outcome { art: art.as_ref().map(ArtView::from), ..Outcome::from(Ok(())) },
+        Ok((art, eject_err)) => Outcome {
+            art: art.as_ref().map(ArtView::from),
+            eject_failed: eject_err.is_some().then_some(true),
+            note: eject_err,
+            ..Outcome::from(Ok(()))
+        },
         Err(m) => Outcome::from::<()>(Err(m)),
     })
     .await
@@ -548,7 +569,7 @@ fn install_now(
     on_progress: &Channel<Progress>,
     shared: &Mutex<Subscribers>,
     releases: &Mutex<Option<(String, Release)>>,
-) -> Result<Option<install::Art>, String> {
+) -> Result<(Option<install::Art>, Option<String>), String> {
     let (report, disk) = attached(shared, &request.player_id)?;
     let model = entry_of(&report)?;
     let stock = stock::load(Path::new(&request.stock_path), &model)?;
@@ -580,7 +601,8 @@ fn install_now(
         eprintln!("album art was not made: {why}");
     }
     shared.lock().expect("the watchers' lock").publish(Some(after_install(report, &done)));
-    Ok(done.art)
+    let eject_err = target.eject().err();
+    Ok((done.art, eject_err))
 }
 
 /// The seam's `Unfinished`.
@@ -666,16 +688,43 @@ impl From<&recover::Saved> for BackupView {
     }
 }
 
-/// The saved copies of the attached player's software on this computer, newest first, judged against its model.
+/// The saved copies of the attached (or just-ejected) player's software on this computer, newest first, judged
+/// against its model.
 #[tauri::command]
 pub async fn find_backups(player_id: String, watchers: State<'_, Watchers>) -> Result<Vec<BackupView>, String> {
-    let Some(model) = attached_model(&watchers.0, Some(&player_id)) else { return Ok(vec![]) };
+    let model = attached_model(&watchers.0, Some(&player_id)).or_else(|| {
+        watchers.0.lock().expect("the watchers' lock").last_model.as_ref().filter(|(id, _)| id == &player_id).map(|(_, m)| m.clone())
+    });
+    let Some(model) = model else { return Ok(vec![]) };
     Ok(tauri::async_runtime::spawn_blocking(move || {
         let saved = recover::saved(&intent::state_dir(), &player_id, &model);
         saved.iter().map(BackupView::from).collect()
     })
     .await
     .unwrap_or_default())
+}
+
+/// Retries ejecting the attached player without writing anything, when an automatic eject after a write failed.
+#[tauri::command]
+pub async fn eject_player(player_id: String, watchers: State<'_, Watchers>) -> Result<Outcome, String> {
+    let shared = Arc::clone(&watchers.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let (report, disk) = match attached(&shared, &player_id) {
+            Ok(v) => v,
+            Err(_) => return Outcome::from(Ok(())),
+        };
+        let model = match entry_of(&report) {
+            Ok(m) => m,
+            Err(m) => return Outcome::from::<()>(Err(m)),
+        };
+        let mut target = HostDisk::new(&disk.bsd, model);
+        match target.eject() {
+            Ok(()) => Outcome::from(Ok(())),
+            Err(e) => Outcome { note: Some(e), eject_failed: Some(true), ..Outcome::from(Ok(())) },
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// The seam's `RestoreRequest`.
@@ -703,12 +752,12 @@ pub async fn restore_backup(
         .map_err(|e| e.to_string())
 }
 
-/// Writes back, then answers why the RainbOS folder stayed when it was to be removed, or none.
+/// Writes back, then answers why the RainbOS folder stayed (if asked to remove) and why eject failed (if it did).
 fn restore_now(
     request: &RestoreRequest,
     on_progress: &Channel<Progress>,
     shared: &Mutex<Subscribers>,
-) -> Result<Option<String>, String> {
+) -> Result<(Option<String>, Option<String>), String> {
     let player = request.player_id.as_str();
     let (report, disk) = attached(shared, player)?;
     let model = entry_of(&report)?;
@@ -732,7 +781,8 @@ fn restore_now(
         eprintln!("the music volume's temporary files were not deleted: {why}");
     }
     shared.lock().expect("the watchers' lock").publish(Some(after_restore(report, &done)));
-    Ok(done.remove_problem.clone())
+    let eject_err = target.eject().err();
+    Ok((done.remove_problem.clone(), eject_err))
 }
 
 #[cfg(test)]
@@ -866,13 +916,17 @@ mod tests {
         let made = Outcome { art: Some(ArtView::from(&install::Art::Made { with_art: 1, without_art: 780 })), ..Outcome::from(Ok(())) };
         assert_eq!(serde_json::to_value(made).unwrap(), json!({"ok": true, "art": {"kind": "made", "withArt": 1, "withoutArt": 780}}));
         assert_eq!(
-            serde_json::to_value(restore_outcome(Ok(Some("Permission denied".into())))).unwrap(),
+            serde_json::to_value(restore_outcome(Ok((Some("Permission denied".into()), None)))).unwrap(),
             json!({"ok": true, "note": format!(
                 "The RainbOS folder couldn't be removed (Permission denied). You can delete it in {}.",
                 platform::FILE_MANAGER
             )})
         );
-        assert_eq!(serde_json::to_value(restore_outcome(Ok(None))).unwrap(), json!({"ok": true}));
+        assert_eq!(
+            serde_json::to_value(restore_outcome(Ok((None, Some("Spotlight is using your iPod.".into()))))).unwrap(),
+            json!({"ok": true, "note": "Spotlight is using your iPod.", "ejectFailed": true})
+        );
+        assert_eq!(serde_json::to_value(restore_outcome(Ok((None, None)))).unwrap(), json!({"ok": true}));
         let failed = ArtView::from(&install::Art::Failed("no iTunesDB".into()));
         assert_eq!(serde_json::to_value(failed).unwrap(), json!({"kind": "failed", "problem": "no iTunesDB"}));
         let counting = Progress { steps: vec![], done: 5, count: Some(Count { done: 3, total: 781, unit: "albums".into() }) };

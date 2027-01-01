@@ -73,7 +73,7 @@ export default function Action({ state, installer }: { state: State; installer: 
           <button className={quiet} onClick={installer.back}>
             Back
           </button>
-          <button className={restore} onClick={installer.restore} disabled={!state.restoreChoice}>
+          <button className={restore} onClick={installer.restore} disabled={!state.restoreChoice || !state.connected}>
             Write it back
           </button>
         </div>
@@ -155,8 +155,22 @@ export default function Action({ state, installer }: { state: State; installer: 
       );
     }
     case "failed":
-    case "done":
       return (
+        <button className={quiet} onClick={installer.startAgain}>
+          Start again
+        </button>
+      );
+    case "done":
+      return state.ejectFailed ? (
+        <div className="flex gap-3">
+          <button className={quiet} onClick={installer.startAgain}>
+            Start again
+          </button>
+          <button className={main} onClick={installer.retryEject} disabled={state.ejecting}>
+            {state.ejecting ? "Ejecting…" : "Try eject again"}
+          </button>
+        </div>
+      ) : (
         <button className={quiet} onClick={installer.startAgain}>
           Start again
         </button>

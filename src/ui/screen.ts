@@ -106,6 +106,7 @@ export function holdsLabel(b: Backup): string {
 export const takenOn = (b: Backup) => dateTime(b.takenAt, true) ?? "At a time not recorded";
 
 function restoreCaption(s: State, w: Words): string {
+  if (!s.connected) return "Plug in your iPod to put a saved copy back.";
   const b = s.backups.find((x) => x.id === s.restoreChoice);
   const what = b ? `the copy of your iPod's software saved${on(b.takenAt, true)}, which holds ${holdsLabel(b)}` : "a saved copy of your iPod's software";
   const folder = s.removeRainbos ? " The RainbOS folder on it is removed too." : "";
@@ -174,12 +175,15 @@ function artCaption(art: Art | null): string[] {
   return art.withoutArt ? [made, `The other ${art.withoutArt} have no picture in their music files.`] : [made];
 }
 
-function doneCaption(s: State, chosen: Extension[], w: Words): string {
-  const done = `Done. Eject it in ${w.fileManager} and unplug it; it restarts with RainbOS.`;
+function doneCaption(s: State, chosen: Extension[]): string {
+  const done = s.ejectFailed
+    ? "Done. RainbOS is installed, but your iPod couldn't be ejected."
+    : "Done. Your iPod is ejected and safe to unplug; it restarts with RainbOS.";
   const updated = (e: Extension) => ["update", "replace"].includes(changeOf(s, e.id) ?? "");
   // Where values read as places ("Settings › Gapless") or as scopes ("Everywhere"), so each follows its name.
   const lines = chosen.map((e) => `${e.name}${updated(e) ? ", updated" : ""}: ${e.where}.`);
-  return [done, ...lines, ...artCaption(s.art)].join(" ");
+  const body = [done, ...lines, ...artCaption(s.art)].join(" ");
+  return s.note ? `${body}\n\n${s.note}` : body;
 }
 
 const stepLabel = (s: State) => {
@@ -273,8 +277,12 @@ export function screenFor(s: State, peek: string | null, w: Words = HERE): Scree
       return { title: "Stopped", rows: [], caption: s.problem ?? "Something went wrong." };
     case "done":
       return s.restored
-        ? { title: "iPod", rows: MAIN_MENU.slice(0, 3).map((label) => ({ label })), caption: `Back as it was. Eject it in ${w.fileManager} and unplug it.${s.note ? `\n\n${s.note}` : ""}` }
-        : { title: "Music", rows: onScreen(menu("Music", chosen, null)), caption: doneCaption(s, chosen, w) };
+        ? {
+            title: "iPod",
+            rows: MAIN_MENU.slice(0, 3).map((label) => ({ label })),
+            caption: `${s.ejectFailed ? "Back as it was, but your iPod couldn't be ejected." : "Back as it was. Your iPod is ejected and safe to unplug."}${s.note ? `\n\n${s.note}` : ""}`,
+          }
+        : { title: "Music", rows: onScreen(menu("Music", chosen, null)), caption: doneCaption(s, chosen) };
   }
 }
 

@@ -3,7 +3,7 @@
 //! `authopen`, and the firmware area opened for writing and the volume mounted again for an install. The parsing
 //! is in `ioreg`, apart from running the tools, so it is tested on their output on every system.
 
-use super::ioreg::{disk_image_in, identity_in, ipods_in, unmount_while_busy, volumes_in, Volume};
+use super::ioreg::{disk_image_in, eject_while_busy, identity_in, ipods_in, unmount_while_busy, volumes_in, Volume};
 use crate::install::Disk;
 use crate::model::Model;
 use crate::recognise::{firmware_partition, ipod_name, software_version, supported};
@@ -190,6 +190,25 @@ impl Disk for MacDisk {
             std::thread::sleep(step);
             waited += step;
         }
+    }
+
+    fn eject(&mut self) -> Result<(), String> {
+        let waited = format!("{} seconds", (UNMOUNT_TRIES as u64 - 1) * UNMOUNT_WAIT.as_secs());
+        let ejected = eject_while_busy(
+            UNMOUNT_TRIES,
+            &waited,
+            || disk::diskutil("eject", &self.bsd).map_err(|e| e.to_string()),
+            || std::thread::sleep(UNMOUNT_WAIT),
+        );
+        if ejected.is_err() {
+            // Never leave the disk half unmounted after a failed eject.
+            let _ = disk::diskutil("mountDisk", &self.bsd);
+            self.unmounted = false;
+            return ejected;
+        }
+        // Ejected cleanly: Drop must not mount it again.
+        self.unmounted = false;
+        Ok(())
     }
 }
 

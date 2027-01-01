@@ -103,7 +103,7 @@ describe("what the iPod and caption say about the player", () => {
     );
   });
 
-  it("says to eject the iPod after an install, and where to find each feature", () => {
+  it("says the iPod is ejected and safe to unplug after an install, and where to find each feature", () => {
     const release = {
       version: "0.2",
       core: { name: "RainbOS", description: "" },
@@ -114,7 +114,14 @@ describe("what the iPod and caption say about the player", () => {
     };
     const s = screenFor(at({ phase: "done", release, chosen: ["album-artists", "gapless"] }), null);
     expect(s.caption).toBe(
-      "Done. Eject it in Finder and unplug it; it restarts with RainbOS. Album Artists: Music › Album Artists. Gapless: Settings › Gapless.",
+      "Done. Your iPod is ejected and safe to unplug; it restarts with RainbOS. Album Artists: Music › Album Artists. Gapless: Settings › Gapless.",
+    );
+    const busy = screenFor(
+      at({ phase: "done", release, chosen: ["album-artists"], ejectFailed: true, note: "Spotlight is using your iPod." }),
+      null,
+    );
+    expect(busy.caption).toBe(
+      "Done. RainbOS is installed, but your iPod couldn't be ejected. Album Artists: Music › Album Artists.\n\nSpotlight is using your iPod.",
     );
   });
 
@@ -184,11 +191,14 @@ describe("what the iPod and caption say about the player", () => {
       { id: "a.bin", takenAt: "2026-11-30T12:00:00Z", holds: "apple" as const, problem: null },
       { id: "b.bin", takenAt: "2026-12-06T12:00:00Z", holds: null, problem: "It has changed since it was saved." },
     ];
-    const offer = screenFor(at({ phase: "restore", backups, restoreChoice: "a.bin" }), null);
+    const offer = screenFor(at({ phase: "restore", connected: true, backups, restoreChoice: "a.bin" }), null);
     expect(offer.caption).toMatch(/^This puts back the copy of your iPod's software saved on 30 November 2026 at \d\d:\d\d, which holds Apple's software,/);
     expect(offer.caption).not.toMatch(/RainbOS folder/);
-    const removing = screenFor(at({ phase: "restore", backups, restoreChoice: "a.bin", removeRainbos: true }), null);
+    const removing = screenFor(at({ phase: "restore", connected: true, backups, restoreChoice: "a.bin", removeRainbos: true }), null);
     expect(removing.caption).toMatch(/The RainbOS folder on it is removed too\. Your music stays\./);
+    expect(screenFor(at({ phase: "restore", connected: false, backups, restoreChoice: "a.bin" }), null).caption).toBe(
+      "Plug in your iPod to put a saved copy back.",
+    );
     expect(holdsLabel(backups[1])).toBe("It has changed since it was saved.");
   });
 

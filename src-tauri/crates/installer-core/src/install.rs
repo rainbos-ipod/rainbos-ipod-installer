@@ -30,6 +30,11 @@ pub trait Disk {
     fn open_volume(&mut self) -> Result<Box<dyn Volume + Send>, String> {
         self.volume().map(|p| Box::new(p) as Box<dyn Volume + Send>)
     }
+    /// Ejects the player once all writes have succeeded and any volume handle has been dropped, so it is safe to
+    /// unplug. On failure, leaves the volume mounted (never half unmounted) and returns a message for the person.
+    fn eject(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 pub struct Request<'a> {

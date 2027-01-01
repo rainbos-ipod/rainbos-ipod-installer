@@ -31,8 +31,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     CM_Get_DevNode_PropertyW, CM_Get_Device_IDW, CM_Get_Device_Interface_ListW, CM_Get_Device_Interface_List_SizeW,
-    CM_Get_Device_Interface_PropertyW, CM_Get_Parent, CM_Locate_DevNodeW, CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
-    CM_LOCATE_DEVNODE_NORMAL, CR_BUFFER_SMALL, CR_SUCCESS,
+    CM_Get_Device_Interface_PropertyW, CM_Get_Parent, CM_Locate_DevNodeW, CM_Request_Device_EjectW,
+    CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_LOCATE_DEVNODE_NORMAL, CR_BUFFER_SMALL, CR_REMOVE_VETOED, CR_SUCCESS,
 };
 use windows_sys::Win32::Devices::Properties::{DEVPKEY_Device_BusReportedDeviceDesc, DEVPKEY_Device_InstanceId};
 use windows_sys::Win32::Foundation::{
@@ -630,6 +630,64 @@ impl Disk for WinDisk {
             std::thread::sleep(step);
             waited += step;
         }
+    }
+
+    fn eject(&mut self) -> Result<(), String> {
+        let n = number(&self.bsd)?;
+        let disk = disks()?
+            .into_iter()
+            .find(|d| d.number == n)
+            .ok_or_else(|| format!("{} is no longer connected", self.bsd))?;
+        // Prefer the USB parent device node for safe removal; fall back to the disk node itself.
+        let target_id = disk
+            .chain
+            .iter()
+            .find(|node| node.id.to_ascii_uppercase().starts_with("USB\\"))
+            .or_else(|| disk.chain.first())
+            .map(|node| node.id.as_str())
+            .ok_or_else(|| format!("Windows couldn't locate {} to eject it", self.bsd))?;
+        let wide_id = wide(target_id);
+        let mut devnode = 0u32;
+        // SAFETY: `wide_id` is NUL-terminated.
+        if unsafe { CM_Locate_DevNodeW(&mut devnode, wide_id.as_ptr(), CM_LOCATE_DEVNODE_NORMAL) } != CR_SUCCESS {
+            return Err(format!(
+                "Windows couldn't locate your iPod to eject it. It is still mounted; eject it in File Explorer before unplugging."
+            ));
+        }
+        let mut last_veto = String::new();
+        for attempt in 0..5 {
+            let mut veto_type = 0i32;
+            let mut veto_buf = [0u16; 260];
+            // SAFETY: `veto_buf` has the length given.
+            let cr = unsafe {
+                CM_Request_Device_EjectW(devnode, &mut veto_type, veto_buf.as_mut_ptr(), veto_buf.len() as u32, 0)
+            };
+            if cr == CR_SUCCESS {
+                self.unmounted = false;
+                return Ok(());
+            }
+            if cr == CR_REMOVE_VETOED {
+                last_veto = from_wide(&veto_buf);
+                if attempt < 4 {
+                    std::thread::sleep(Duration::from_secs(2));
+                    continue;
+                }
+                let who = if last_veto.is_empty() {
+                    "A program is using your iPod".to_string()
+                } else {
+                    format!("{last_veto} is using your iPod")
+                };
+                return Err(format!(
+                    "{who}, so Windows couldn't eject it. Close any files open on it and try again, \
+                     or eject it in File Explorer before unplugging."
+                ));
+            }
+            return Err(format!(
+                "Windows couldn't eject your iPod (CONFIGRET {cr}). It is still mounted; \
+                 eject it in File Explorer before unplugging."
+            ));
+        }
+        Err("Windows couldn't eject your iPod. It is still mounted; eject it in File Explorer before unplugging.".into())
     }
 }
 
