@@ -5,21 +5,19 @@
 //                                               app and the update's .app.tar.gz for a Mac, the AppImage for
 //                                               Linux, the .msi for Windows
 //   node scripts/release.mjs msi-version        the version the .msi carries, which Windows wants as numbers only
-//   node scripts/release.mjs beta-tag           the tag of the Windows beta that a regular release makes
 //   node scripts/release.mjs notes [part] [--signed]
 //                                               the release notes, from .github/release-notes.md, for the part:
-//                                               all (the default), release or windows. --signed says the Mac app
-//                                               is signed and notarised, which drops the steps for opening it
-//   node scripts/release.mjs manifest <release dir> <windows dir>
+//                                               all (the default). --signed says the Mac app is signed and
+//                                               notarised, which drops the steps for opening it
+//   node scripts/release.mjs manifest <release dir>
 //                                               latest.json, the update manifest the app's updater reads, from the
-//                                               signatures beside the release's and the Windows beta's update files
+//                                               signatures beside the release's update files
 //   node scripts/release.mjs check-updater-key  fails unless tauri.conf.json holds the updater's real public key
 //
-// A prerelease tag such as v0.7.0-beta.1 makes one prerelease with every file. A regular tag such as v0.7.0 makes
-// two: v0.7.0 with the Mac and Linux files, and a beta prerelease on the tag v0.7.0-windows-beta with the Windows
-// file, whose name says beta. The release also carries latest.json, which GitHub serves at
-// releases/latest/download/latest.json, since the release is the repository's Latest. It sends Macs to the
-// release's .app.tar.gz, Linux to its AppImage and Windows to the beta's .msi.
+// Both a regular tag such as v0.7.0 and a prerelease tag such as v0.7.0-beta.1 make one release with Mac, Linux and
+// Windows together. A regular release also carries latest.json, which GitHub serves at
+// releases/latest/download/latest.json, sending Macs to its .app.tar.gz, Linux to its AppImage and Windows to its
+// .msi.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -35,7 +33,6 @@ export function workspaceVersion(cargoToml) {
 
 /** The version an app tag names. App tags are vX.Y.Z, optionally with a prerelease suffix such as -beta.1. */
 export function checkTag(tag, cargoToml) {
-  if (tag.endsWith(BETA_TAG_SUFFIX)) throw new Error(`${tag} is a Windows beta's tag, which the release makes itself`);
   const tagged = tag.match(/^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/)?.[1];
   if (!tagged) throw new Error(`${tag} is not an app tag; app tags are vX.Y.Z`);
   const version = workspaceVersion(cargoToml);
@@ -53,22 +50,15 @@ export function archLabel(target) {
 
 export const LINUX_TARGET = "x86_64-unknown-linux-gnu";
 export const WINDOWS_TARGET = "x86_64-pc-windows-msvc";
-const BETA_TAG_SUFFIX = "-windows-beta";
 
 export function isPrerelease(version) {
   return version.includes("-");
 }
 
-/** The tag of the Windows beta prerelease that a regular release makes beside the release. */
-export function betaTag(version) {
-  return `v${version}${BETA_TAG_SUFFIX}`;
-}
-
 export function assetNames(version, target) {
   const base = `RainbOS-iPod-Installer-${version}`;
   if (target === LINUX_TARGET) return { appimage: `${base}-linux-x86_64.AppImage` };
-  // Windows is in beta: on a regular version its file's name says so.
-  if (target === WINDOWS_TARGET) return { msi: `${isPrerelease(version) ? base : `${base}-beta`}-windows-x86_64.msi` };
+  if (target === WINDOWS_TARGET) return { msi: `${base}-windows-x86_64.msi` };
   const mac = `${base}-mac-${archLabel(target)}`;
   return { dmg: `${mac}.dmg`, zip: `${mac}.app.zip`, updater: `${mac}.app.tar.gz` };
 }
@@ -91,7 +81,6 @@ export function updateManifest(version, signatures, { pubDate = new Date().toISO
   const linux = assetNames(version, LINUX_TARGET);
   const windows = assetNames(version, WINDOWS_TARGET);
   const release = `${RELEASES}/download/v${version}`;
-  const beta = `${RELEASES}/download/${betaTag(version)}`;
   const macEntry = { url: `${release}/${mac.updater}`, signature: signatures.mac.trim() };
   return {
     version,
@@ -101,7 +90,7 @@ export function updateManifest(version, signatures, { pubDate = new Date().toISO
       "darwin-aarch64": macEntry,
       "darwin-x86_64": macEntry,
       "linux-x86_64": { url: `${release}/${linux.appimage}`, signature: signatures.appimage.trim() },
-      "windows-x86_64": { url: `${beta}/${windows.msi}`, signature: signatures.msi.trim() },
+      "windows-x86_64": { url: `${release}/${windows.msi}`, signature: signatures.msi.trim() },
     },
   };
 }
@@ -121,15 +110,11 @@ export function msiVersion(version) {
 
 const PARTS = {
   all: { blocks: ["mac", "linux", "windows"], platforms: "Mac, Linux and Windows" },
-  release: { blocks: ["mac", "linux", "release-only"], platforms: "Mac and Linux" },
-  windows: { blocks: ["windows"], platforms: "Windows" },
 };
 
-/** The notes for one part of a release: all its files, the release's Mac and Linux files, or the Windows file. The
- * template keeps the lines between {{#name}} and {{/name}} only for a part that has that block: mac, linux, windows,
- * or release-only for a release apart from the Windows beta. A part with the Mac files also keeps
- * mac-unsigned unless `signed` says the Mac app is signed and notarised. It fills in {{version}}, {{platforms}}, {{tag}}, {{betaTag}} and
- * each file's name, such as {{dmg}} or {{msi}}, for the builds the workflow makes. */
+/** The notes for the release. The template keeps the lines between {{#name}} and {{/name}} only for a part that has
+ * that block: mac, linux, windows, and mac-unsigned unless `signed` says the Mac app is signed and notarised. It
+ * fills in {{version}}, {{platforms}}, {{tag}} and each file's name, such as {{dmg}} or {{msi}}. */
 export function releaseNotes(template, version, part = "all", { signed = false } = {}) {
   const chosen = Object.hasOwn(PARTS, part) ? PARTS[part] : undefined;
   if (!chosen) throw new Error(`${part} is not a part of the release; the parts are ${Object.keys(PARTS).join(", ")}`);
@@ -141,7 +126,6 @@ export function releaseNotes(template, version, part = "all", { signed = false }
     version,
     platforms: chosen.platforms,
     tag: `v${version}`,
-    betaTag: betaTag(version),
   };
   let notes = template
     .replace(/^\{\{#([\w-]+)\}\}\n([\s\S]*?)^\{\{\/\1\}\}\n?/gm, (_, block, body) => (blocks.includes(block) ? body : ""))
@@ -162,8 +146,6 @@ function main([command, arg, ...rest]) {
     }
     case "msi-version":
       return msiVersion(workspaceVersion(cargo()));
-    case "beta-tag":
-      return betaTag(workspaceVersion(cargo()));
     case "notes": {
       const args = [arg, ...rest].filter((a) => a !== undefined);
       const signed = args.includes("--signed");
@@ -172,8 +154,9 @@ function main([command, arg, ...rest]) {
       return releaseNotes(template, workspaceVersion(cargo()), part, { signed }).trimEnd();
     }
     case "manifest": {
-      const [releaseDir, betaDir] = [arg, rest[0]];
-      if (!releaseDir || !betaDir) throw new Error("usage: node scripts/release.mjs manifest <release dir> <windows dir>");
+      const releaseDir = arg;
+      const winDir = rest[0] ?? releaseDir;
+      if (!releaseDir) throw new Error("usage: node scripts/release.mjs manifest <release dir>");
       const version = workspaceVersion(cargo());
       const names = { ...assetNames(version, "universal-apple-darwin"), ...assetNames(version, LINUX_TARGET), ...assetNames(version, WINDOWS_TARGET) };
       const read = (dir, name) => {
@@ -186,7 +169,7 @@ function main([command, arg, ...rest]) {
       const signatures = {
         mac: read(releaseDir, names[SIGNED.mac]),
         appimage: read(releaseDir, names[SIGNED.appimage]),
-        msi: read(betaDir, names[SIGNED.msi]),
+        msi: read(winDir, names[SIGNED.msi]),
       };
       return JSON.stringify(updateManifest(version, signatures), null, 2);
     }
@@ -195,7 +178,7 @@ function main([command, arg, ...rest]) {
       return "tauri.conf.json holds the updater's public key";
     default:
       throw new Error(
-        "usage: node scripts/release.mjs version | check-tag <tag> | names <target> | msi-version | beta-tag | notes [all|release|windows] [--signed] | manifest <release dir> <windows dir> | check-updater-key",
+        "usage: node scripts/release.mjs version | check-tag <tag> | names <target> | msi-version | notes [all] [--signed] | manifest <release dir> | check-updater-key",
       );
   }
 }
