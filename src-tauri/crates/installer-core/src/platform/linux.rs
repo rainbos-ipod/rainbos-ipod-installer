@@ -476,7 +476,7 @@ mod udisks {
         if path.as_str() == "/" {
             return Ok(());
         }
-        match bus.call_method(Some(SERVICE), path.as_str(), Some(DRIVE), "Eject", &(no_options(),)) {
+        match bus.call_method(Some(SERVICE), path.as_str(), Some(DRIVE), "Eject", &(no_options(),)).map_err(failure) {
             Err(Failure::AsAsked) => Ok(()),
             r => r.map(drop),
         }
