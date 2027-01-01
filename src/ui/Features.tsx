@@ -132,7 +132,7 @@ function PlayerNotes({ state }: { state: State }) {
       ))}
       {state.crashes.length > 0 && (
         <p>
-          Your iPod saved {state.crashes.length === 1 ? "a crash report" : `${state.crashes.length} crash reports`} in RainbOS/crashes:
+          Your iPod saved {state.crashes.length === 1 ? "a crash report" : `${state.crashes.length} crash reports`} in RainbOS:
         </p>
       )}
       {state.crashes.map((c) => (

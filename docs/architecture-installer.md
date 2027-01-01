@@ -466,7 +466,7 @@ they match, the install goes straight to the volume, and the review says the iPo
 other case, a different core, a player on Apple's software, one restored, or one with Rockbox's loader, takes the
 full path. `readInstalled` reads the volume (`installer-core::on_player`): the extensions in `RainbOS/ext`, the
 offer record, each extension's refusal from `RainbOS/load.txt` and its memory from `RainbOS/heap.txt` (the core's
-formats from tickets 0100 and 0098), and the newest crash reports in `RainbOS/crashes/`. The features step shows
+formats from tickets 0100 and 0098), and the newest crash reports (`RainbOS/crash.txt` through `RainbOS/crash4.txt`). The features step shows
 them, so a person can see why an extension didn't load.
 
 **The music library's sizes** (ticket 0139). 3.1.1 reads a song's file only as far as the size `iTunesDB` records

@@ -1,7 +1,8 @@
 //! What RainbOS left on a player's music volume, as an update reads it: the extensions installed, the ones the
 //! releases offered, and what the player wrote at its last start. The core's loader writes `RainbOS/load.txt`, with
 //! a line for each extension it refused, and `RainbOS/heap.txt`, with each loaded extension's memory (the core's
-//! README, The load log and The report). Crash reports are the files in `RainbOS/crashes/`.
+//! README, The load log and The report). Crash reports are `RainbOS/crash.txt` and its rotated copies
+//! `RainbOS/crash1.txt` through `RainbOS/crash4.txt`.
 
 use crate::volume;
 use player_volume::Volume;
@@ -10,8 +11,8 @@ use std::collections::BTreeMap;
 
 pub const LOAD_PATH: &str = "RainbOS/load.txt";
 pub const HEAP_PATH: &str = "RainbOS/heap.txt";
-/// Where the core saves a crash report, one file each. Ticket 0098 decides the folder; this follows its likely answer.
-pub const CRASHES_DIR: &str = "RainbOS/crashes";
+/// The crash report files the core writes, newest first (`crash.c`: `CRASH_STEM` and `KEPT_CRASHES`).
+pub const CRASH_FILES: &[&str] = &["crash.txt", "crash1.txt", "crash2.txt", "crash3.txt", "crash4.txt"];
 /// The most crash reports shown, newest first.
 const CRASHES_SHOWN: usize = 3;
 
@@ -117,27 +118,19 @@ fn which(file: &str, installed: &[String], loaded: &[&str]) -> Option<String> {
     }
 }
 
-/// The newest crash reports, by modification time.
+/// The newest non-empty crash reports (`RainbOS/crash.txt`, then `crash1.txt`..`crash4.txt`).
 fn crashes<V: Volume + ?Sized>(volume: &V) -> Vec<Crash> {
-    let Ok(entries) = volume.list(CRASHES_DIR) else { return Vec::new() };
-    let mut found: Vec<_> = entries
-        .into_iter()
-        .filter(|e| !e.dir && !e.name.starts_with('.') && !e.name.ends_with(volume::TEMP_SUFFIX))
-        .map(|e| {
-            let rel = format!("{CRASHES_DIR}/{}", e.name);
-            (volume.stat(&rel).ok().and_then(|m| m.modified), e.name, rel)
-        })
-        .collect();
-    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
-    found
-        .into_iter()
-        .take(CRASHES_SHOWN)
-        .map(|(_, name, rel)| {
-            let text = String::from_utf8_lossy(&volume.read(&rel).unwrap_or_default()).into_owned();
-            let summary = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string();
-            Crash { name, summary }
-        })
-        .collect()
+    let mut out = Vec::new();
+    for &name in CRASH_FILES {
+        if out.len() == CRASHES_SHOWN {
+            break;
+        }
+        let Ok(bytes) = volume.read(&format!("RainbOS/{name}")) else { continue };
+        let text = String::from_utf8_lossy(&bytes);
+        let Some(summary) = text.lines().map(str::trim).find(|l| !l.is_empty()) else { continue };
+        out.push(Crash { name: name.into(), summary: summary.into() });
+    }
+    out
 }
 
 #[cfg(test)]
@@ -192,15 +185,13 @@ mod tests {
         let v = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-on-player");
         let _ = fs::remove_dir_all(&v);
         fs::create_dir_all(v.join("RainbOS/ext")).unwrap();
-        fs::create_dir_all(v.join(CRASHES_DIR)).unwrap();
         for f in ["album-artists.rbx", "._album-artists.rbx", "gapless.rbx.tmp"] {
             fs::write(v.join("RainbOS/ext").join(f), b"").unwrap();
         }
         fs::write(v.join(volume::OFFERED_PATH), "album-artists\ngapless\n").unwrap();
         fs::write(v.join(LOAD_PATH), "refuse GAPLESS.RBX: api: built for API 1.6, the core has 1.5\n").unwrap();
-        for (n, name) in ["0001.txt", "0002.txt", "0003.txt", "0004.txt"].iter().enumerate() {
-            fs::write(v.join(CRASHES_DIR).join(name), format!("\nRainbOS crash {n}: data abort in gapless\nr0=0\n")).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(20));
+        for (n, name) in ["crash.txt", "crash1.txt", "crash2.txt", "crash3.txt"].iter().enumerate() {
+            fs::write(v.join("RainbOS").join(name), format!("\nRainbOS crash {n}: data abort in gapless\nr0=0\n")).unwrap();
         }
 
         let read = read(&v).unwrap();
@@ -212,10 +203,29 @@ mod tests {
         assert_eq!(
             read.crashes.iter().map(|c| (c.name.as_str(), c.summary.as_str())).collect::<Vec<_>>(),
             [
-                ("0004.txt", "RainbOS crash 3: data abort in gapless"),
-                ("0003.txt", "RainbOS crash 2: data abort in gapless"),
-                ("0002.txt", "RainbOS crash 1: data abort in gapless"),
+                ("crash.txt", "RainbOS crash 0: data abort in gapless"),
+                ("crash1.txt", "RainbOS crash 1: data abort in gapless"),
+                ("crash2.txt", "RainbOS crash 2: data abort in gapless"),
             ]
+        );
+    }
+
+    #[test]
+    fn skips_empty_crash_files_and_handles_missing_ones() {
+        let v = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-on-player-empty-crash");
+        let _ = fs::remove_dir_all(&v);
+        fs::create_dir_all(v.join("RainbOS/ext")).unwrap();
+
+        // Missing crash files produce no crashes.
+        assert!(read(&v).unwrap().crashes.is_empty());
+
+        // An empty crash.txt is skipped; crash1.txt still shows up.
+        fs::write(v.join("RainbOS/crash.txt"), b"").unwrap();
+        fs::write(v.join("RainbOS/crash1.txt"), "RainbOS 4G crash report, format 1\nfault: data abort\n").unwrap();
+        let found = read(&v).unwrap().crashes;
+        assert_eq!(
+            found.iter().map(|c| (c.name.as_str(), c.summary.as_str())).collect::<Vec<_>>(),
+            [("crash1.txt", "RainbOS 4G crash report, format 1")]
         );
     }
 }

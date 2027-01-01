@@ -163,7 +163,7 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
           versions: { "album-artists": "1.0" },
           offered: ["album-artists", "battery-percent", "crossfeed", "album-art"],
           notes: [{ id: "album-artists", file: "ALBUM-~1.RBX", refused: null, memory: { block: 5740, heapMost: 13448 } }],
-          crashes: [{ name: "0001.txt", summary: "RainbOS 0.3 stopped in Album Artists: data abort at 0x11f30000" }],
+          crashes: [{ name: "crash.txt", summary: "RainbOS 0.3 stopped in Album Artists: data abort at 0x11f30000" }],
         }
       : scenario === "music-drift"
         ? {
@@ -343,6 +343,9 @@ export function createMockBackend(scenario: Scenario, { arriveMs = 2200, stepMs 
       const rainbos = backup.holds === "rainbos" ? (removeRainbos ? "unknown" : "0.3") : null;
       report = { ...report, refusal: null, player: { ...report.player, rainbos, rockbox: backup.holds === "rockbox" } };
       announce();
+      return { ok: true };
+    },
+    async ejectPlayer() {
       return { ok: true };
     },
   };
