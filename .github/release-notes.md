@@ -1,6 +1,8 @@
 The RainbOS iPod Installer {{version}} for {{platforms}}. It installs [RainbOS](https://github.com/rainbos-ipod/rainbos-4g),
-patched-stock firmware for the iPod 4th generation with a monochrome screen, and the extensions you pick. Mac-formatted
-(HFS+) iPods are supported on the Mac installer.
+patched-stock firmware for the iPod 4th generation with a monochrome screen, and
+[RainbOS Color](https://github.com/rainbos-ipod/rainbos-color) (beta, Windows-formatted / FAT32 only) for the iPod
+photo and iPod with color display, along with the extensions you pick. Mac-formatted (HFS+) 4G mono iPods are
+supported on the Mac installer.
 
 ## Download
 

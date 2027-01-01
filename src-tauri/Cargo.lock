@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "album-art"
-version = "0.6.4"
+version = "0.7.0"
 dependencies = [
  "image",
  "player-volume",
@@ -1065,7 +1065,7 @@ checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
 name = "firmware-format"
-version = "0.6.4"
+version = "0.7.0"
 
 [[package]]
 name = "flate2"
@@ -1862,14 +1862,14 @@ dependencies = [
 
 [[package]]
 name = "injector"
-version = "0.6.4"
+version = "0.7.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "installer-core"
-version = "0.6.4"
+version = "0.7.0"
 dependencies = [
  "album-art",
  "firmware-format",
@@ -2844,7 +2844,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "player-volume"
-version = "0.6.4"
+version = "0.7.0"
 dependencies = [
  "disk-core",
  "fs-mac",
@@ -2984,7 +2984,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "rainbow-installer"
-version = "0.6.4"
+version = "0.7.0"
 dependencies = [
  "album-art",
  "firmware-format",
@@ -2994,7 +2994,7 @@ dependencies = [
 
 [[package]]
 name = "rainbow-installer-app"
-version = "0.6.4"
+version = "0.7.0"
 dependencies = [
  "firmware-format",
  "installer-core",

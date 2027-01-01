@@ -6,10 +6,6 @@ id = "ipod-4g-color"
 name = "iPod photo and iPod with color display"
 build = "RetailOS 1.2.1"
 
-# Hidden from people until rainbos-color publishes a release: model::offered leaves this entry out unless
-# RAINBOS_UNRELEASED_MODELS is set. Delete this line in the installer release that should offer the Color.
-unreleased = true
-
 firmware_repository = "rainbos-color"
 format = "portalplayer-ata"
 

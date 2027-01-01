@@ -1,14 +1,16 @@
 # RainbOS iPod Installer
 
 Install [RainbOS](https://github.com/rainbos-ipod/rainbos-4g) on an iPod 4th generation with a black-and-white screen
-(the 4G mono). RainbOS keeps Apple's own iPod software, fixes some of its bugs, and adds the features you pick, such
-as album art on Now Playing, gapless playback, lyrics and an Up Next queue. The installer saves a copy of your iPod's
-software before it changes anything, so you can put it back at any time.
+(the 4G mono), or [RainbOS Color](https://github.com/rainbos-ipod/rainbos-color) (beta, Windows-formatted / FAT32
+only) on an iPod photo / iPod with color display. RainbOS keeps Apple's own iPod software, fixes some of its bugs,
+and adds the features you pick, such as album art on Now Playing, gapless playback, lyrics and an Up Next queue. The
+installer saves a copy of your iPod's software before it changes anything, so you can put it back at any time.
 
 ## What you need
 
-- An iPod 4th generation with a black-and-white screen, on Apple's software 3.1.1. The app checks this and tells you
-  if the iPod needs Apple's update first.
+- An iPod 4th generation with a black-and-white screen on Apple's software 3.1.1, or an iPod photo / iPod with color
+  display on Apple's software 1.2.1 (beta, Windows-formatted). The app checks this and tells you if the iPod needs
+  Apple's update first.
 - A Mac with macOS 10.13 or later, Apple silicon or Intel, or an x86_64 PC with Linux or Windows 10 or later.
 
 ## Install RainbOS
